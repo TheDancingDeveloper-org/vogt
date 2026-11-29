@@ -59,6 +59,8 @@ pub struct Meter {
     codex_last_cycle_peak: i64,
     /// Compactions in a row that had real work before them.
     clean_compactions: i64,
+    /// agy's per-step `tokens` from its `transcript.jsonl` (WI-4970).
+    agy: Option<AgyUsage>,
 }
 
 /// What Codex's `token_count` events said, latest and largest.
@@ -93,6 +95,7 @@ impl Meter {
             codex_cycle_peak: 0,
             codex_last_cycle_peak: 0,
             clean_compactions: 0,
+            agy: None,
         }
     }
 
@@ -133,6 +136,15 @@ impl Meter {
             match reading.total_output {
                 Some(total) => codex.output = total,
                 None => codex.output += reading.last_output,
+            }
+        }
+
+        if let Some(step) = agy_step_tokens(entry) {
+            let agy = self.agy.get_or_insert_with(AgyUsage::default);
+            agy.fold(&step);
+            self.unkeyed_turns += 1;
+            if let Some(stamp) = stamp_of(entry) {
+                self.stamps.push(stamp);
             }
         }
 
@@ -248,6 +260,11 @@ impl Meter {
             output = codex.output;
             window = codex.window;
         }
+        if let Some(agy) = &self.agy {
+            context = agy.context;
+            peak = agy.peak;
+            output = agy.tokens.output + agy.tokens.thinking;
+        }
         let tool_result_bytes: BTreeMap<String, i64> = self
             .tools
             .iter()
@@ -262,9 +279,187 @@ impl Meter {
             reads_repeated: self.reads.values().filter(|n| **n > 1).count() as i64,
             wall_clock: timing(&self.stamps),
             output_tokens: output,
-            usage_measured: (self.measured && peak > 0) || self.codex.is_some(),
+            usage_measured: (self.measured && peak > 0)
+                || self.codex.is_some()
+                || self.agy.is_some(),
             context_window_tokens: window,
         }
+    }
+}
+
+/// Token counts agy reports, from a stream-json `usage` object or a
+/// transcript step's `tokens`. Subscription accounts have no dollar cost, so
+/// tokens (and the quota tier) are what is recorded (WI-4970).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AgyTokens {
+    pub input: i64,
+    pub output: i64,
+    pub thinking: i64,
+    pub cache_read: i64,
+}
+
+impl AgyTokens {
+    /// Read a usage object. Accepts `input`/`input_tokens`, `output`/
+    /// `output_tokens`, `thinking`/`thinking_tokens`, `cache_read`/
+    /// `cache_read_tokens`/`cache_read_input_tokens`. `None` when it names none.
+    pub fn from_value(value: &Value) -> Option<Self> {
+        let map = value.as_object()?;
+        let pick = |keys: &[&str]| -> Option<i64> {
+            keys.iter()
+                .find_map(|k| map.get(*k))
+                .and_then(Value::as_i64)
+        };
+        let input = pick(&["input", "input_tokens"]);
+        let output = pick(&["output", "output_tokens"]);
+        let thinking = pick(&["thinking", "thinking_tokens"]);
+        let cache_read = pick(&["cache_read", "cache_read_tokens", "cache_read_input_tokens"]);
+        if input.is_none() && output.is_none() && thinking.is_none() && cache_read.is_none() {
+            return None;
+        }
+        Some(Self {
+            input: input.unwrap_or(0),
+            output: output.unwrap_or(0),
+            thinking: thinking.unwrap_or(0),
+            cache_read: cache_read.unwrap_or(0),
+        })
+    }
+
+    fn add(&mut self, other: &Self) {
+        self.input += other.input;
+        self.output += other.output;
+        self.thinking += other.thinking;
+        self.cache_read += other.cache_read;
+    }
+}
+
+/// Running agy usage: cumulative tokens, and the context the latest step saw.
+#[derive(Debug, Default)]
+struct AgyUsage {
+    tokens: AgyTokens,
+    context: i64,
+    peak: i64,
+}
+
+impl AgyUsage {
+    fn fold(&mut self, step: &AgyTokens) {
+        self.tokens.add(step);
+        self.context = step.input + step.cache_read;
+        self.peak = self.peak.max(self.context);
+    }
+}
+
+/// A transcript.jsonl step with per-step `tokens` (a PLANNER_RESPONSE).
+fn agy_step_tokens(entry: &serde_json::Map<String, Value>) -> Option<AgyTokens> {
+    if entry.get("type").and_then(Value::as_str) != Some("PLANNER_RESPONSE") {
+        return None;
+    }
+    AgyTokens::from_value(entry.get("tokens")?)
+}
+
+/// Sum the `usage` of an agy stream-json run: every `step_update` and
+/// `result` event that carries one. A `result` usage is the run's total and
+/// replaces the sum of the steps before it.
+pub fn agy_stream_usage<'a>(lines: impl IntoIterator<Item = &'a str>) -> AgyTokens {
+    let mut steps = AgyTokens::default();
+    let mut total = None;
+    for line in lines {
+        let Ok(Value::Object(event)) = serde_json::from_str::<Value>(line.trim()) else {
+            continue;
+        };
+        let Some(usage) = event.get("usage").and_then(AgyTokens::from_value) else {
+            continue;
+        };
+        match event.get("type").and_then(Value::as_str) {
+            Some("step_update") => steps.add(&usage),
+            Some("result") => total = Some(usage),
+            _ => {}
+        }
+    }
+    total.unwrap_or(steps)
+}
+
+/// The quota tier agy names, e.g. "Antigravity Starter Quota", from a line of
+/// its output or an event's `quota_tier`/`tier` field.
+pub fn agy_quota_tier(text: &str) -> Option<String> {
+    if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(text.trim()) {
+        for key in ["quota_tier", "tier"] {
+            if let Some(tier) = map
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|t| !t.is_empty())
+            {
+                return Some(tier.to_string());
+            }
+        }
+    }
+    let at = text.find("Antigravity ")?;
+    let rest = &text[at..];
+    let end = rest.find("Quota").map(|i| i + "Quota".len())?;
+    Some(rest[..end].to_string())
+}
+
+/// How an agy run failed, for the hibernate and autopilot hooks (WI-4966).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgyError {
+    /// Quota or rate limit hit: not a crash. Block or hibernate the session.
+    Quota {
+        message: String,
+        tier: Option<String>,
+    },
+    /// Any other `AGY_ERROR:` or a non-zero exit.
+    Failed { message: String, code: Option<i32> },
+}
+
+impl AgyError {
+    /// True when the session should be blocked or hibernated, not restarted.
+    pub fn is_quota(&self) -> bool {
+        matches!(self, Self::Quota { .. })
+    }
+}
+
+/// Classify agy output and exit code. `None` when the run was clean (exit 0,
+/// or unknown, and no `AGY_ERROR:` line).
+pub fn classify_agy_error(output: &str, exit_code: Option<i32>) -> Option<AgyError> {
+    let message = output.lines().find_map(|line| {
+        let at = line.find("AGY_ERROR:")?;
+        Some(line[at + "AGY_ERROR:".len()..].trim().to_string())
+    });
+    let failed = exit_code.is_some_and(|c| c != 0);
+    if message.is_none() && !failed {
+        return None;
+    }
+    let message = message.unwrap_or_else(|| {
+        output
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    });
+    let lower = format!("{message}\n{output}").to_lowercase();
+    let quota = [
+        "quota",
+        "rate limit",
+        "rate-limit",
+        "rate_limit",
+        "resource_exhausted",
+        "resource exhausted",
+        "too many requests",
+        "429",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle));
+    if quota {
+        Some(AgyError::Quota {
+            tier: agy_quota_tier(output),
+            message,
+        })
+    } else {
+        Some(AgyError::Failed {
+            message,
+            code: exit_code,
+        })
     }
 }
 
@@ -1081,6 +1276,75 @@ fn persist_snapshot(state: &AppState, id: uuid::Uuid, json: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agy_transcript_steps_are_measured_tokens() {
+        let mut meter = Meter::new("agy");
+        meter.feed_line(r#"{"type":"USER_INPUT","content":"hi"}"#);
+        meter.feed_line(r#"{"type":"PLANNER_RESPONSE","tokens":{"input":100,"output":10,"thinking":5,"cache_read":50}}"#);
+        meter.feed_line(r#"{"type":"PLANNER_RESPONSE","tokens":{"input":200,"output":20,"thinking":0,"cache_read":100}}"#);
+        let snap = meter.snapshot();
+        assert!(snap.usage_measured);
+        assert_eq!(snap.turns, 2);
+        assert_eq!(snap.context_tokens, 300);
+        assert_eq!(snap.peak_context_tokens, 300);
+        assert_eq!(snap.output_tokens, 35);
+    }
+
+    #[test]
+    fn agy_stream_result_usage_replaces_the_steps() {
+        let steps = [
+            r#"{"type":"step_update","usage":{"input_tokens":1,"output_tokens":2}}"#,
+            r#"{"type":"step_update","usage":{"input_tokens":3,"output_tokens":4}}"#,
+        ];
+        assert_eq!(
+            agy_stream_usage(steps),
+            AgyTokens {
+                input: 4,
+                output: 6,
+                thinking: 0,
+                cache_read: 0
+            }
+        );
+        let with_result = [
+            steps[0],
+            r#"{"type":"result","usage":{"input":9,"output":8,"thinking":7,"cache_read":6}}"#,
+        ];
+        assert_eq!(
+            agy_stream_usage(with_result),
+            AgyTokens {
+                input: 9,
+                output: 8,
+                thinking: 7,
+                cache_read: 6
+            }
+        );
+    }
+
+    #[test]
+    fn agy_quota_errors_are_classified_apart_from_crashes() {
+        let out = "x\nAGY_ERROR: RESOURCE_EXHAUSTED: Antigravity Starter Quota exceeded\n";
+        let err = classify_agy_error(out, Some(1)).unwrap();
+        assert!(err.is_quota());
+        assert_eq!(
+            err,
+            AgyError::Quota {
+                message: "RESOURCE_EXHAUSTED: Antigravity Starter Quota exceeded".into(),
+                tier: Some("Antigravity Starter Quota".into()),
+            }
+        );
+        let crash = classify_agy_error("boom", Some(2)).unwrap();
+        assert!(!crash.is_quota());
+        assert_eq!(
+            crash,
+            AgyError::Failed {
+                message: "boom".into(),
+                code: Some(2)
+            }
+        );
+        assert!(classify_agy_error("fine", Some(0)).is_none());
+        assert!(classify_agy_error("fine", None).is_none());
+    }
 
     #[test]
     fn a_codex_rollout_is_read_between_ticks_only_when_it_grew() {
