@@ -21854,7 +21854,7 @@
               }
             ],
             "title": "Agent",
-            "description": "claude / codex / opencode, from the command."
+            "description": "claude / codex / opencode / agy, from the command."
           },
           "model": {
             "anyOf": [

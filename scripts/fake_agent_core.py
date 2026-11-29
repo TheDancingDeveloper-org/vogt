@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic stand-in for the agent CLI an agent-task run drives.
 
-An agent task spawns a CLI — `claude`, `codex`, `opencode`, usually wrapped as
+An agent task spawns a CLI — `claude`, `codex`, `opencode`, `agy`, usually wrapped as
 `vogt-agent-auth run -- <cli>` — inside a PTY (see
 `engine/server/src/agent_tasks.rs`). CI has none of those binaries and no way to
 type into a PTY, so the run-orchestration behaviour (findings, and the future

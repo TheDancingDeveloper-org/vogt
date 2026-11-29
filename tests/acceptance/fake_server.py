@@ -609,6 +609,12 @@ class FakeHandler(BaseHTTPRequestHandler):
                         "placements": ["pod", "host"],
                         "default_placement": "pod",
                     },
+                    {
+                        "name": "Antigravity (agy)",
+                        "agent": "agy",
+                        "placements": ["host"],
+                        "default_placement": "host",
+                    },
                 ]
             }
         if name == "llm_provider_list":

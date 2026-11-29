@@ -12548,7 +12548,7 @@
                 "type": "null"
               }
             ],
-            "description": "claude / codex / opencode, from the command.",
+            "description": "claude / codex / opencode / agy, from the command.",
             "title": "Agent"
           },
           "model": {

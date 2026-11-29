@@ -50,7 +50,7 @@ const MAX_VALUE_LEN: usize = 128;
 ///
 /// Kept as data rather than scattered through `create`, so the answer to
 /// "which agent CLIs can be asked for a model" is one readable list.
-const KNOWN: &[&str] = &["claude", "codex", "opencode"];
+const KNOWN: &[&str] = &["claude", "codex", "opencode", "agy"];
 
 /// Environment every engine-launched Claude Code session gets, *before* the
 /// template's and the caller's own (which therefore still win).
@@ -347,6 +347,16 @@ pub fn launch_with_codex(
         }
         return Ok(Launch::default());
     }
+    if binary == "agy" && (model.is_some() || effort.is_some() || resume.is_some()) {
+        // Named rather than dropped: agy's model, effort and resume flags
+        // are not wired yet (WI-4965, WI-4966), and a session that ignored
+        // them would look like it honoured the request.
+        return Err(ApiError::BadRequest(
+            "agy is recognised as an agent CLI, but passing it a model, an effort \
+             or a conversation to resume is not supported yet"
+                .into(),
+        ));
+    }
     if binary == "opencode" && effort.is_some() {
         // Named rather than dropped: OpenCode takes a model and has no effort
         // control, and a session that ignored the second half of the request
@@ -468,13 +478,15 @@ pub fn launch_with_codex(
             }
             env.extend(req.opencode_xdg.iter().cloned());
         }
+        // agy launches as the template wrote it; its flags are WI-4965.
+        "agy" => {}
         _ => unreachable!("checked against KNOWN above"),
     }
     let command = (rewritten.len() != command.len()).then_some(rewritten);
     Ok(Launch { command, env })
 }
 
-/// The agent CLI a command runs (`claude`, `codex`, `opencode`), when it is
+/// The agent CLI a command runs (`claude`, `codex`, `opencode`, `agy`), when it is
 /// one this engine knows, wrapped or not.
 pub fn agent_name(command: &[String]) -> Option<String> {
     if command.is_empty() {
@@ -2226,5 +2238,33 @@ auto_compact_token_limit = 500000
                 .any(|arg| arg == "model_auto_compact_token_limit=500000"));
         }
         assert_eq!(host, pod, "host and pod Codex argv differ");
+    }
+}
+
+#[cfg(test)]
+mod agy_tests {
+    use super::*;
+
+    fn agy() -> Vec<String> {
+        ["vogt-agent-auth", "run", "--", "agy"]
+            .map(String::from)
+            .to_vec()
+    }
+
+    #[test]
+    fn agy_is_a_known_agent_and_launches_as_written() {
+        assert_eq!(agent_name(&agy()).as_deref(), Some("agy"));
+        let launch = launch(Some(&agy()), &LaunchRequest::bare()).unwrap();
+        assert!(launch.command.is_none());
+        assert!(launch.env.is_empty());
+    }
+
+    #[test]
+    fn agy_refuses_a_model_rather_than_ignoring_it() {
+        let req = LaunchRequest {
+            model: Some("gemini-3"),
+            ..LaunchRequest::bare()
+        };
+        assert!(launch(Some(&agy()), &req).is_err());
     }
 }
