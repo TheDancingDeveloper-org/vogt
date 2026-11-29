@@ -330,6 +330,8 @@ struct AttachAuth {
     /// Cold-attach only: bound the full snapshot to at most this many trailing
     /// bytes. Ignored when `resume_from` is present.
     snapshot_tail_bytes: Option<u64>,
+    /// The client asked for `stamp` frames ahead of live output (WI-4950).
+    stamps: bool,
     /// Who attached: what decides whether its keystrokes may answer a
     /// permission prompt (WI-983).
     identity: auth::AuthorizedIdentity,
@@ -361,6 +363,7 @@ async fn authenticate(
                 return Some(AttachAuth {
                     resume_from: None,
                     snapshot_tail_bytes: None,
+                    stamps: false,
                     identity,
                 });
             }
@@ -407,6 +410,7 @@ async fn authenticate(
         token,
         resume_from,
         snapshot_tail_bytes,
+        stamps,
     } = parsed
     else {
         auth::record_ws_auth_failure("wrong-token").await;
@@ -417,6 +421,7 @@ async fn authenticate(
         TokenVerdict::Ok(identity) => Some(AttachAuth {
             resume_from,
             snapshot_tail_bytes,
+            stamps,
             identity,
         }),
         TokenVerdict::Refused => {
@@ -652,6 +657,23 @@ struct OutboundCtx {
     session: Arc<Session>,
     snap_pos: u64,
     ping_every: Duration,
+    /// Send a `stamp` frame before each live output frame.
+    stamps: bool,
+}
+
+/// Wall-clock ms since the epoch, for `stamp` frames.
+fn unix_ms_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// The text frame that precedes a live output frame for a client that asked
+/// for stamps: the engine's send time, so a trace can split network from
+/// client time (WI-4950).
+fn stamp_frame(at: u64) -> String {
+    serde_json::to_string(&ServerControl::Stamp { at }).expect("Stamp serializes")
 }
 
 /// Outbound: broadcast chunks -> client. Bursts are coalesced into fewer
@@ -667,6 +689,7 @@ async fn outbound_loop(ctx: OutboundCtx) {
         session: outbound_session,
         snap_pos,
         ping_every,
+        stamps,
     } = ctx;
     // `snap_pos` is the dedup boundary handed to `live_skip`; `sent_pos` is
     // the absolute offset the client has been streamed up to. Both jump
@@ -835,6 +858,14 @@ async fn outbound_loop(ctx: OutboundCtx) {
 
                 let (frame, end) = coalesce(snap_pos, &drained);
                 if !frame.is_empty() {
+                    if stamps
+                        && sink
+                            .send(Message::Text(stamp_frame(unix_ms_now()).into()))
+                            .await
+                            .is_err()
+                    {
+                        break;
+                    }
                     if sink.send(Message::Binary(frame.into())).await.is_err() {
                         break;
                     }
@@ -965,6 +996,7 @@ async fn handle_socket(
         session: outbound_session,
         snap_pos,
         ping_every,
+        stamps: auth.stamps,
     }));
 
     // First one to finish terminates the other — aborted, not just dropped:
@@ -1053,6 +1085,14 @@ fn has_typed_bytes(data: &[u8]) -> bool {
 mod tests {
     use super::keepalive_expired;
     use std::time::Duration;
+
+    #[test]
+    fn stamp_frame_is_the_engine_send_time_control_frame() {
+        assert_eq!(
+            super::stamp_frame(1_700_000_000_123),
+            r#"{"type":"stamp","at":1700000000123}"#
+        );
+    }
 
     #[test]
     fn the_default_keepalive_closes_a_silent_socket_within_45_s() {
