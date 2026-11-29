@@ -39,6 +39,8 @@ pinned by the `application/resolve.rs` tests in the Rust core (WI-1058).
 | test_agent_cli_boot_contract.py | retired | `engine/deploy/agent-cli-install.sh` and `verify-agent-clis.sh`. Engine image boot, not the core. |
 | test_agent_clis.py | ported | Agent-CLI report service. The engine owns the mechanism; the core passes the report through. |
 | test_agent_ergonomics.py | ported | Registry aliases, the workflow walk, and summary mode in `registry.rs` and the work services. |
+| test_agy_integration.py | retired | Antigravity (`agy`) policy-hook adapter, hooks.json installer, MCP config from `mcp-bootstrap.sh`, and the `manifest-tarball` installer kind (WI-4967). It drives the shell scripts `engine/deploy/policy-hook.sh`, `mcp-bootstrap.sh` and `agent-cli-install.sh`. The engine side of agy config is `engine/server/src/agy_config.rs`, not the core crate. |
+| test_agy_profile.py | retired | `engine/deploy/agy-profile.sh`: a HOME per Antigravity CLI account with file token storage. Shell in the engine image, not the core crate; the Python test keeps driving the script. |
 | test_audit_query.py | ported | Audit filters in `storage/sqlite/declared.rs` and the audit service. |
 | test_auth.py | ported | `auth.rs` and `application/services/auth.rs`. |
 | test_benchmark.py | retired | Scale tripwire over the Python process. The cap itself is `the_backlog_is_capped_rather_than_unbounded` in `application/views.rs` (`RANKING_CANDIDATE_LIMIT`). The wall-clock suite is not re-run. |
@@ -62,6 +64,7 @@ pinned by the `application/resolve.rs` tests in the Rust core (WI-1058).
 | test_claim_check.py | unported | Completion claims checked against git and the forge are not yet in the Rust core. Deferred to WI-2588.
 | test_claude_profile.py | retired | `engine/deploy/claude-profile.sh` and `mcp-bootstrap.sh` (WI-1306, done). Shell in the engine image, not the core crate; there is no Rust replacement for the script driver — the Python test remains the one that runs the shell. Named accounts on `session.start` are a sessions concern and are tested with that service. |
 | test_cli.py | ported | `adapters/cli.rs`. |
+| test_client_diag_summary.py | retired | The client-diagnostics trace summariser (WI-4950): `src/vogt/core/client_diag.py` and `scripts/summarise_client_diag.py`, an operator tool that reads a stored trace and names the slow stage. Python-only. The route that stores traces is `engine/server/src/client_diag.rs`, tested in `engine/server/tests/client_diag.rs`, not the core crate. |
 | test_clone.py | ported | Clone service under `application/services`. |
 | test_cold_wake.py | unported | Cold-wake compaction decision is not yet in the Rust core. Deferred to WI-2588.
 | test_collectors.py | ported | `collectors/` and `application/collect.rs`. |
