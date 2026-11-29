@@ -23,6 +23,12 @@ pub struct ServiceAccount {
     pub private_key: String,
     pub client_email: String,
     pub token_uri: String,
+    /// Where FCM's HTTP v1 API lives. Absent in every real Google key, so
+    /// production always sends to `fcm.googleapis.com`; a test sets it to a
+    /// loopback fake FCM (WI-4951), the way `token_uri` already lets it fake
+    /// the OAuth exchange.
+    #[serde(default)]
+    pub fcm_api_base: Option<String>,
 }
 
 impl ServiceAccount {
@@ -73,6 +79,9 @@ struct CachedToken {
     /// Wall clock at which the cached token expires (we refresh a bit before).
     expires_at: Instant,
 }
+
+/// FCM's HTTP v1 API.
+const FCM_API_BASE: &str = "https://fcm.googleapis.com";
 
 pub struct FcmSender {
     sa: ServiceAccount,
@@ -144,7 +153,12 @@ impl FcmSender {
     ) -> Result<()> {
         let access = self.access_token().await?;
         let url = format!(
-            "https://fcm.googleapis.com/v1/projects/{}/messages:send",
+            "{}/v1/projects/{}/messages:send",
+            self.sa
+                .fcm_api_base
+                .as_deref()
+                .unwrap_or(FCM_API_BASE)
+                .trim_end_matches('/'),
             self.sa.project_id
         );
 
@@ -243,6 +257,7 @@ vclvKPGvKdcMHgwl3de3Aeh5t7/v6G8RAXkHrQSkpp8icU/EcOW9IimrxX4OBRRz
             private_key: TEST_RSA_PEM.into(),
             client_email: "svc@test-project.iam.gserviceaccount.com".into(),
             token_uri: "https://oauth2.googleapis.com/token".into(),
+            fcm_api_base: None,
         }
     }
 
