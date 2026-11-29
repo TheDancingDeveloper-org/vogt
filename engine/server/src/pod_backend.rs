@@ -1645,6 +1645,28 @@ pub fn is_shell_template(template: &SessionTemplate) -> bool {
     template.tags.iter().any(|tag| tag == "shell")
 }
 
+/// The node-local seccomp profile agy's agent container runs under
+/// (WI-4965), relative to the kubelet's seccomp root
+/// (`/var/lib/kubelet/seccomp/`). Ops installs it on every node: it is
+/// RuntimeDefault plus `clone`/`unshare` with `CLONE_NEWUSER`, which agy's
+/// shell sandbox needs (operator decision dec_01M8MPJNE3RZ29ZA3Z9CKF816V).
+pub const AGY_SECCOMP_PROFILE: &str = "profiles/vogt-agy-userns.json";
+
+/// The agent container's own seccomp profile: [`AGY_SECCOMP_PROFILE`] for a
+/// template tagged `agy`, otherwise `None`, which leaves the pod-level
+/// RuntimeDefault in force. Only the agent container is relaxed; init and
+/// sidecar containers keep the pod's profile.
+pub fn agent_seccomp_profile(template: &SessionTemplate) -> Option<SeccompProfile> {
+    template
+        .tags
+        .iter()
+        .any(|tag| tag == "agy")
+        .then(|| SeccompProfile {
+            type_: "Localhost".into(),
+            localhost_profile: Some(AGY_SECCOMP_PROFILE.into()),
+        })
+}
+
 /// The key names inside a tier pod's per-session identity Secret.
 const TIER_SECRET_CLIENT_ID_KEY: &str = "client-id";
 const TIER_SECRET_CLIENT_SECRET_KEY: &str = "client-secret";
@@ -2516,6 +2538,7 @@ pub fn pod_template(
                         drop: Some(vec!["ALL".into()]),
                         ..Default::default()
                     }),
+                    seccomp_profile: agent_seccomp_profile(template),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -4092,6 +4115,100 @@ mod tests {
     }
 
     #[test]
+    fn only_an_agy_template_gets_the_userns_seccomp_profile_on_its_agent_container() {
+        let cfg = PodConfig::default();
+        let mut template = SessionTemplate {
+            name: "agy".into(),
+            description: "agy".into(),
+            command: None,
+            cwd: None,
+            env: vec![],
+            default_name: None,
+            match_repo_names: vec![],
+            match_path_prefixes: vec![],
+            tags: vec!["agent".into(), "agy".into()],
+            backend: "pod".into(),
+            host_capable: false,
+            pod_capable: true,
+            account: None,
+        };
+        let build = |template: &SessionTemplate| {
+            pod_template(
+                &cfg,
+                template,
+                Uuid::nil(),
+                &project_source("demo", "rust-2"),
+                &[],
+                "agent",
+                None,
+                None,
+                None,
+                None,
+                vogt_session_agent::CODEX_APPROVAL_DEFAULT,
+                &[
+                    "vogt-agent-auth".into(),
+                    "run".into(),
+                    "--".into(),
+                    "agy".into(),
+                ],
+                None,
+            )
+        };
+        let pod = build(&template);
+        let spec = pod.spec.as_ref().unwrap();
+        // The pod level, and so every other container, keeps RuntimeDefault.
+        assert_eq!(
+            spec.security_context
+                .as_ref()
+                .unwrap()
+                .seccomp_profile
+                .as_ref()
+                .unwrap()
+                .type_,
+            "RuntimeDefault"
+        );
+        let agent = spec.containers[0].security_context.as_ref().unwrap();
+        let profile = agent.seccomp_profile.as_ref().unwrap();
+        assert_eq!(profile.type_, "Localhost");
+        assert_eq!(
+            profile.localhost_profile.as_deref(),
+            Some(AGY_SECCOMP_PROFILE)
+        );
+        // Nothing else in the agent's security context moves.
+        assert_eq!(agent.allow_privilege_escalation, Some(false));
+        assert_eq!(agent.read_only_root_filesystem, Some(true));
+        assert_eq!(
+            agent.capabilities.as_ref().unwrap().drop.as_deref(),
+            Some(&["ALL".to_string()][..])
+        );
+        assert_eq!(agent.capabilities.as_ref().unwrap().add, None);
+        assert_eq!(agent.privileged, None);
+        for c in spec
+            .containers
+            .iter()
+            .skip(1)
+            .chain(spec.init_containers.iter().flatten())
+        {
+            assert!(
+                c.security_context
+                    .as_ref()
+                    .and_then(|s| s.seccomp_profile.as_ref())
+                    .is_none(),
+                "{} must not get the agy profile",
+                c.name
+            );
+        }
+
+        template.tags = vec!["agent".into(), "claude".into()];
+        let other = build(&template);
+        let other = other.spec.as_ref().unwrap().containers[0]
+            .security_context
+            .as_ref()
+            .unwrap();
+        assert!(other.seccomp_profile.is_none());
+    }
+
+    #[test]
     fn pod_spec_has_session_identity_and_bootstrap_file_and_security_defaults() {
         let cfg = PodConfig {
             engine_endpoint: "http://192.168.1.75:18197".into(),
@@ -4181,6 +4298,8 @@ mod tests {
         );
         let security = container.security_context.as_ref().unwrap();
         assert_eq!(security.allow_privilege_escalation, Some(false));
+        // Not an agy template: the pod-level RuntimeDefault applies.
+        assert_eq!(security.seccomp_profile, None);
         assert_eq!(
             security
                 .capabilities
