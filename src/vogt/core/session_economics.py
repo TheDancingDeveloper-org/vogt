@@ -136,6 +136,8 @@ def meter(lines: Iterable[str], *, agent: str) -> SessionEconomics:
     #: A `compacted` line not yet followed by a token_count; a ContextCompaction
     #: item in that gap is the same compaction.
     codex_compaction_open = False
+    #: agy's per-step `tokens`: latest context, peak, cumulative output (WI-4970).
+    agy: dict[str, int] | None = None
 
     for raw in lines:
         text = raw.strip()
@@ -170,6 +172,18 @@ def meter(lines: Iterable[str], *, agent: str) -> SessionEconomics:
                 codex["output"] = reading[2]
             else:
                 codex["output"] += reading[3]
+
+        step = _agy_step_tokens(entry)
+        if step is not None:
+            if agy is None:
+                agy = {"context": 0, "peak": 0, "output": 0}
+            agy["context"] = step[0] + step[3]
+            agy["peak"] = max(agy["peak"], agy["context"])
+            agy["output"] += step[1] + step[2]
+            unkeyed_turns += 1
+            stamp = entry.get("timestamp")
+            if isinstance(stamp, str) and stamp:
+                stamps.append(stamp)
 
         if codex_compaction or _is_compaction(entry):
             compactions += 1
@@ -220,6 +234,10 @@ def meter(lines: Iterable[str], *, agent: str) -> SessionEconomics:
         peak = codex["peak"]
         output = codex["output"]
         window = codex["window"]
+    if agy is not None:
+        context = agy["context"]
+        peak = agy["peak"]
+        output = agy["output"]
 
     return SessionEconomics(
         turns=len(turn_ids) + unkeyed_turns,
@@ -230,7 +248,7 @@ def meter(lines: Iterable[str], *, agent: str) -> SessionEconomics:
         reads_repeated=sum(1 for n in reads.values() if n > 1),
         wall_clock=_timing(stamps),
         output_tokens=output,
-        usage_measured=(measured and peak > 0) or codex is not None,
+        usage_measured=(measured and peak > 0) or codex is not None or agy is not None,
         context_window_tokens=window,
     )
 
@@ -287,6 +305,39 @@ def _codex_token_count(
         _int(total.get("output_tokens")) if isinstance(total, dict) else None,
         _int(last.get("output_tokens")),
     )
+
+
+_AGY_TOKEN_KEYS: tuple[tuple[str, ...], ...] = (
+    ("input", "input_tokens"),
+    ("output", "output_tokens"),
+    ("thinking", "thinking_tokens"),
+    ("cache_read", "cache_read_tokens", "cache_read_input_tokens"),
+)
+
+
+def _agy_step_tokens(entry: Mapping[str, object]) -> tuple[int, int, int, int] | None:
+    """`(input, output, thinking, cache_read)` from an agy transcript
+    PLANNER_RESPONSE step's `tokens`, or None. Mirrors the engine's
+    `agy_step_tokens`."""
+    if entry.get("type") != "PLANNER_RESPONSE":
+        return None
+    tokens = entry.get("tokens")
+    if not isinstance(tokens, dict):
+        return None
+    found = False
+    out: list[int] = []
+    for keys in _AGY_TOKEN_KEYS:
+        value = 0
+        for key in keys:
+            if key in tokens:
+                if not isinstance(tokens[key], bool) and isinstance(tokens[key], int):
+                    found = True
+                    value = tokens[key]
+                break
+        out.append(value)
+    if not found:
+        return None
+    return (out[0], out[1], out[2], out[3])
 
 
 def _int(value: object) -> int:
