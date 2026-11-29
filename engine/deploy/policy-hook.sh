@@ -128,7 +128,8 @@ fi
 # (`{"decision": "allow|deny|ask|force_ask", "reason": ...}`), not an exit
 # code. This translates the request into the engine's shape, runs the very same
 # check below as a child (`vogt-policy-hook check`), and turns its exit status
-# into the decision: 0 allows, anything else denies with the child's stderr as
+# into the decision: 0 prints nothing (no opinion, so agy's normal permission
+# flow still runs), anything else denies with the child's stderr as
 # the reason. A payload this cannot read, or a shell tool call with no command
 # it can find, is denied: a check that cannot be asked fails closed. A tool
 # that is not a shell tool (file reads, edits) is allowed; the policy covers
@@ -195,7 +196,8 @@ sys.exit(0 if "tool_input" not in json.loads(sys.argv[1]) else 1)' "$translated"
             agy_deny "${reason:-refused by project policy}"
         fi
     fi
-    printf '{"decision":"allow"}'
+    # A pass prints no decision: an "allow" would approve the call and skip
+    # agy's own permission prompt (the person gate), as for Claude Code.
     exit 0
 fi
 

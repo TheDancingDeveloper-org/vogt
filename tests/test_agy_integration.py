@@ -103,7 +103,7 @@ def test_agy_allows_a_tool_that_is_not_a_shell(tmp_path: Path) -> None:
         _hook_env(tmp_path, None),
         _agy_payload("view_file", {"AbsolutePath": "/x"}),
     )
-    assert json.loads(result.stdout) == {"decision": "allow"}
+    assert result.stdout.strip() == ""
     assert result.returncode == 0
 
 
@@ -120,7 +120,7 @@ def test_agy_allows_a_harmless_command_without_asking_the_engine(
         )
     finally:
         broker.close()
-    assert json.loads(result.stdout)["decision"] == "allow"
+    assert result.stdout.strip() == ""
     assert broker.requests == []
 
 
@@ -146,7 +146,8 @@ def test_agy_deny_carries_the_engines_reason_and_the_translated_command(
     assert broker.requests[0]["cwd"] == "/w/sub"
 
 
-def test_agy_allow_from_the_engine_is_allow(tmp_path: Path) -> None:
+def test_agy_pass_from_the_engine_prints_no_allow_decision(tmp_path: Path) -> None:
+    # A pass must leave agy's own permission prompt in place: no "allow".
     broker = _Broker("allow")
     try:
         result = _sh(
@@ -157,7 +158,9 @@ def test_agy_allow_from_the_engine_is_allow(tmp_path: Path) -> None:
         )
     finally:
         broker.close()
-    assert json.loads(result.stdout)["decision"] == "allow"
+    assert result.returncode == 0
+    assert result.stdout.strip() == ""
+    assert "allow" not in result.stdout
     assert len(broker.requests) == 1
 
 

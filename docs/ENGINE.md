@@ -1723,9 +1723,11 @@ stdin (`toolCall: {name, args}`, `cwd`, `conversationId`, ...) and a decision
 printed on stdout, `{"decision": "allow|deny|ask|force_ask", "reason": ...}`,
 rather than an exit status. `vogt-policy-hook agy` is the adapter: it
 translates a shell tool call (`run_command`, command in `args.CommandLine`)
-into the engine's request, runs the same check as a child, and prints `allow`
-when it exits 0 and `deny` with the engine's reason otherwise. Other tools
-(reads, edits) are allowed, a payload it cannot read or a shell call with no
+into the engine's request, runs the same check as a child, and prints nothing
+when it exits 0 and `deny` with the engine's reason otherwise. A pass never
+prints `allow`: that would approve the call and skip agy's own permission
+prompt, the person gate, just as the Claude path sends no decision on a pass.
+Other tools (reads, edits) pass the same way, a payload it cannot read or a shell call with no
 command it can find is denied, and an unreachable engine fails closed exactly
 as above. `vogt-policy-hook install-policy-agy` adds the entry
 (`"vogt-policy": {"PreToolUse": [{"matcher": "*", ...}]}`) to
