@@ -8,6 +8,15 @@ import { SearchAddon, type ISearchResultChangeEvent } from "@xterm/addon-search"
 import { SerializeAddon } from "@xterm/addon-serialize";
 import "@xterm/xterm/css/xterm.css";
 import { attachWebglRenderer } from "./terminalRenderer";
+import {
+  createTerminalPerf,
+  noteComponentUpdate,
+  noteWebglCreated,
+  noteWebglDisposed,
+  noteXtermCreated,
+  noteXtermDisposed,
+  type TerminalPerf,
+} from "./terminalPerf";
 import { createTerminalWriteCoalescer, type TerminalWriteCoalescer } from "./terminalWriteCoalesce";
 import { openAttach, reportAuthResponse } from "./api";
 import { recheckAuth } from "./authRecheck";
@@ -302,6 +311,14 @@ const TerminalView: Component<Props> = (props) => {
   // queue so a flush cannot overtake a snapshot still parsing.
   let liveWrites: TerminalWriteCoalescer | null = null;
   let disposeWebgl: (() => void) | null = null;
+  // WI-4950: counters summarised through diag.ts every 30 s while mounted.
+  let perf: TerminalPerf | null = null;
+  let webglCounted = false;
+  const uncountWebgl = () => {
+    if (!webglCounted) return;
+    webglCounted = false;
+    noteWebglDisposed();
+  };
   let pageHideCleanup: (() => void) | null = null;
   const reconnect = new ReconnectTracker();
   const watchdog = new SocketWatchdog();
@@ -661,6 +678,7 @@ const TerminalView: Component<Props> = (props) => {
     // WI-991: replies xterm generates for queries found in replayed bytes
     // must not reach the program as typed input.
     if (replyGuard.shouldDrop(data)) return;
+    perf?.key();
     // Sticky Ctrl/Alt from the phone modkey row lands here for soft-keyboard
     // characters: `Ctrl` armed + `r` typed → `^R`.
     const next = applyStickyMods(data);
@@ -1048,15 +1066,22 @@ const TerminalView: Component<Props> = (props) => {
     search = new SearchAddon();
     term.loadAddon(search);
     search.onDidChangeResults((info) => props.onSearchResults?.(info));
+    perf?.dispose();
+    perf = createTerminalPerf({ sessionId: props.sessionId });
+    noteXtermCreated();
     liveWrites = createTerminalWriteCoalescer((chunk) => {
-      term?.write(chunk);
+      perf?.written(chunk.byteLength);
+      term?.write(chunk, () => perf?.parsed(chunk.byteLength));
     });
     pageHideCleanup?.();
     pageHideCleanup = installCacheFlushOnPageHide(flushCacheNow, window, document);
     const opened = term;
     void attachWebglRenderer(opened, {
-      onFallback: () => {
+      onFallback: (reason) => {
         disposeWebgl = null;
+        uncountWebgl();
+        if (reason === "context-loss") perf?.contextLost();
+        perf?.setRenderer("dom");
       },
     }).then((dispose) => {
       if (!dispose) return;
@@ -1064,7 +1089,13 @@ const TerminalView: Component<Props> = (props) => {
         dispose();
         return;
       }
-      disposeWebgl = dispose;
+      webglCounted = true;
+      noteWebglCreated();
+      perf?.setRenderer("webgl");
+      disposeWebgl = () => {
+        dispose();
+        uncountWebgl();
+      };
     });
     // A PTY program's window title (OSC 0/2) names the tab, and its bell (BEL)
     // lights the tab's activity dot — neither reached the tabs before.
@@ -1098,7 +1129,10 @@ const TerminalView: Component<Props> = (props) => {
     // (which grows `baseY` without moving the viewport, so `onScroll` alone
     // would miss it). Both handlers are disposed with the terminal.
     term.onScroll(() => refreshJumpToBottom());
-    term.onRender(() => refreshJumpToBottom());
+    term.onRender(() => {
+      noteComponentUpdate("terminalRender");
+      refreshJumpToBottom();
+    });
 
     // Wire input: user keystrokes → PTY stdin.
     // On a soft keyboard, IME composition commits are the one source of
@@ -1887,6 +1921,7 @@ const TerminalView: Component<Props> = (props) => {
         return;
       }
       const buf = new Uint8Array(ev.data as ArrayBuffer);
+      perf?.wsFrame(buf.byteLength);
       watchdog.noteOutput(Date.now());
       outputPosition = (outputPosition ?? 0) + buf.byteLength;
       appendToCache(buf);
@@ -1912,6 +1947,7 @@ const TerminalView: Component<Props> = (props) => {
       } else {
         scheduleCachePersist();
         liveWrites?.push(buf);
+        perf?.queueDepth(liveWrites?.pendingBytes() ?? 0);
       }
     });
     socket.addEventListener("close", (ev: Event) => {
@@ -2149,6 +2185,10 @@ const TerminalView: Component<Props> = (props) => {
     liveWrites = null;
     disposeWebgl?.();
     disposeWebgl = null;
+    uncountWebgl();
+    perf?.dispose();
+    perf = null;
+    if (term) noteXtermDisposed();
     pageHideCleanup?.();
     pageHideCleanup = null;
     wakeCleanup?.();
