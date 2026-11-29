@@ -1781,6 +1781,11 @@ pub enum ClientControl {
         /// byte-for-byte unchanged.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         snapshot_tail_bytes: Option<u64>,
+        /// Ask for a `stamp` control frame (the engine's send time) ahead of
+        /// each live output frame, so a client trace can separate network
+        /// delay from client delay (WI-4950). Off unless asked.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stamps: bool,
     },
     Resize {
         cols: u16,
@@ -1824,6 +1829,11 @@ pub enum ServerControl {
         rows: Option<u16>,
     },
     SnapshotDone,
+    /// The engine's wall-clock send time (ms since the epoch) for the binary
+    /// frame that follows. Sent only to a client that asked with `stamps`.
+    Stamp {
+        at: u64,
+    },
     /// The PTY was resized — by any attached client. Every attached client
     /// renders the stream at this size, whatever size its own pane fits, so a
     /// second viewer never draws a narrower or wider screen than the program
@@ -1914,6 +1924,7 @@ mod tests {
             token: "secret".into(),
             resume_from: None,
             snapshot_tail_bytes: None,
+            stamps: false,
         };
         assert_eq!(f.to_json(), r#"{"type":"auth","token":"secret"}"#);
     }
@@ -1925,6 +1936,7 @@ mod tests {
             token: "secret".into(),
             resume_from: None,
             snapshot_tail_bytes: Some(1_048_576),
+            stamps: false,
         };
         assert_eq!(
             cold.to_json(),
