@@ -299,3 +299,39 @@ async fn a_hibernated_session_is_a_409_session_hibernated() {
         assert!(body["hint"].as_str().unwrap().contains("wake"), "{body}");
     }
 }
+
+/// WI-4931: a pod started before the file ops existed sends a hello without
+/// `files`. The engine must answer 503 with a clear message and must not send
+/// it a `FileOp`, which that agent cannot parse and would answer by closing
+/// the stream.
+#[tokio::test]
+async fn a_pod_agent_that_predates_file_ops_gets_no_file_op() {
+    let mut h = harness_cfg(false, None, |_| {}).await;
+    let id = h.start().await;
+    let token = h.session_token(id).await;
+    let mut ws = h.connect(id, &token).await.expect("agent connects");
+    put(
+        &mut ws,
+        Frame::Hello {
+            session_id: id.to_string(),
+            files: false,
+        },
+    )
+    .await;
+    put(&mut ws, Frame::Resume { cursor: 0 }).await;
+    assert_eq!(take_skip_resize(&mut ws).await, Frame::Ack { offset: 0 });
+
+    let res =
+        h.client
+            .get(format!("{}/api/sessions/{id}/dir?path=.", h.base))
+            .send()
+            .await
+            .unwrap();
+    assert_eq!(res.status(), 503);
+    let said = res.text().await.unwrap();
+    assert!(said.contains("predates file access"), "{said}");
+
+    // The stream is still up: nothing was sent that the agent would reject.
+    put(&mut ws, Frame::Exited { status: Some(0) }).await;
+    ended(&h.state.sessions, id).await;
+}

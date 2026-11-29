@@ -298,6 +298,11 @@ pub fn read_cgroup_memory(root: &Path) -> Option<CgroupMemory> {
 pub enum Frame {
     Hello {
         session_id: String,
+        /// The agent answers `FileOp` frames (WI-4867). Additive: an older
+        /// agent omits it, and the engine then refuses file ops instead of
+        /// sending a frame the agent cannot parse (WI-4931).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        files: bool,
     },
     Resume {
         cursor: u64,
@@ -2500,7 +2505,7 @@ pub async fn run(config: Config) -> Result<(), AgentError> {
             tracing::info!("session-agent: connected to the engine");
             backoff = Duration::from_millis(100);
             let (mut sink, mut stream) = socket.split();
-            send_frame(&mut sink, &Frame::Hello { session_id: config.session_id.clone() }).await?;
+            send_frame(&mut sink, &Frame::Hello { session_id: config.session_id.clone(), files: true }).await?;
             send_frame(&mut sink, &Frame::Resume { cursor: acked }).await?;
             for frame in replay.resend_frames(acked) {
                 send_frame(&mut sink, &frame).await?;
