@@ -286,6 +286,7 @@ impl Harness {
             &mut ws,
             Frame::Hello {
                 session_id: id.to_string(),
+                files: true,
             },
         )
         .await;
