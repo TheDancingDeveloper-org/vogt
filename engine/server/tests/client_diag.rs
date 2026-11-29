@@ -187,3 +187,94 @@ async fn client_log_requires_a_token() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 }
+
+const SESSION: &str = "00000000-0000-0000-0000-000000000001";
+
+fn trace(n: usize) -> serde_json::Value {
+    let events: Vec<_> = (0..n)
+        .map(|i| json!({ "t": 1000 + i, "k": "ws", "v": 64 }))
+        .collect();
+    json!({
+        "session": SESSION, "note": "typing lags", "started": 1000, "sent": 2000,
+        "events": events, "facts": { "dpr": 2 }
+    })
+}
+
+#[tokio::test]
+async fn client_diag_stores_a_trace_and_reads_it_back() {
+    let base = boot(test_config()).await;
+    let client = auth_client();
+    let res = client
+        .post(format!("{base}/api/client-diag"))
+        .json(&trace(5))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+    let body: serde_json::Value = client
+        .get(format!("{base}/api/sessions/{SESSION}/client-diag"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let traces = body["traces"].as_array().unwrap();
+    assert_eq!(traces.len(), 1);
+    assert_eq!(traces[0]["trace"]["note"], "typing lags");
+    assert_eq!(traces[0]["trace"]["events"].as_array().unwrap().len(), 5);
+}
+
+#[tokio::test]
+async fn client_diag_caps_traces_per_session_and_rejects_bad_input() {
+    let base = boot(test_config()).await;
+    let client = auth_client();
+    for _ in 0..12 {
+        let res = client
+            .post(format!("{base}/api/client-diag"))
+            .json(&trace(1))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    let body: serde_json::Value = client
+        .get(format!(
+            "{base}/api/sessions/{SESSION}/client-diag?limit=50"
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(body["traces"].as_array().unwrap().len(), 10);
+
+    let mut bad = trace(1);
+    bad["session"] = json!("../../etc");
+    let res = client
+        .post(format!("{base}/api/client-diag"))
+        .json(&bad)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+    let res = client
+        .post(format!("{base}/api/client-diag"))
+        .json(&trace(4001))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+    let res = reqwest::Client::new()
+        .post(format!("{base}/api/client-diag"))
+        .json(&trace(1))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}

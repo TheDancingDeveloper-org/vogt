@@ -506,6 +506,13 @@ fn api_routes(state: &Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/assistant/tts", post(assistant_speech::tts))
         // The PWA's own diagnostics, onto this log stream (client_diag.rs).
         .route("/api/client-log", post(client_diag::ingest))
+        // Stored terminal traces from "Send diagnostics" (WI-4950).
+        .route(
+            "/api/client-diag",
+            post(client_diag::submit)
+                .layer(DefaultBodyLimit::max(client_diag::MAX_TRACE_BODY_BYTES)),
+        )
+        .route("/api/sessions/{id}/client-diag", get(client_diag::list))
         .route("/api/events", get(api::events_stream))
         .route("/api/auth/check", get(api::auth_check))
         .route("/api/status", get(api::operational_status))
