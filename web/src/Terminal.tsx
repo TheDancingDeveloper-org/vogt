@@ -8,6 +8,7 @@ import { SearchAddon, type ISearchResultChangeEvent } from "@xterm/addon-search"
 import { SerializeAddon } from "@xterm/addon-serialize";
 import "@xterm/xterm/css/xterm.css";
 import { attachWebglRenderer } from "./terminalRenderer";
+import { dropTrace, traceEnabled, traceFor, type TraceBuffer } from "./terminalTrace";
 import {
   createTerminalPerf,
   noteComponentUpdate,
@@ -18,7 +19,7 @@ import {
   type TerminalPerf,
 } from "./terminalPerf";
 import { createTerminalWriteCoalescer, type TerminalWriteCoalescer } from "./terminalWriteCoalesce";
-import { openAttach, reportAuthResponse } from "./api";
+import { api, openAttach, reportAuthResponse } from "./api";
 import { recheckAuth } from "./authRecheck";
 import type { RuntimeSocket } from "./runtimeTransport";
 import { readClipboardText, writeClipboardText } from "./clipboard";
@@ -313,6 +314,11 @@ const TerminalView: Component<Props> = (props) => {
   let disposeWebgl: (() => void) | null = null;
   // WI-4950: counters summarised through diag.ts every 30 s while mounted.
   let perf: TerminalPerf | null = null;
+  let trace: TraceBuffer | null = null;
+  const [traceOn, setTraceOn] = createSignal(false);
+  const [diagOpen, setDiagOpen] = createSignal(false);
+  const [diagNote, setDiagNote] = createSignal("");
+  const [diagState, setDiagState] = createSignal<"idle" | "sending" | "sent" | "failed">("idle");
   let webglCounted = false;
   const uncountWebgl = () => {
     if (!webglCounted) return;
@@ -413,6 +419,21 @@ const TerminalView: Component<Props> = (props) => {
     if (!term) return;
     setShowJumpToBottom(isBehindLiveTail(term.buffer.active));
   };
+  /** Upload the trace with a note. Silent about failure beyond the chip label. */
+  const sendDiagnostics = async () => {
+    if (!trace || diagState() === "sending") return;
+    setDiagState("sending");
+    try {
+      const facts = (perf?.summarise() ?? {}) as Record<string, unknown>;
+      await api.clientDiag(trace.upload(diagNote(), facts));
+      setDiagState("sent");
+      setDiagOpen(false);
+      setDiagNote("");
+    } catch {
+      setDiagState("failed");
+    }
+  };
+
   const jumpToBottom = () => {
     term?.scrollToBottom();
     setShowJumpToBottom(false);
@@ -697,6 +718,7 @@ const TerminalView: Component<Props> = (props) => {
     const want = size.request();
     if (!want) return;
     ws.send(JSON.stringify({ type: "resize", cols: want.cols, rows: want.rows }));
+    perf?.mark("resize", want.cols, want.rows);
   };
 
   /** Draw at the PTY's size (or the fitted one, before the engine names it). */
@@ -1067,7 +1089,9 @@ const TerminalView: Component<Props> = (props) => {
     term.loadAddon(search);
     search.onDidChangeResults((info) => props.onSearchResults?.(info));
     perf?.dispose();
-    perf = createTerminalPerf({ sessionId: props.sessionId });
+    trace = traceEnabled() ? traceFor(props.sessionId) : null;
+    setTraceOn(trace !== null);
+    perf = createTerminalPerf({ sessionId: props.sessionId, trace });
     noteXtermCreated();
     liveWrites = createTerminalWriteCoalescer((chunk) => {
       perf?.written(chunk.byteLength);
@@ -1413,6 +1437,7 @@ const TerminalView: Component<Props> = (props) => {
     // reader back down on every WebView focus and every event-stream loss —
     // which read as the terminal ignoring swipes.
     wakeCleanup = onWake((wake) => {
+      perf?.mark("wake", undefined, undefined, wake.reason);
       scheduleFit();
       // The event stream's reopen says it was down; a pane whose own socket
       // is open has nothing to recover, and reconnecting it here is what
@@ -1772,12 +1797,17 @@ const TerminalView: Component<Props> = (props) => {
                 rows?: number;
               }
             | { type: "snapshot-done" }
+            | { type: "stamp"; at: number }
             | { type: "resize"; cols: number; rows: number }
             | { type: "pong"; id: number; pos: number }
             | { type: "lag"; note?: string }
             | { type: "hibernated" }
             | { type: "input-refused"; reason?: string };
-          if (ctrl.type === "snapshot-start") {
+          if (ctrl.type === "stamp") {
+            // Engine send time for the next output frame (WI-4950).
+            perf?.mark("srv", Number(ctrl.at));
+          } else if (ctrl.type === "snapshot-start") {
+            perf?.mark("snap-start");
             replay?.cancel();
             // A new snapshot supersedes output held behind a resize; keep only
             // the size it carried.
@@ -1832,6 +1862,7 @@ const TerminalView: Component<Props> = (props) => {
             inSnapshot = true;
             setStatusText("Loading terminal...");
           } else if (ctrl.type === "snapshot-done") {
+            perf?.mark("snap-done");
             outputPosition = snapshotEndPosition ?? outputPosition;
             snapshotEndPosition = undefined;
             sendResize();
@@ -2188,6 +2219,8 @@ const TerminalView: Component<Props> = (props) => {
     uncountWebgl();
     perf?.dispose();
     perf = null;
+    if (trace) dropTrace(props.sessionId);
+    trace = null;
     if (term) noteXtermDisposed();
     pageHideCleanup?.();
     pageHideCleanup = null;
@@ -2350,6 +2383,45 @@ const TerminalView: Component<Props> = (props) => {
           >
             Paste
           </button>
+        </Show>
+        <Show when={traceOn()}>
+          <div class="terminal-diag" onPointerDown={(e) => e.stopPropagation()}>
+            <Show
+              when={diagOpen()}
+              fallback={
+                <button
+                  type="button"
+                  class="terminal-diag-button"
+                  onClick={() => {
+                    setDiagState("idle");
+                    setDiagOpen(true);
+                  }}
+                >
+                  {diagState() === "sent" ? "Diagnostics sent" : "Send diagnostics"}
+                </button>
+              }
+            >
+              <input
+                type="text"
+                class="terminal-diag-note"
+                placeholder="What lagged? (optional)"
+                maxLength={500}
+                value={diagNote()}
+                onInput={(e) => setDiagNote(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Enter") void sendDiagnostics();
+                  if (e.key === "Escape") setDiagOpen(false);
+                }}
+              />
+              <button type="button" class="terminal-diag-button" onClick={() => void sendDiagnostics()}>
+                {diagState() === "sending" ? "Sending…" : diagState() === "failed" ? "Retry" : "Send"}
+              </button>
+              <button type="button" class="terminal-diag-button" onClick={() => setDiagOpen(false)}>
+                Cancel
+              </button>
+            </Show>
+          </div>
         </Show>
         <Show when={showJumpToBottom()}>
           <button
