@@ -213,6 +213,9 @@ pub struct PodLink {
     /// (WI-4867). The stream loop hands each `FileResult` to its waiter.
     file_waiters: parking_lot::Mutex<HashMap<u64, tokio::sync::oneshot::Sender<FileOpResult>>>,
     next_file_id: AtomicU64,
+    /// The attached agent said in its hello that it answers file ops. An
+    /// agent from before WI-4867 would close the stream on the frame (WI-4931).
+    agent_files: AtomicBool,
 }
 
 /// Why a proxied file op got no answer from the pod agent (WI-4867).
@@ -282,6 +285,7 @@ impl PodLink {
             log: parking_lot::Mutex::new(None),
             file_waiters: parking_lot::Mutex::new(HashMap::new()),
             next_file_id: AtomicU64::new(1),
+            agent_files: AtomicBool::new(false),
         }
     }
 
@@ -1205,6 +1209,12 @@ impl AgentAuth {
         if !link.is_connected() {
             return Err(FileOpFailure::NotAttached);
         }
+        if !link.agent_files.load(Ordering::Acquire) {
+            return Err(FileOpFailure::Unavailable(
+                "this pod's session agent predates file access; restart the session to browse its files"
+                    .into(),
+            ));
+        }
         let frame_id = link.next_file_id.fetch_add(1, Ordering::AcqRel);
         let (tx, rx) = tokio::sync::oneshot::channel();
         link.file_waiters.lock().insert(frame_id, tx);
@@ -1863,6 +1873,10 @@ where
         Some(Ok(axum::extract::ws::Message::Text(t))) => serde_json::from_str::<Frame>(&t).ok(),
         _ => None,
     };
+    link.agent_files.store(
+        matches!(hello, Some(Frame::Hello { files: true, .. })),
+        Ordering::Release,
+    );
     if !hello
         .as_ref()
         .is_some_and(|f| crate::pod_backend::validate_agent_hello(f, id).is_ok())
@@ -2265,6 +2279,7 @@ mod tests {
         };
         agent.send(Frame::Hello {
             session_id: id.to_string(),
+            files: true,
         });
         agent
     }
