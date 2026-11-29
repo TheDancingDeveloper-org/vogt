@@ -316,6 +316,16 @@ const TerminalView: Component<Props> = (props) => {
   let perf: TerminalPerf | null = null;
   let trace: TraceBuffer | null = null;
   const [traceOn, setTraceOn] = createSignal(false);
+  // Replay, snapshot and dormancy writes go through here so the written and
+  // parsed counters cover every byte xterm is given, not only live frames.
+  const writeCounted = (d: Uint8Array | string, cb?: () => void): void => {
+    const bytes = typeof d === "string" ? d.length : d.byteLength;
+    perf?.written(bytes);
+    term?.write(d, () => {
+      perf?.parsed(bytes);
+      cb?.();
+    });
+  };
   const [diagOpen, setDiagOpen] = createSignal(false);
   const [diagNote, setDiagNote] = createSignal("");
   const [diagState, setDiagState] = createSignal<"idle" | "sending" | "sent" | "failed">("idle");
@@ -1680,7 +1690,7 @@ const TerminalView: Component<Props> = (props) => {
           done();
           return;
         }
-        replyGuard.write((d, cb) => term?.write(d, cb), chunk, done);
+        replyGuard.write(writeCounted, chunk, done);
       },
       {
         kind: "cache",
@@ -1715,7 +1725,7 @@ const TerminalView: Component<Props> = (props) => {
       // reports no replay at all.
       const startedAt = replayClock();
       // WI-991: the restored bytes can carry query replies too; see replyGuard.
-      replyGuard.write((d, cb) => term?.write(d, cb), restored, () => {
+      replyGuard.write(writeCounted, restored, () => {
         recordReplayMeasure("cache", startedAt);
         if (destroyed) return;
         term?.scrollToBottom();
@@ -1828,7 +1838,7 @@ const TerminalView: Component<Props> = (props) => {
                   done();
                   return;
                 }
-                replyGuard.write((d, cb) => term?.write(d, cb), chunk, done);
+                replyGuard.write(writeCounted, chunk, done);
               },
               { kind: "snapshot" },
             );
@@ -1905,7 +1915,7 @@ const TerminalView: Component<Props> = (props) => {
                 for (const item of held) {
                   if (item instanceof Uint8Array) {
                     liveWrites?.flush();
-                    term?.write(item);
+                    writeCounted(item);
                   }
                   else applyAnnouncedSize(item, false);
                 }
@@ -1973,7 +1983,7 @@ const TerminalView: Component<Props> = (props) => {
         // queue until the snapshot parser has drained.
         if (!replay?.enqueue(buf)) {
           liveWrites?.flush();
-          term?.write(buf);
+          writeCounted(buf);
         }
       } else {
         scheduleCachePersist();
@@ -2090,7 +2100,7 @@ const TerminalView: Component<Props> = (props) => {
       props.sessionId,
       (chunk, done) => {
         if (!term) { done(); return; }
-        replyGuard.write((d, cb) => term?.write(d, cb), chunk, done);
+        replyGuard.write(writeCounted, chunk, done);
       },
       { kind: "cache" },
     );
