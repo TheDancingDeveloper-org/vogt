@@ -308,6 +308,33 @@ paths:
                     screen_tail: { type: array, items: { type: string } }
                     ready: { type: boolean }
         "400": { $ref: "#/components/responses/BadRequest" }
+  /api/sessions/{id}/client-diag:
+    parameters:
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      tags: [sessions]
+      summary: The newest stored terminal performance traces, newest first.
+      description: >-
+        What the PWA's "Send diagnostics" uploaded (WI-4950): sizes and
+        timings only, never terminal text. At most 10 are kept per session.
+      operationId: getSessionClientDiag
+      x-capability: sessions
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: How many traces to return (default 1, at most 10).
+          schema: { type: integer, minimum: 1, maximum: 10 }
+      responses:
+        "200":
+          description: The traces.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  session: { type: string }
+                  traces: { type: array, items: { type: object } }
   /api/sessions/{id}/screen:
     parameters:
       - $ref: "#/components/parameters/SessionId"
