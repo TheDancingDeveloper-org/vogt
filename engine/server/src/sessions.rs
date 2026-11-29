@@ -3193,6 +3193,14 @@ impl SessionRegistry {
         // Claude Code and Codex each ask, per directory, whether to trust
         // it. Answer both before the CLI starts, so a woken or driven
         // session does not sit at a modal (WI-917, WI-1667).
+        if agent.as_deref() == Some("agy") && self.cfg.agent_onboarding.enabled {
+            // agy's onboarding pages and per-folder trust prompt (WI-4965).
+            let cwd = spec
+                .cwd
+                .clone()
+                .unwrap_or_else(|| self.cfg.default_cwd.to_string_lossy().into_owned());
+            crate::agy_config::prepare(spec.env.as_deref().unwrap_or_default(), &cwd);
+        }
         if matches!(agent.as_deref(), Some("claude" | "codex")) {
             let cwd = spec
                 .cwd
