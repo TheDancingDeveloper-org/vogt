@@ -51,7 +51,7 @@ const BORDER: &[char] = &[
 /// because a TUI may position words with cursor moves rather than spaces.
 static MENTIONS: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
     regex::bytes::Regex::new(
-        r"(?i)permission\s*required|always\s*allow|allow\s*once|do\s*you\s*want\s*to|would\s*you\s*like\s*to\s*(?:run|make|apply|allow|grant|send)|allow\s*(?:command|.{1,80}?to\s*run\s*tool)|press\s*\S+\s*to\s*confirm\s*or\s*\S+\s*to\s*cancel|field\s*\d+\s*/\s*\d+|needs\s*your\s*approval|approve\s*network|grant\s*these\s*permissions|send\s*input\s*to|automatically\s*den|requires\s*approval|trust\s*the\s*files|trust\s*this\s*folder|project\s*you\s*(?:created|trust)|external\s*claude\.md|outside\s*(?:of\s*)?(?:the\s*)?(?:current\s*)?working\s*director|enter\s*to\s*select",
+        r"(?i)permission\s*required|always\s*allow|allow\s*once|do\s*you\s*want\s*to|would\s*you\s*like\s*to\s*(?:run|make|apply|allow|grant|send)|allow\s*(?:command|.{1,80}?to\s*run\s*tool)|press\s*\S+\s*to\s*confirm\s*or\s*\S+\s*to\s*cancel|field\s*\d+\s*/\s*\d+|needs\s*your\s*approval|approve\s*network|grant\s*these\s*permissions|send\s*input\s*to|automatically\s*den|requires\s*approval|trust\s*the\s*files|trust\s*this\s*folder|project\s*you\s*(?:created|trust)|external\s*claude\.md|outside\s*(?:of\s*)?(?:the\s*)?(?:current\s*)?working\s*director|enter\s*to\s*select|allow\s*agy\s*to|required\s*the\s*\S+\s*permission",
     )
     .expect("approval prefilter compiles")
 });
@@ -60,7 +60,7 @@ static MENTIONS: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
 /// line of the rendered screen.
 static QUESTION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)^(?:do you want to (?:proceed|make this edit|make these edits|create|run|allow|delete|overwrite|fetch|use|write|execute|apply)\b.*\?|would you like to (?:run|make|apply|allow)\b.*\?|allow (?:command|this command|edit|tool)\b.*\??|.*\brequires approval\b.*|do you trust the files in this folder\??|trust this folder\??|.*\bis this a project you (?:created or one you )?trust\b.*\??|allow external claude\.md(?: file)? imports\??)$",
+        r"(?i)^(?:do you want to (?:proceed|make this edit|make these edits|create|run|allow|delete|overwrite|fetch|use|write|execute|apply)\b.*\?|would you like to (?:run|make|apply|allow)\b.*\?|allow (?:command|this command|edit|tool)\b.*\??|.*\brequires approval\b.*|do you trust the files in this folder\??|trust this folder\??|.*\bis this a project you (?:created or one you )?trust\b.*\??|allow external claude\.md(?: file)? imports\??|allow agy to\b.*\??|.*\brequires? the .?[a-z_]+.? permission\b.*)$",
     )
     .expect("approval question regex compiles")
 });
@@ -267,6 +267,24 @@ impl Pending {
 fn rfc3339(ts: time::OffsetDateTime) -> String {
     ts.format(&time::format_description::well_known::Rfc3339)
         .unwrap_or_else(|_| ts.to_string())
+}
+
+/// Google Antigravity's headless refusal: with no TTY it cannot ask, so it
+/// denies the permission and exits 2 (WI-4969, spike WI-4933):
+/// `a tool required the "command" permission that headless mode cannot prompt for`.
+static AGY_HEADLESS_DENIAL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)a tool required the "?([a-z_ ]+?)"? permission that headless mode cannot prompt for"#)
+        .expect("agy headless denial compiles")
+});
+
+/// The permission an agy headless run was refused, when `output` says so.
+/// A run that ends this way did not succeed whatever else it printed: it is
+/// blocked on a person, and a caller reading exit 2 plus this text reports
+/// it blocked rather than done.
+pub fn headless_permission_denial(output: &str) -> Option<String> {
+    AGY_HEADLESS_DENIAL
+        .captures(output)
+        .map(|c| c[1].trim().to_string())
 }
 
 /// Whether an ANSI-stripped tail may contain a permission dialog. Cheap; a
@@ -1140,6 +1158,32 @@ Enter to select · ↑/↓ to navigate · Esc to cancel";
         assert_eq!(keys_to_choose(&menu(1), 3, true).unwrap(), "\x1b[C\x1b[C\r");
         assert_eq!(keys_to_choose(&menu(3), 2, true).unwrap(), "\x1b[D\r");
         assert_eq!(keys_to_choose(&menu(1), 4, false), None);
+    }
+
+    /// WI-4969. No agy dialog capture exists yet (the spike recorded the
+    /// wording, not a screen), so this is a synthetic screen in the shape
+    /// every numbered dialog here shares. Replace with a capture when one lands.
+    #[test]
+    fn an_agy_permission_dialog_needs_a_person() {
+        let screen = lines(
+            "Allow agy to run this command?\n\n  $ rm -rf build\n\n❯ 1. Allow once\n  2. Allow always\n  3. Deny\n",
+        );
+        let found = detect(&screen, &[]).expect("agy dialog detected");
+        assert_eq!(found.kind, "permission");
+        assert!(crate::person_gate::needs_person(found.kind));
+        assert!(found.command_excerpt.contains("rm -rf build") || found.options.len() == 3);
+        let tool = lines("The \"command\" permission is required\n");
+        assert!(detect(&tool, &[]).is_none(), "no options, no dialog");
+        assert!(mentions_approval(b"Allow agy to run"));
+        // Ordinary agy output is not a dialog.
+        assert!(detect(&lines("? for shortcuts  accept-edits · gemini\n"), &[]).is_none());
+    }
+
+    #[test]
+    fn a_headless_plan_mode_denial_is_a_blocked_run() {
+        let out = "error: a tool required the \"command\" permission that headless mode cannot prompt for";
+        assert_eq!(headless_permission_denial(out).as_deref(), Some("command"));
+        assert_eq!(headless_permission_denial("all done"), None);
     }
 
     #[test]

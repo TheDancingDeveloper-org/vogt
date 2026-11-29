@@ -234,6 +234,8 @@ mod tests {
     fn only_permission_kinds_need_a_person() {
         assert!(needs_person("permission"));
         assert!(needs_person("read-outside-cwd"));
+        // agy's TUI dialog and a PreToolUse `ask`/`force_ask` both surface as
+        // the same "permission" dialog (WI-4969).
         assert!(!needs_person("folder-trust"));
         assert!(!needs_person("external-imports"));
     }

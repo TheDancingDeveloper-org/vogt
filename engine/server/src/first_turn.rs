@@ -78,7 +78,11 @@ const POLL: Duration = Duration::from_millis(100);
 /// without a quiet gap and ends inside the readiness window leaves no evidence
 /// at all, and a retry there would type a second prompt into a session that
 /// already took its first (WI-4186 review). `opencode` takes no first prompt,
-/// so a retry there would be guesswork.
+/// so a retry there would be guesswork. `agy` (WI-4969) is the same as Claude:
+/// it takes the brief as its launch prompt, and its busy footer is a screen
+/// state, not a turn-start stamp this watch can remember, so an Enter retry
+/// could double-submit. A first prompt that never lands shows as an idle
+/// composer for the autopilot nudge to handle.
 pub const FIRST_TURN_AGENTS: &[&str] = &["codex"];
 
 /// Whether the engine starts the watch for a session it just spawned: only a
@@ -340,6 +344,10 @@ mod tests {
         assert!(watches(true, true, Some("codex")));
         assert!(!watches(true, true, Some("claude")));
         assert!(!watches(true, true, Some("opencode")));
+        assert!(
+            !watches(true, true, Some("agy")),
+            "agy takes its brief at launch"
+        );
         assert!(!watches(true, true, None));
         assert!(
             !watches(false, true, Some("codex")),
