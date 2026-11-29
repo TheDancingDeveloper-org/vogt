@@ -302,6 +302,31 @@ impl SessionTemplate {
                 // asked for as a pod (WI-4130).
                 pod_capable: true,
             },
+            // Antigravity CLI (WI-4967). The template only names the command;
+            // the engine's agent-kind plumbing (launch flags, resume, screen)
+            // is WI-4968. Pod only, as for Codex: the image bakes `agy` at the
+            // agent-versions.env pin with its updater off, and the pod's
+            // mcp-bootstrap writes its MCP config.
+            SessionTemplate {
+                name: "Antigravity (protected)".to_string(),
+                description: "Google Antigravity CLI (agy) through agent-auth".to_string(),
+                command: Some(vec![
+                    "vogt-agent-auth".to_string(),
+                    "run".to_string(),
+                    "--".to_string(),
+                    "agy".to_string(),
+                ]),
+                cwd: None,
+                env: vec![],
+                default_name: Some("{repo_name}-agy-{timestamp}".to_string()),
+                match_repo_names: vec![],
+                match_path_prefixes: vec![],
+                tags: vec!["agent".to_string(), "agy".to_string()],
+                account: None,
+                backend: "pod".to_string(),
+                host_capable: false,
+                pod_capable: false,
+            },
             SessionTemplate {
                 name: "Python Env".to_string(),
                 description: "Python development environment".to_string(),
@@ -3184,6 +3209,17 @@ mod prefix_tests {
         assert_eq!(opencode.backend, "local");
         assert!(opencode.supports_host(), "the default stays the host");
         assert!(opencode.supports_pod(), "opencode may run in a pod");
+        let agy = cfg
+            .session_templates
+            .iter()
+            .find(|t| t.name == "Antigravity (protected)")
+            .unwrap();
+        assert_eq!(agy.backend, "pod", "agy runs in a pod only");
+        assert!(!agy.supports_host());
+        assert_eq!(
+            agy.command.as_deref(),
+            Some(&["vogt-agent-auth", "run", "--", "agy"].map(String::from)[..])
+        );
         unsafe {
             std::env::set_var("VOGT_ENGINE_SESSION_BACKEND", "pod");
             std::env::set_var("ENGINE_POD_BACKENDS_ENABLED", "true");

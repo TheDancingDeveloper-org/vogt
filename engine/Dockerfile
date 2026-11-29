@@ -424,8 +424,8 @@ RUN set -eu; \
     codex_acp_version="${CODEX_ACP_VERSION:-${VOGT_CODEX_ACP_VERSION}}"; \
     claude_code_version="${CLAUDE_CODE_VERSION:-${VOGT_CLAUDE_CODE_VERSION}}"; \
     opencode_version="${OPENCODE_VERSION:-${VOGT_OPENCODE_VERSION}}"; \
-    printf 'codex\t%s\tcodex\tVOGT_CODEX_SHA\tgithub-release\ncodex-acp\t@agentclientprotocol/codex-acp\tcodex-acp\tVOGT_CODEX_ACP_VERSION\tnpm\ncodex-npm\t@openai/codex\tcodex\tVOGT_CODEX_VERSION\tnpm\nclaude-code\t@anthropic-ai/claude-code\tclaude\tVOGT_CLAUDE_CODE_VERSION\tnpm\nopencode\topencode-ai\topencode\tVOGT_OPENCODE_VERSION\tnpm\ngo\thttps://go.dev/dl\tgo\tVOGT_GO_VERSION\tgo-dist\n' \
-        "$VOGT_CODEX_SOURCE" \
+    printf 'codex\t%s\tcodex\tVOGT_CODEX_SHA\tgithub-release\ncodex-acp\t@agentclientprotocol/codex-acp\tcodex-acp\tVOGT_CODEX_ACP_VERSION\tnpm\ncodex-npm\t@openai/codex\tcodex\tVOGT_CODEX_VERSION\tnpm\nclaude-code\t@anthropic-ai/claude-code\tclaude\tVOGT_CLAUDE_CODE_VERSION\tnpm\nopencode\topencode-ai\topencode\tVOGT_OPENCODE_VERSION\tnpm\ngo\thttps://go.dev/dl\tgo\tVOGT_GO_VERSION\tgo-dist\nagy\t%s\tagy\tVOGT_AGY_VERSION\tmanifest-tarball\n' \
+        "$VOGT_CODEX_SOURCE" "$VOGT_AGY_MANIFEST_URL" \
         > /usr/local/share/vogt/agent-clis.tools; \
     pkgs=""; \
     if [ "$INSTALL_AI_CLIENTS" = "true" ]; then \
@@ -491,6 +491,29 @@ RUN set -eu; \
         fi; \
     fi
 
+# The Antigravity CLI `agy` (WI-4967) is a vendor tarball, not an npm package:
+# the url and sha512 recorded in agent-versions.env are the contract, checked
+# with sha512sum before anything is installed, and the tarball's one
+# executable (`antigravity`) is installed as `agy`. Only the build's own
+# architecture is read.
+RUN set -eu; \
+    if [ "$INSTALL_AI_CLIENTS" = "true" ]; then \
+    . /usr/local/share/vogt/agent-versions.env; \
+    case "$(dpkg --print-architecture)" in \
+        amd64) agy_url="$VOGT_AGY_URL_LINUX_AMD64"; agy_sum="$VOGT_AGY_SHA512_LINUX_AMD64" ;; \
+        arm64) agy_url="$VOGT_AGY_URL_LINUX_ARM64"; agy_sum="$VOGT_AGY_SHA512_LINUX_ARM64" ;; \
+        *) echo "no pinned agy for $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "$agy_url" -o /tmp/agy.tar.gz; \
+    echo "$agy_sum  /tmp/agy.tar.gz" | sha512sum -c -; \
+    mkdir /tmp/agy-x; tar -xzf /tmp/agy.tar.gz -C /tmp/agy-x; \
+    agy_bin="$(find /tmp/agy-x -maxdepth 2 -type f -name antigravity | head -n 1)"; \
+    [ -n "$agy_bin" ] || { echo "the agy archive carries no antigravity executable" >&2; exit 1; }; \
+    install -m 0755 "$agy_bin" /usr/local/bin/agy; \
+    rm -rf /tmp/agy.tar.gz /tmp/agy-x; \
+    /usr/local/bin/agy --version >/dev/null; \
+    fi
+
 # What this image *carries* as a managed pin, not what the build asked for.
 # The runtime installer treats a row here as proof that the matching image
 # copy exists (a request for the baked version then points `current` back at
@@ -517,6 +540,9 @@ RUN set -eu; \
         fi; \
         if [ -x /usr/local/bin/opencode ]; then \
             printf 'opencode=%s\n' "${OPENCODE_VERSION:-${VOGT_OPENCODE_VERSION}}" >> "$manifest"; \
+        fi; \
+        if [ -x /usr/local/bin/agy ]; then \
+            printf 'agy=%s\n' "$VOGT_AGY_VERSION" >> "$manifest"; \
         fi; \
     fi; \
     printf 'go=%s\n' "$(go version | sed -n 's/^go version go\([^ ]*\) .*/\1/p')" >> "$manifest"; \
@@ -548,6 +574,9 @@ ENV DISABLE_UPDATES=1
 # opencode's own self-update, for the same reason (WI-929): it would otherwise
 # walk past the pin from inside a session.
 ENV OPENCODE_DISABLE_AUTOUPDATE=1
+# agy's updater (WI-4967) spawns on every launch. The value must be exactly
+# `true`: "1" was observed to leave the background updater running (WI-4933).
+ENV AGY_CLI_DISABLE_AUTO_UPDATE=true
 
 # Read-only MCP servers an agent may be given (docs/ENGINE.md §4): GitHub,
 # Grafana and Gitea/Forgejo. Exact release versions, each tarball checked
