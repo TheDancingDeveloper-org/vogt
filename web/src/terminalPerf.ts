@@ -10,6 +10,7 @@
 // entry point is a no-op when `vogt.diag=0`.
 
 import { diag, diagEnabled } from "./diag";
+import type { TraceBuffer } from "./terminalTrace";
 
 export const PERF_SUMMARY_MS = 30_000;
 /** A keypress with no echo inside this window is not counted as a latency. */
@@ -146,6 +147,8 @@ export interface TerminalPerf {
   key(): void;
   setRenderer(r: Renderer): void;
   contextLost(): void;
+  /** A timeline-only event for the trace (no-op when tracing is off). */
+  mark(kind: string, v?: number, w?: number, label?: string): void;
   /** Emit a summary now and reset the window. */
   summarise(): Record<string, unknown>;
   dispose(): void;
@@ -154,6 +157,8 @@ export interface TerminalPerf {
 export interface TerminalPerfOptions {
   sessionId: string;
   env?: PerfEnv;
+  /** When set, every hook also lands in this ring buffer. */
+  trace?: TraceBuffer | null;
   /** Sink for the summary; defaults to diag(). */
   emit?: (event: string, fields: Record<string, unknown>) => void;
 }
@@ -183,7 +188,9 @@ export function createTerminalPerf(opts: TerminalPerfOptions): TerminalPerf {
   const updatesAtStart = new Map(updateCounts);
   let facts: Record<string, unknown> | null = null;
 
+  const trace = opts.trace ?? null;
   const stopLong = env.observeLongTasks((d) => {
+    trace?.record("long", d);
     longTasks += 1;
     if (d > longTaskWorst) longTaskWorst = d;
   });
@@ -263,6 +270,7 @@ export function createTerminalPerf(opts: TerminalPerfOptions): TerminalPerf {
     wsFrame(bytes) {
       wsFrames += 1;
       wsBytes += bytes;
+      trace?.record("ws", bytes);
       // The first output after a keypress is taken as its echo.
       const now = env.now();
       while (pendingKeys.length > 0 && now - (pendingKeys[0] ?? now) > ECHO_WINDOW_MS) {
@@ -272,20 +280,24 @@ export function createTerminalPerf(opts: TerminalPerfOptions): TerminalPerf {
       if (at !== undefined) {
         latencyN += 1;
         const ms = now - at;
+        trace?.record("echo", ms);
         if (latencies.length < MAX_LATENCY_SAMPLES) latencies.push(ms);
         else latencies[latencyN % MAX_LATENCY_SAMPLES] = ms;
       }
     },
     written(bytes) {
       writtenBytes += bytes;
+      trace?.record("wq", bytes);
     },
     parsed(bytes) {
       parsedBytes += bytes;
+      trace?.record("wd", bytes);
     },
     queueDepth(bytes) {
       if (bytes > queueMax) queueMax = bytes;
     },
     key() {
+      trace?.record("key");
       if (pendingKeys.length >= MAX_PENDING_KEYS) pendingKeys.shift();
       pendingKeys.push(env.now());
     },
@@ -294,6 +306,9 @@ export function createTerminalPerf(opts: TerminalPerfOptions): TerminalPerf {
     },
     contextLost() {
       contextLosses += 1;
+    },
+    mark(kind, v, w, label) {
+      trace?.record(kind, v, w, label);
     },
     summarise,
     dispose() {
@@ -312,6 +327,7 @@ const NOOP: TerminalPerf = {
   key() {},
   setRenderer() {},
   contextLost() {},
+  mark() {},
   summarise: () => ({}),
   dispose() {},
 };
