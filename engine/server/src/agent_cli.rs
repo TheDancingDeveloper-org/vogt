@@ -347,15 +347,6 @@ pub fn launch_with_codex(
         }
         return Ok(Launch::default());
     }
-    if binary == "agy" && resume.is_some() {
-        // Named rather than dropped: agy's resume (`-r`) is WI-4966, and a
-        // session that ignored it would look like it honoured the request.
-        return Err(ApiError::BadRequest(
-            "agy is recognised as an agent CLI, but resuming its conversation \
-             is not supported yet"
-                .into(),
-        ));
-    }
     if binary == "opencode" && effort.is_some() {
         // Named rather than dropped: OpenCode takes a model and has no effort
         // control, and a session that ignored the second half of the request
@@ -478,7 +469,13 @@ pub fn launch_with_codex(
             env.extend(req.opencode_xdg.iter().cloned());
         }
         "agy" => {
-            rewritten.extend(agy_args(model, effort, req.permission_mode, prompt)?);
+            rewritten.extend(agy_args(
+                model,
+                effort,
+                req.permission_mode,
+                resume,
+                prompt,
+            )?);
             env.extend(
                 AGY_ENV
                     .iter()
@@ -507,9 +504,15 @@ pub fn agy_args(
     model: Option<&str>,
     effort: Option<&str>,
     permission_mode: Option<&str>,
+    resume: Option<&str>,
     prompt: Option<String>,
 ) -> Result<Vec<String>> {
     let mut args = Vec::new();
+    // `-r <id>` resumes the conversation: agy mints its own id, so resume is
+    // the only way one is named at launch (WI-4966).
+    if let Some(id) = resume {
+        args.extend(["-r".to_string(), id.to_string()]);
+    }
     if let Some(model) = model {
         args.extend(["--model".to_string(), model.to_string()]);
     }
@@ -2351,9 +2354,24 @@ mod agy_tests {
     }
 
     #[test]
-    fn agy_refuses_a_resume_rather_than_ignoring_it() {
+    fn agy_resumes_with_dash_r() {
+        let id = "0e6f1d2a-1111-4222-8333-944455556666";
         let req = LaunchRequest {
-            resume: Some("0e6f1d2a-1111-4222-8333-944455556666"),
+            resume: Some(id),
+            ..LaunchRequest::bare()
+        };
+        let launch = launch(Some(&agy()), &req).unwrap();
+        assert_eq!(launch.command.unwrap()[4..], ["-r", id].map(String::from));
+        let conv = conversation(Some(&agy()), Some(id), Uuid::nil(), true).unwrap();
+        assert_eq!((conv.agent.as_str(), conv.id.as_str()), ("agy", id));
+        // agy cannot be pinned: a fresh launch names no conversation.
+        assert!(conversation(Some(&agy()), None, Uuid::nil(), true).is_none());
+    }
+
+    #[test]
+    fn agy_refuses_a_dash_led_resume() {
+        let req = LaunchRequest {
+            resume: Some("-rf"),
             ..LaunchRequest::bare()
         };
         assert!(launch(Some(&agy()), &req).is_err());

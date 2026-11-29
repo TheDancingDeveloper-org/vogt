@@ -126,6 +126,42 @@ pub fn api_client_error(lines: &[String]) -> Option<String> {
         .map(|l| l.chars().take(200).collect())
 }
 
+/// An agy quota or rate-limit error near the bottom of the screen (WI-4966):
+/// agy prints `AGY_ERROR:` lines, and the classification is WI-4970's. Only
+/// the last ten non-blank lines count, as for [`api_client_error`].
+pub fn agy_quota_error(lines: &[String]) -> Option<String> {
+    let tail: Vec<&str> = lines
+        .iter()
+        .rev()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .take(10)
+        .collect();
+    let text = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+    match crate::economics::classify_agy_error(&text, None)? {
+        crate::economics::AgyError::Quota { message, .. } => {
+            Some(message.chars().take(200).collect())
+        }
+        crate::economics::AgyError::Failed { .. } => None,
+    }
+}
+
+/// Why an agy session at its quota needs a person.
+fn quota_report(message: &str) -> vogt_engine_contract::BlockedReport {
+    vogt_engine_contract::BlockedReport {
+        reason: format!("agy hit its quota or rate limit: {message}"),
+        items: vec![
+            "wait for the quota to reset or move the session to another account, then \
+             resume it"
+                .to_string(),
+        ],
+        since: time::OffsetDateTime::now_utc()
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_default(),
+        ..Default::default()
+    }
+}
+
 /// What one tick decides for one session.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Step {
@@ -135,6 +171,9 @@ pub enum Step {
     Capped,
     /// Nudged, and its model API still refused the turn (WI-1852).
     Refused,
+    /// agy hit its quota or rate limit (WI-4966): a nudge would meet the same
+    /// wall, so the session is reported blocked instead.
+    Quota,
 }
 
 /// What one session showed, as [`decide`] weighs it.
@@ -150,6 +189,9 @@ pub struct Seen {
     pub own_loop: bool,
     /// The screen ends on a model API client error ([`api_client_error`]).
     pub api_error: bool,
+    /// The screen shows an agy quota or rate-limit error
+    /// ([`agy_quota_error`]).
+    pub quota: bool,
     pub nudges: u32,
 }
 
@@ -163,6 +205,7 @@ pub fn decide(policy: &Policy, seen: Seen) -> Step {
         done,
         own_loop,
         api_error,
+        quota,
         nudges,
     } = seen;
     if done {
@@ -179,6 +222,9 @@ pub fn decide(policy: &Policy, seen: Seen) -> Step {
     }
     if !ready || quiet_for < policy.nudge_after {
         return Step::Leave;
+    }
+    if quota {
+        return Step::Quota;
     }
     // The first error may be the brief's own turn going wrong once; after a
     // nudge it is the same refusal again, and another nudge would be a third.
@@ -263,6 +309,9 @@ pub async fn run_once(registry: &SessionRegistry, bus: &crate::events::EventBus,
         let rollout = agent == "codex" && session.rollout_seen();
         let own_loop = rollout && session.rollout_own_loop();
         let api_error = api_client_error(&view.lines);
+        let quota_error = (agent == "agy")
+            .then(|| agy_quota_error(&view.lines))
+            .flatten();
         let step = decide(
             policy,
             Seen {
@@ -273,6 +322,7 @@ pub async fn run_once(registry: &SessionRegistry, bus: &crate::events::EventBus,
                 done: !rollout && says_done(&view.lines),
                 own_loop,
                 api_error: api_error.is_some(),
+                quota: quota_error.is_some(),
                 nudges: session.autopilot_nudges(),
             },
         );
@@ -333,6 +383,22 @@ pub async fn run_once(registry: &SessionRegistry, bus: &crate::events::EventBus,
                     agent = %agent,
                     event = "autopilot.refused",
                     "model API refused the turn again after a nudge; autopilot off, reported blocked"
+                );
+            }
+            Step::Quota => {
+                let message = quota_error.unwrap_or_default();
+                let _ = registry.set_autopilot(session.id, false);
+                if let Err(e) = session.set_blocked(Some(quota_report(&message)), bus) {
+                    tracing::warn!(
+                        session = %session.id,
+                        error = %e,
+                        "could not report an autopilot agy session blocked on its quota"
+                    );
+                }
+                tracing::warn!(
+                    session = %session.id,
+                    event = "autopilot.quota",
+                    "agy quota or rate limit; autopilot off, reported blocked"
                 );
             }
             Step::Nudge => {
@@ -451,6 +517,7 @@ mod tests {
                     done,
                     own_loop: false,
                     api_error: false,
+                    quota: false,
                     nudges,
                 },
             )
@@ -508,6 +575,29 @@ mod tests {
         );
     }
 
+    /// WI-4966: an agy quota wall is reported at once, before any nudge.
+    #[test]
+    fn an_agy_quota_error_blocks_instead_of_nudging() {
+        let screen: Vec<String> = ["working", "AGY_ERROR: RESOURCE_EXHAUSTED: quota exceeded"]
+            .map(String::from)
+            .to_vec();
+        assert!(agy_quota_error(&screen).is_some());
+        assert!(agy_quota_error(&["all good".to_string()]).is_none());
+        let policy = Policy::default();
+        let seen = Seen {
+            activity: ActivityState::Idle,
+            blocked: false,
+            quiet_for: Duration::from_secs(3600),
+            ready: true,
+            done: false,
+            own_loop: false,
+            api_error: false,
+            quota: true,
+            nudges: 0,
+        };
+        assert_eq!(decide(&policy, seen), Step::Quota);
+    }
+
     /// WI-1852: a provider refusing every turn is reported, not nudged forever.
     #[test]
     fn a_repeated_model_api_client_error_is_refused_not_nudged() {
@@ -534,6 +624,7 @@ mod tests {
             done: false,
             own_loop: false,
             api_error,
+            quota: false,
             nudges,
         };
         // The first refusal earns one nudge; the second is reported.

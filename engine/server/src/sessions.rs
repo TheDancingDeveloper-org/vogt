@@ -3201,6 +3201,23 @@ impl SessionRegistry {
                 .unwrap_or_else(|| self.cfg.default_cwd.to_string_lossy().into_owned());
             crate::agy_config::prepare(spec.env.as_deref().unwrap_or_default(), &cwd);
         }
+        // agy mints its own conversation id, so a fresh agy session is found
+        // in agy's `cache/last_conversations.json` once it has started
+        // (WI-4966): where, and for which directory, is decided here.
+        let capture_agy = if conversation.is_none()
+            && matches!(creating, Creating::Fresh(Origin::Api))
+            && agent.as_deref() == Some("agy")
+        {
+            let cwd = spec
+                .cwd
+                .clone()
+                .unwrap_or_else(|| self.cfg.default_cwd.to_string_lossy().into_owned());
+            let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+            crate::agy_config::state_dir(spec.env.as_deref().unwrap_or_default(), home.as_deref())
+                .map(|state| (state, std::path::PathBuf::from(cwd)))
+        } else {
+            None
+        };
         if matches!(agent.as_deref(), Some("claude" | "codex")) {
             let cwd = spec
                 .cwd
@@ -3395,6 +3412,9 @@ impl SessionRegistry {
         }
         if capture_opencode {
             self.capture_opencode_conversation(&session);
+        }
+        if let Some((state, cwd)) = capture_agy {
+            self.capture_agy_conversation(&session, state, cwd);
         }
         // Provisional history row: written at spawn with `ended_at` and
         // `exit_code` NULL, so a long-lived session that is later SIGKILLed on
@@ -3611,6 +3631,69 @@ impl SessionRegistry {
     /// and record it on the session and its hibernation record, so it can be
     /// resumed, hibernated and recovered after a redeploy (WI-930). See
     /// `crate::opencode` for how the session is told apart from others.
+    fn capture_agy_conversation(
+        &self,
+        session: &Arc<Session>,
+        state: std::path::PathBuf,
+        cwd: std::path::PathBuf,
+    ) {
+        let records = Arc::clone(&self.records);
+        let state_dir = self.cfg.state_dir.clone();
+        let session = Arc::clone(session);
+        // What the cache already said for this directory at spawn is an
+        // older conversation, not this one.
+        let before = crate::agy_transcript::read_last_conversation(&state, &cwd);
+        tokio::spawn(async move {
+            let deadline = std::time::Instant::now() + crate::opencode::CAPTURE_FOR;
+            while std::time::Instant::now() < deadline && session.is_alive() {
+                tokio::time::sleep(crate::opencode::CAPTURE_EVERY).await;
+                let Some(found) = crate::agy_transcript::read_last_conversation(&state, &cwd)
+                else {
+                    continue;
+                };
+                if before.as_deref() == Some(found.as_str()) {
+                    continue;
+                }
+                // Another agy session in the same directory may own it.
+                if records.iter().any(|r| {
+                    *r.key() != session.id
+                        && r.conversation
+                            .as_ref()
+                            .is_some_and(|c| c.agent == "agy" && c.id == found)
+                }) {
+                    continue;
+                }
+                let conversation = vogt_engine_contract::AgentConversation {
+                    agent: "agy".to_string(),
+                    id: found.clone(),
+                };
+                session.set_conversation(Some(conversation.clone()));
+                if let Some(mut record) = records.get_mut(&session.id) {
+                    record.conversation = Some(conversation);
+                    if let Err(e) = hibernation::write(&state_dir, &record) {
+                        tracing::warn!(session = %session.id, error = %e, "could not write the session's hibernation record");
+                    }
+                }
+                tracing::info!(
+                    target: "vogt::launch",
+                    event = "launch.conversation",
+                    session_id = %session.id,
+                    agent = "agy",
+                    conversation_id = %found,
+                    "agent conversation captured"
+                );
+                return;
+            }
+            tracing::info!(
+                target: "vogt::launch",
+                event = "launch.conversation",
+                session_id = %session.id,
+                agent = "agy",
+                "agy conversation not found; the session cannot be resumed or hibernated"
+            );
+        });
+    }
+
     fn capture_opencode_conversation(&self, session: &Arc<Session>) {
         let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
             return;
@@ -3692,6 +3775,7 @@ impl SessionRegistry {
         let host_graft_credentials = Arc::clone(&self.host_graft_credentials);
         let host_slots = Arc::clone(&self.host_slots);
         let scratch_root = self.host_scratch_root();
+        let bus = self.bus.clone();
         Box::new(move |session: &Session| {
             // The process has ended, so its host slot is free (WI-4428).
             host_slots.remove(&session.id);
@@ -3727,6 +3811,18 @@ impl SessionRegistry {
             }
             if session.is_hibernating() || shutting_down.load(Ordering::Acquire) {
                 return;
+            }
+            // A driven agy run that ended on a headless permission refusal or
+            // a quota wall did not succeed: report it blocked (WI-4966).
+            if session.agent().as_deref() == Some("agy") {
+                let tail =
+                    crate::activity::strip_ansi(&session.tail(crate::provider_error::TAIL_BYTES));
+                let output = String::from_utf8_lossy(&tail);
+                if let Some(report) =
+                    crate::agy_transcript::exit_block(&output, session.exit_code())
+                {
+                    session.set_blocked_at_exit(report, &bus);
+                }
             }
             // The session ended, so its host scratch dirs go with it (WI-4428).
             remove_host_scratch(&scratch_root, session.id);

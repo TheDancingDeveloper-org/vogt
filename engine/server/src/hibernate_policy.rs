@@ -87,8 +87,9 @@ impl Policy {
 /// How often the watcher looks.
 const TICK: Duration = Duration::from_secs(60);
 
-/// Agent CLIs, as `/proc/<pid>/comm` names them.
-const AGENTS: &[&str] = &["claude", "codex", "opencode"];
+/// Agent CLIs, as `/proc/<pid>/comm` names them. agy ships one executable,
+/// `antigravity` (WI-4933), which a wrapper may also call `agy`.
+const AGENTS: &[&str] = &["claude", "codex", "opencode", "agy", "antigravity"];
 
 /// A shell below the agent is a tool call or a background job at work.
 const SHELLS: &[&str] = &["bash", "sh", "zsh", "dash", "fish", "ksh"];
