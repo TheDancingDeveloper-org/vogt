@@ -245,6 +245,26 @@ RUN set -eu; \
     && { /usr/local/bin/opencode --version | grep -qF "$opencode_version" \
          || { echo "opencode is not $opencode_version — the platform binary did not install" >&2; exit 1; }; }
 
+# The Antigravity CLI `agy` (WI-4967): a vendor tarball pinned by the url and
+# sha512 in agent-versions.env, checked before install. Its updater is off
+# with exactly `true` ("1" leaves it running).
+RUN set -eu; \
+    . /usr/local/share/vogt/agent-versions.env; \
+    case "$(dpkg --print-architecture)" in \
+        amd64) agy_url="$VOGT_AGY_URL_LINUX_AMD64"; agy_sum="$VOGT_AGY_SHA512_LINUX_AMD64" ;; \
+        arm64) agy_url="$VOGT_AGY_URL_LINUX_ARM64"; agy_sum="$VOGT_AGY_SHA512_LINUX_ARM64" ;; \
+        *) echo "no pinned agy for $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "$agy_url" -o /tmp/agy.tar.gz; \
+    echo "$agy_sum  /tmp/agy.tar.gz" | sha512sum -c -; \
+    mkdir /tmp/agy-x; tar -xzf /tmp/agy.tar.gz -C /tmp/agy-x; \
+    agy_bin="$(find /tmp/agy-x -maxdepth 2 -type f -name antigravity | head -n 1)"; \
+    [ -n "$agy_bin" ] || { echo "the agy archive carries no antigravity executable" >&2; exit 1; }; \
+    install -m 0755 "$agy_bin" /usr/local/bin/agy; \
+    rm -rf /tmp/agy.tar.gz /tmp/agy-x; \
+    /usr/local/bin/agy --version >/dev/null
+ENV AGY_CLI_DISABLE_AUTO_UPDATE=true
+
 # The GitHub CLI (WI-4512), pinned and checksummed exactly as the stack image
 # does (engine/Dockerfile, WI-4325) from the same manifest. gh reads GH_TOKEN
 # from the environment; no credential or `gh auth` state is baked in. The

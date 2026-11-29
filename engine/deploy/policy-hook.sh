@@ -5,6 +5,11 @@
 #   vogt-policy-hook                 # the hook: read the payload on stdin
 #   vogt-policy-hook codex           # the same check for a Codex managed hook:
 #                                    # translate Codex's tool_input, then ask
+#   vogt-policy-hook agy             # the same check for Antigravity's PreToolUse
+#                                    # hook: camelCase stdin, a decision on stdout
+#   vogt-policy-hook install-policy-agy [hooks.json]
+#                                    # add the agy adapter to Antigravity's
+#                                    # ~/.gemini/config/hooks.json, once
 #   vogt-policy-hook install-policy [settings.json]
 #                                    # add the hook to Claude Code's user
 #                                    # settings, once (the entrypoint runs it)
@@ -81,6 +86,117 @@ if isinstance(settings, dict) and isinstance(settings.get("hooks", {}), dict):
             os.chmod(tmp, os.stat(settings_path).st_mode & 0o777)
         os.replace(tmp, settings_path)
 PY
+fi
+
+# Add the agy adapter to Antigravity's hooks file (~/.gemini/config/hooks.json),
+# once, keeping every other entry. The file maps a hook-set name to its events:
+# {"vogt-policy": {"PreToolUse": [{"matcher": "*", "hooks": [{"type":
+# "command", "command": "<this script> agy"}]}]}}. The matcher is `*` because
+# the adapter itself decides which tool calls are shell commands. A file that
+# is not a JSON object is left exactly as it was.
+if [[ "$event" == "install-policy-agy" ]]; then
+    hooks_file="${2:-$HOME/.gemini/config/hooks.json}"
+    self="$(readlink -f "$0")"
+    exec python3 - "$hooks_file" "$self agy" <<'PY'
+import json, os, sys, tempfile
+
+path, command = sys.argv[1:]
+try:
+    with open(path, encoding="utf-8") as fh:
+        config = json.load(fh)
+except FileNotFoundError:
+    config = {}
+except ValueError:
+    config = None
+if isinstance(config, dict):
+    entry = {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": command}]}]}
+    if config.get("vogt-policy") != entry:
+        config["vogt-policy"] = entry
+        directory = os.path.dirname(os.path.abspath(path))
+        os.makedirs(directory, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=directory, prefix=".hooks.json.")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(config, fh, indent=2)
+            fh.write("\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+PY
+fi
+
+# Antigravity (`agy`) PreToolUse adapter (WI-4967). agy sends camelCase JSON on
+# stdin (`toolCall: {name, args}`, `cwd`, ...) and reads a decision from stdout
+# (`{"decision": "allow|deny|ask|force_ask", "reason": ...}`), not an exit
+# code. This translates the request into the engine's shape, runs the very same
+# check below as a child (`vogt-policy-hook check`), and turns its exit status
+# into the decision: 0 allows, anything else denies with the child's stderr as
+# the reason. A payload this cannot read, or a shell tool call with no command
+# it can find, is denied: a check that cannot be asked fails closed. A tool
+# that is not a shell tool (file reads, edits) is allowed; the policy covers
+# commands only, as for Claude Code's `Bash` matcher.
+if [[ "$event" == "agy" ]]; then
+    self="$(readlink -f "$0")"
+    agy_input="$(head -c 1048576)"
+    agy_deny() {
+        python3 -c 'import json, sys
+json.dump({"decision": "deny", "reason": sys.argv[1]}, sys.stdout)' "$1"
+        exit 0
+    }
+    translated="$(printf '%s' "$agy_input" | python3 -c 'import json, os, sys
+
+def die():
+    sys.exit(2)
+
+try:
+    payload = json.load(sys.stdin)
+except Exception:
+    die()
+if not isinstance(payload, dict):
+    die()
+call = payload.get("toolCall")
+if not isinstance(call, dict):
+    die()
+name = call.get("name") or ""
+if not isinstance(name, str):
+    die()
+shell_tool = name.lower() in ("run_command", "runcommand", "bash", "shell", "send_command_input")
+if not shell_tool:
+    json.dump({"tool_name": name}, sys.stdout)
+    sys.exit(0)
+args = call.get("args")
+if args is None:
+    args = {}
+if not isinstance(args, dict):
+    die()
+cmd = None
+for key in ("CommandLine", "commandLine", "command_line", "command", "cmd", "Input", "input"):
+    if args.get(key) is not None:
+        cmd = args[key]
+        break
+if isinstance(cmd, list):
+    cmd = "\n".join(str(part) for part in cmd)
+if not isinstance(cmd, str) or not cmd.strip():
+    die()
+cwd = ""
+for key in ("Cwd", "cwd", "workdir"):
+    if isinstance(args.get(key), str) and args[key]:
+        cwd = args[key]
+        break
+base = payload.get("cwd") or ""
+if not cwd and isinstance(base, str):
+    cwd = base
+elif cwd and not os.path.isabs(cwd) and isinstance(base, str) and os.path.isabs(base):
+    cwd = os.path.join(base, cwd)
+json.dump({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": cwd}, sys.stdout)')" \
+        || agy_deny "vogt policy check unavailable; refusing a command the policy may cover"
+    if ! python3 -c 'import json, sys
+sys.exit(0 if "tool_input" not in json.loads(sys.argv[1]) else 1)' "$translated"; then
+        reason="$(printf '%s' "$translated" | "$self" check 2>&1 >/dev/null)" && agy_status=0 || agy_status=$?
+        if [[ "$agy_status" != 0 ]]; then
+            agy_deny "${reason:-refused by project policy}"
+        fi
+    fi
+    printf '{"decision":"allow"}'
+    exit 0
 fi
 
 limit=65536
