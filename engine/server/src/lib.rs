@@ -4,6 +4,7 @@ pub mod agent_cli;
 pub mod agent_clis;
 pub mod agent_stream;
 pub mod agent_tasks;
+pub mod agy_config;
 pub mod api;
 pub mod app;
 pub mod approval;

@@ -347,13 +347,12 @@ pub fn launch_with_codex(
         }
         return Ok(Launch::default());
     }
-    if binary == "agy" && (model.is_some() || effort.is_some() || resume.is_some()) {
-        // Named rather than dropped: agy's model, effort and resume flags
-        // are not wired yet (WI-4965, WI-4966), and a session that ignored
-        // them would look like it honoured the request.
+    if binary == "agy" && resume.is_some() {
+        // Named rather than dropped: agy's resume (`-r`) is WI-4966, and a
+        // session that ignored it would look like it honoured the request.
         return Err(ApiError::BadRequest(
-            "agy is recognised as an agent CLI, but passing it a model, an effort \
-             or a conversation to resume is not supported yet"
+            "agy is recognised as an agent CLI, but resuming its conversation \
+             is not supported yet"
                 .into(),
         ));
     }
@@ -478,12 +477,67 @@ pub fn launch_with_codex(
             }
             env.extend(req.opencode_xdg.iter().cloned());
         }
-        // agy launches as the template wrote it; its flags are WI-4965.
-        "agy" => {}
+        "agy" => {
+            rewritten.extend(agy_args(model, effort, req.permission_mode, prompt)?);
+            env.extend(
+                AGY_ENV
+                    .iter()
+                    .map(|(k, v)| ((*k).to_string(), (*v).to_string())),
+            );
+        }
         _ => unreachable!("checked against KNOWN above"),
     }
     let command = (rewritten.len() != command.len()).then_some(rewritten);
     Ok(Launch { command, env })
+}
+
+/// The environment every agy session starts with (WI-4933 spike, WI-4965).
+/// The updater must be off with `"true"`: `"1"` still spawned it. The token
+/// lives in a file in the profile, not a keyring the pod does not have.
+pub const AGY_ENV: &[(&str, &str)] = &[
+    ("AGY_CLI_DISABLE_AUTO_UPDATE", "true"),
+    ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1"),
+];
+
+/// agy's arguments after the binary (WI-4965): `--model`, `--effort`, the
+/// posture as `--mode`, and the first prompt as `-i` (interactive with an
+/// initial prompt). `bypass` is refused: agy's
+/// `--dangerously-skip-permissions` is never passed by the engine.
+pub fn agy_args(
+    model: Option<&str>,
+    effort: Option<&str>,
+    permission_mode: Option<&str>,
+    prompt: Option<String>,
+) -> Result<Vec<String>> {
+    let mut args = Vec::new();
+    if let Some(model) = model {
+        args.extend(["--model".to_string(), model.to_string()]);
+    }
+    if let Some(effort) = effort {
+        args.extend(["--effort".to_string(), effort.to_string()]);
+    }
+    match permission_mode.map(str::trim).filter(|m| !m.is_empty()) {
+        None | Some("default") => {}
+        Some("accept-edits") | Some("accept_edits") => {
+            args.extend(["--mode".to_string(), "accept-edits".to_string()]);
+        }
+        Some("bypass") => {
+            return Err(ApiError::BadRequest(
+                "agy sessions do not take the bypass posture: the engine never \
+                 passes agy --dangerously-skip-permissions"
+                    .into(),
+            ));
+        }
+        Some(other) => {
+            return Err(ApiError::BadRequest(format!(
+                "permission_mode {other:?} is not one of default, accept-edits, bypass"
+            )));
+        }
+    }
+    if let Some(prompt) = prompt {
+        args.extend(["-i".to_string(), prompt]);
+    }
+    Ok(args)
 }
 
 /// The agent CLI a command runs (`claude`, `codex`, `opencode`, `agy`), when it is
@@ -2256,13 +2310,50 @@ mod agy_tests {
         assert_eq!(agent_name(&agy()).as_deref(), Some("agy"));
         let launch = launch(Some(&agy()), &LaunchRequest::bare()).unwrap();
         assert!(launch.command.is_none());
-        assert!(launch.env.is_empty());
+        assert_eq!(launch.env.len(), AGY_ENV.len());
     }
 
     #[test]
-    fn agy_refuses_a_model_rather_than_ignoring_it() {
+    fn agy_takes_model_effort_and_accept_edits() {
         let req = LaunchRequest {
-            model: Some("gemini-3"),
+            model: Some("gemini-4-hydrogen"),
+            effort: Some("high"),
+            permission_mode: Some("accept-edits"),
+            ..LaunchRequest::bare()
+        };
+        let launch = launch(Some(&agy()), &req).unwrap();
+        let tail: Vec<String> = launch.command.unwrap()[4..].to_vec();
+        assert_eq!(
+            tail,
+            [
+                "--model",
+                "gemini-4-hydrogen",
+                "--effort",
+                "high",
+                "--mode",
+                "accept-edits"
+            ]
+            .map(String::from)
+            .to_vec()
+        );
+        assert!(launch
+            .env
+            .contains(&("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into())));
+    }
+
+    #[test]
+    fn agy_never_gets_skip_permissions() {
+        let req = LaunchRequest {
+            permission_mode: Some("bypass"),
+            ..LaunchRequest::bare()
+        };
+        assert!(launch(Some(&agy()), &req).is_err());
+    }
+
+    #[test]
+    fn agy_refuses_a_resume_rather_than_ignoring_it() {
+        let req = LaunchRequest {
+            resume: Some("0e6f1d2a-1111-4222-8333-944455556666"),
             ..LaunchRequest::bare()
         };
         assert!(launch(Some(&agy()), &req).is_err());
