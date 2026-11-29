@@ -392,3 +392,32 @@ def test_codex_without_token_count_is_estimated() -> None:
     assert result.usage_measured is False
     assert result.context_tokens > 0
     assert result.context_window_tokens == 0
+
+
+def test_agy_transcript_steps_are_measured_tokens() -> None:
+    lines = [
+        json.dumps({"type": "USER_INPUT", "content": "hi"}),
+        json.dumps(
+            {
+                "type": "PLANNER_RESPONSE",
+                "tokens": {"input": 100, "output": 10, "thinking": 5, "cache_read": 50},
+            }
+        ),
+        json.dumps(
+            {
+                "type": "PLANNER_RESPONSE",
+                "tokens": {
+                    "input": 200,
+                    "output": 20,
+                    "thinking": 0,
+                    "cache_read": 100,
+                },
+            }
+        ),
+    ]
+    result = meter(lines, agent="agy")
+    assert result.usage_measured is True
+    assert result.turns == 2
+    assert result.context_tokens == 300
+    assert result.peak_context_tokens == 300
+    assert result.output_tokens == 35
