@@ -1198,6 +1198,18 @@ impl Session {
         Ok(())
     }
 
+    /// Report a session blocked after it has exited: what an exit says (a
+    /// headless refusal, a quota wall) rather than what a live agent reports.
+    /// `set_blocked` refuses an exited session, which is the case here.
+    pub fn set_blocked_at_exit(&self, report: vogt_engine_contract::BlockedReport, bus: &EventBus) {
+        let report = stamp_report(self.id, report);
+        *self.blocked.lock() = Some(report.clone());
+        bus.publish(ServerEvent::SessionBlocked {
+            id: self.id,
+            blocked: Some(report),
+        });
+    }
+
     /// The permission dialog on screen, as the wire shows it, with the
     /// countdown computed now.
     pub fn approval_prompt(&self) -> Option<vogt_engine_contract::ApprovalPrompt> {
