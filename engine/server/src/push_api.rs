@@ -208,6 +208,7 @@ pub async fn flush_digests(State(state): State<Arc<AppState>>) -> Json<DispatchC
 pub fn spawn_activity_watcher(state: Arc<AppState>) {
     let mut rx = state.bus.subscribe();
     Arc::clone(&state.boot_tasks).spawn("push-activity", async move {
+        let mut seen = PushedOnce::default();
         loop {
             // A lag used to end this loop — `while let Ok(..)` — and with it
             // every push for the life of the process, silently (WI-920). A
@@ -222,11 +223,20 @@ pub fn spawn_activity_watcher(state: Arc<AppState>) {
             // An agent reporting itself blocked on a person is the same kind
             // of interruption as a prompt waiting for input, and rides the
             // same preference.
-            if let ServerEvent::SessionBlocked {
-                id,
-                blocked: Some(report),
-            } = &ev
-            {
+            if let ServerEvent::SessionBlocked { id, blocked } = &ev {
+                let Some(report) = blocked else {
+                    seen.clear_blocked(*id);
+                    continue;
+                };
+                // A report only oversight can resolve is not the person's to
+                // answer; the escalation ladder promotes it if it goes
+                // unanswered (WI-4951 1a).
+                if !blocked_needs_person(report.needs) {
+                    continue;
+                }
+                if !seen.first_blocked(*id, report) {
+                    continue;
+                }
                 let PushMessage { title, body, data } = blocked_push(*id, report);
                 let counts = state
                     .push
@@ -239,6 +249,24 @@ pub fn spawn_activity_watcher(state: Arc<AppState>) {
             // session cannot get by itself: the same interruption as a
             // blocked report, on the same preference (WI-996 E0).
             if let ServerEvent::VogtChanged { kind, summary, .. } = &ev {
+                if let Some(push) = decision_asked_push(kind, summary) {
+                    let counts = state
+                        .push
+                        .notify(
+                            NotificationKind::WaitingForInput,
+                            &push.title,
+                            &push.body,
+                            push.data,
+                        )
+                        .await;
+                    info!(
+                        ok = counts.ok,
+                        fail = counts.fail,
+                        queued = counts.queued,
+                        "decision push dispatched"
+                    );
+                    continue;
+                }
                 let Some(push) = grant_request_push(kind, summary, |target| {
                     target
                         .parse()
@@ -284,8 +312,24 @@ pub fn spawn_activity_watcher(state: Arc<AppState>) {
                         "awaiting-approval",
                     ),
                     ActivityState::Errored => (NotificationKind::Errored, "errored", "errored"),
-                    _ => continue,
+                    _ => {
+                        seen.clear_prompt(id);
+                        continue;
+                    }
                 };
+                // The same prompt re-reported (an Activity flip back and forth
+                // over one dialog) is one interruption, not one per flip
+                // (WI-4951 1b).
+                let prompt_key = format!(
+                    "{data_kind}:{}",
+                    approval
+                        .as_ref()
+                        .map(|a| a.command_excerpt.as_str())
+                        .unwrap_or("")
+                );
+                if !seen.first_prompt(id, prompt_key) {
+                    continue;
+                }
                 let session = state.sessions.get(id).ok();
                 let name = session
                     .as_ref()
@@ -306,6 +350,83 @@ pub fn spawn_activity_watcher(state: Arc<AppState>) {
             }
         }
     });
+}
+
+/// Whether a blocked report is the person's to answer. `overseer` is left
+/// to oversight; the escalation ladder promotes it to the person if it goes
+/// unanswered.
+fn blocked_needs_person(needs: vogt_engine_contract::EscalationNeeds) -> bool {
+    !matches!(needs, vogt_engine_contract::EscalationNeeds::Overseer)
+}
+
+/// What the watcher has already pushed per session, so one blocked report
+/// or one prompt pushes once, however often it is re-announced. An entry is
+/// cleared when the session leaves that state, so the next one pushes again.
+#[derive(Default)]
+struct PushedOnce {
+    blocked: std::collections::HashMap<uuid::Uuid, String>,
+    prompt: std::collections::HashMap<uuid::Uuid, String>,
+}
+
+impl PushedOnce {
+    fn first_blocked(
+        &mut self,
+        id: uuid::Uuid,
+        report: &vogt_engine_contract::BlockedReport,
+    ) -> bool {
+        let key = format!(
+            "{}:{}:{}",
+            report.boundary.as_str(),
+            serde_json::to_string(&report.needs).unwrap_or_default(),
+            report.reason
+        );
+        self.blocked.insert(id, key.clone()).as_deref() != Some(key.as_str())
+    }
+
+    fn clear_blocked(&mut self, id: uuid::Uuid) {
+        self.blocked.remove(&id);
+    }
+
+    fn first_prompt(&mut self, id: uuid::Uuid, key: String) -> bool {
+        self.prompt.insert(id, key.clone()).as_deref() != Some(key.as_str())
+    }
+
+    fn clear_prompt(&mut self, id: uuid::Uuid) {
+        self.prompt.remove(&id);
+    }
+}
+
+/// The core event `decision_ask` raises (`decisions.DECISION_ASKED_EVENT`).
+const DECISION_ASKED_KIND: &str = "decision.asked";
+
+/// The push for a newly asked decision, or `None` for any other event.
+///
+/// The question is worker-set text and a push leaves the box, so, as with a
+/// blocked report, it is not carried; the decision is answered in the Inbox.
+fn decision_asked_push(kind: &str, summary: &serde_json::Value) -> Option<PushMessage> {
+    if kind != DECISION_ASKED_KIND {
+        return None;
+    }
+    let field = |k: &str| summary.get(k).and_then(|v| v.as_str()).unwrap_or("");
+    let work = field("work_item");
+    let body = if work.is_empty() {
+        "Open the Inbox to answer.".to_string()
+    } else {
+        format!("About {work}. Open the Inbox to answer.")
+    };
+    let data = json!({
+        "kind": "decision-asked",
+        "decision_id": field("decision_id"),
+        "session_id": field("asker_session"),
+        "needs": "person",
+        "boundary": "decision",
+        "url": "/#/inbox",
+    });
+    Some(PushMessage {
+        title: "A Vogt session asks you to decide".to_string(),
+        body,
+        data,
+    })
 }
 
 /// The core event a grant request raises (`grants.SESSION_GRANT_REQUESTED_EVENT`).
@@ -608,6 +729,40 @@ pub fn spawn_digest_flusher(state: Arc<AppState>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_overseer_reports_skip_the_person() {
+        use vogt_engine_contract::EscalationNeeds as N;
+        assert!(blocked_needs_person(N::Person));
+        assert!(blocked_needs_person(N::Either));
+        assert!(!blocked_needs_person(N::Overseer));
+    }
+
+    #[test]
+    fn a_prompt_pushes_once_until_the_session_leaves_it() {
+        let id = uuid::Uuid::new_v4();
+        let mut seen = PushedOnce::default();
+        assert!(seen.first_prompt(id, "awaiting-approval:rm -rf x".into()));
+        assert!(!seen.first_prompt(id, "awaiting-approval:rm -rf x".into()));
+        assert!(seen.first_prompt(id, "awaiting-approval:ls".into()));
+        seen.clear_prompt(id);
+        assert!(seen.first_prompt(id, "awaiting-approval:ls".into()));
+    }
+
+    #[test]
+    fn decision_asked_pushes_without_the_question_text() {
+        let summary = json!({
+            "decision_id": "dec_1",
+            "asker_session": "abc",
+            "work_item": "WI-1",
+            "question": "secret-ish worker text",
+        });
+        let push = decision_asked_push("decision.asked", &summary).unwrap();
+        assert_eq!(push.data["url"], "/#/inbox");
+        assert_eq!(push.data["decision_id"], "dec_1");
+        assert!(!push.body.contains("worker text") && !push.title.contains("worker text"));
+        assert!(decision_asked_push("decision.answered", &summary).is_none());
+    }
 
     #[test]
     fn webpush_endpoint_validation_blocks_ssrf_targets() {

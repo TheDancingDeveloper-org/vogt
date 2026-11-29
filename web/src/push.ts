@@ -23,7 +23,7 @@ let serviceWorkerMessageHandlerRegistered = false;
 export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (isDemoMode()) return null;
   if (isNativePlatform()) {
-    void registerNativePushHandlers();
+    void registerNativePushHandlers().then(() => refreshNativeFcmRegistration());
   }
 
   if (!("serviceWorker" in navigator)) return null;
@@ -378,6 +378,13 @@ function registerNativePushHandlers(): Promise<void> {
     // This covers APKs that already have a stored FCM token from before the
     // channel was introduced.
     await ensureNativeNotificationChannel();
+    // Android does not draw a `notification` message while the app is in
+    // the foreground (`presentationOptions` is iOS-only), so show it in the
+    // app instead (WI-4951 6b).
+    await PushNotifications.addListener("pushNotificationReceived", (n) => {
+      const url = typeof n.data?.url === "string" ? (n.data.url as string) : "";
+      showForegroundPush(n.title ?? "Vogt", n.body ?? "", url);
+    });
     await PushNotifications.addListener("pushNotificationActionPerformed", (action) => {
       const url = action.notification.data?.url;
       if (typeof url === "string" && url.length > 0) {
@@ -392,6 +399,49 @@ function registerNativePushHandlers(): Promise<void> {
     nativeHandlersSetup = null;
   });
   return nativeHandlersSetup;
+}
+
+/** A tappable banner for a push that arrived while the app was open. */
+export function showForegroundPush(title: string, body: string, url: string) {
+  if (typeof document === "undefined") return;
+  const el = document.createElement("div");
+  el.setAttribute("role", "alert");
+  el.className = "vogt-foreground-push";
+  el.style.cssText =
+    "position:fixed;top:max(12px,env(safe-area-inset-top));left:12px;right:12px;z-index:2147483647;" +
+    "padding:12px 14px;border-radius:12px;background:#1f2937;color:#f9fafb;" +
+    "box-shadow:0 6px 24px rgba(0,0,0,.35);font:14px/1.35 system-ui,sans-serif;cursor:pointer";
+  const t = document.createElement("div");
+  t.style.fontWeight = "600";
+  t.textContent = title;
+  const b = document.createElement("div");
+  b.textContent = body;
+  el.append(t, b);
+  const close = () => el.remove();
+  el.addEventListener("click", () => {
+    close();
+    if (url) navigateFromPushUrl(url);
+  });
+  document.body.appendChild(el);
+  setTimeout(close, 8_000);
+}
+
+/**
+ * Re-post this device's FCM token at native boot when push is on (WI-4951
+ * 3b). FCM rotates tokens; without this the server keeps a stale one and the
+ * phone goes quiet with no error. The server upserts by token, so this is
+ * idempotent. It never prompts: it runs only when permission is granted.
+ */
+export async function refreshNativeFcmRegistration(): Promise<void> {
+  if (!isNativePlatform() || !localStorage.getItem(NATIVE_SUB_ID_KEY)) return;
+  try {
+    const { PushNotifications } = await import("@capacitor/push-notifications");
+    const perm = await PushNotifications.checkPermissions();
+    if (perm.receive !== "granted") return;
+    await subscribeNativeFcm(defaultDeviceLabel());
+  } catch (e) {
+    diag("push.refreshError", { detail: String(e) });
+  }
 }
 
 // Subscribe via Capacitor's native FCM plugin. Resolves with the server-side
