@@ -420,6 +420,78 @@ pub fn claude_posture(lines: &[String]) -> Option<&'static str> {
         })
 }
 
+/// What agy's footer shows (WI-4965): whether a turn is running, and the
+/// `<mode> · <model> · <effort>` triple it draws beside the hint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgyFooter {
+    /// `esc to cancel` is shown: a turn is running.
+    pub busy: bool,
+    /// `? for shortcuts` is shown: agy is idle at its input.
+    pub idle: bool,
+    pub mode: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+const AGY_BUSY: &str = "esc to cancel";
+const AGY_IDLE: &str = "? for shortcuts";
+
+/// agy's footer, read from the last lines with anything on them. `None` when
+/// neither hint is there, which is any screen that is not agy's. As with
+/// [`claude_posture`], the screen is the agent's to draw: an observation,
+/// never a grant.
+pub fn agy_footer(lines: &[String]) -> Option<AgyFooter> {
+    lines
+        .iter()
+        .rev()
+        .skip_while(|line| line.trim().is_empty())
+        .take(6)
+        .find_map(|line| {
+            let (busy, rest) = match line.find(AGY_BUSY) {
+                Some(at) => (true, &line[at + AGY_BUSY.len()..]),
+                None => (false, &line[line.find(AGY_IDLE)? + AGY_IDLE.len()..]),
+            };
+            // The idle hint may trail an ellipsis or spaces before the triple.
+            let rest = rest.trim_start_matches(['…', '.', ' ', '│', '|']);
+            let mut parts = rest
+                .split('·')
+                .map(|p| p.trim().trim_end_matches('│').trim())
+                .map(|p| (!p.is_empty()).then(|| p.to_string()));
+            let (mode, model, effort) = match rest.contains('·') {
+                true => (
+                    parts.next().flatten(),
+                    parts.next().flatten(),
+                    parts.next().flatten(),
+                ),
+                false => (None, None, None),
+            };
+            Some(AgyFooter {
+                busy,
+                idle: !busy,
+                mode,
+                model,
+                effort,
+            })
+        })
+}
+
+/// The posture agy's footer shows, as the engine names it (`accept-edits`,
+/// `auto`, `plan`), or `None` when it shows none or the screen is not agy's.
+pub fn agy_posture(lines: &[String]) -> Option<&'static str> {
+    let mode = agy_footer(lines)?.mode?.to_lowercase();
+    match mode.as_str() {
+        "accept-edits" | "accept edits" => Some("accept-edits"),
+        "auto" => Some("auto"),
+        "plan" => Some("plan"),
+        _ => None,
+    }
+}
+
+/// Whether agy is idle at its input: the idle hint, not the busy one.
+pub fn shows_agy_prompt(lines: &[String]) -> bool {
+    agy_footer(lines).is_some_and(|f| f.idle)
+}
+
 /// Whether the screen shows an input prompt an agent TUI or REPL draws when
 /// it is waiting for the user: a line in the lower part of the screen that,
 /// with any box-drawing border stripped, starts with a prompt glyph
@@ -437,7 +509,10 @@ pub fn claude_posture(lines: &[String]) -> Option<&'static str> {
 /// ([`shows_shell_prompt`]); without it a shell session was never `ready`
 /// and `session_wait(until=ready)` on one timed out at its prompt (WI-826).
 pub fn shows_prompt(lines: &[String]) -> bool {
-    shows_glyph_prompt(lines) || shows_opencode_prompt(lines) || shows_shell_prompt(lines)
+    shows_glyph_prompt(lines)
+        || shows_opencode_prompt(lines)
+        || shows_agy_prompt(lines)
+        || shows_shell_prompt(lines)
 }
 
 /// Whether the bottom of the screen is a plain shell's prompt.
@@ -618,6 +693,7 @@ pub fn screen_busy(lines: &[String]) -> bool {
         "esc to interrupt",
         "ctrl+c to force quit",
         "esc cancels turn",
+        AGY_BUSY,
         "(y)es / (n)o",
         "choose 1-",
     ];
@@ -928,6 +1004,35 @@ mod tests {
         assert!(!served.contains("b3BlbnNzaC1rZXktdjEAAAAA"), "{served}");
         assert!(!served.contains("\"AAAA\""), "{served}");
         assert_eq!(screen.lines.len(), 3, "{served}");
+    }
+
+    #[test]
+    fn agy_footer_reads_busy_idle_and_the_triple() {
+        let busy = vec![
+            "some output".to_string(),
+            "esc to cancelauto · Gemini 4 Hydrogen · high".to_string(),
+            String::new(),
+        ];
+        let f = agy_footer(&busy).unwrap();
+        assert!(f.busy && !f.idle);
+        assert_eq!(f.mode.as_deref(), Some("auto"));
+        assert_eq!(f.model.as_deref(), Some("Gemini 4 Hydrogen"));
+        assert_eq!(f.effort.as_deref(), Some("high"));
+        assert_eq!(agy_posture(&busy), Some("auto"));
+        assert!(screen_busy(&busy));
+        assert!(!shows_agy_prompt(&busy));
+
+        let idle = vec!["? for shortcuts… plan · Gemini 3.8 Flash · low".to_string()];
+        let f = agy_footer(&idle).unwrap();
+        assert!(f.idle);
+        assert_eq!(f.mode.as_deref(), Some("plan"));
+        assert!(shows_prompt(&idle));
+        assert!(!screen_busy(&idle));
+
+        let bare = vec!["? for shortcuts".to_string()];
+        assert_eq!(agy_footer(&bare).unwrap().mode, None);
+        assert_eq!(agy_footer(&["$ ls".to_string()]), None);
+        assert_eq!(agy_posture(&["$ ls".to_string()]), None);
     }
 
     #[test]
