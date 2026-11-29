@@ -4,6 +4,7 @@ import { fetchWithRetry } from "./transport";
 import { DEADLINE_MS, type OpClass } from "./deadlines";
 import { isDemoMode, runtimeTransport, type RuntimeSocket } from "./runtimeTransport";
 import { REPLAY_TAIL_MAX_BYTES } from "./terminalReplay";
+import { traceEnabled } from "./terminalTrace";
 import {
   cacheIdentity,
   cacheKey,
@@ -1818,6 +1819,9 @@ export function openAttach(id: string, resumeFrom?: number): RuntimeSocket {
         // is still returned byte-exact (reset:false).
         snapshot_tail_bytes: REPLAY_TAIL_MAX_BYTES,
         ...(resumeFrom === undefined ? {} : { resume_from: resumeFrom }),
+        // WI-4950: with the perf trace on, ask for the engine send time of each
+        // output frame so the trace can split network from client delay.
+        ...(traceEnabled() ? { stamps: true } : {}),
       }));
     },
     { once: true },

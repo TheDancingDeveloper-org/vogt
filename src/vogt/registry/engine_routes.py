@@ -139,6 +139,13 @@ _SESSION_FILES = (
     "into another session's tree, which the engine gates on `sessions` and "
     "`filesystem-write` and the core's engine credential does not hold."
 )
+_CLIENT_DIAG = (
+    "The PWA's terminal performance trace (WI-4950): `POST /api/client-diag` "
+    "stores what \"Send diagnostics\" uploads (sizes and timings, no terminal "
+    "text) and the `GET` reads it back for an agent holding a `sessions` "
+    "token. Read it with `scripts/summarise_client_diag.py`; an MCP operation "
+    "for it is tracked on WI-4950."
+)
 _GUI = (
     "`gui-control` is arbitrary code execution as the pod user (ENGINE.md "
     "§auth). The core's engine credential does not hold it, and an agent "
@@ -246,6 +253,8 @@ ENGINE_ONLY: Mapping[str, str] = {
     "PUT /api/files/upload": _WORKSPACE,
     "POST /api/files/op": _WORKSPACE,
     "GET /api/files/download": _WORKSPACE,
+    "POST /api/client-diag": _CLIENT_DIAG,
+    "GET /api/sessions/{id}/client-diag": _CLIENT_DIAG,
     "GET /api/sessions/{id}/files": _SESSION_FILES,
     "PUT /api/sessions/{id}/files": _SESSION_FILES,
     "PUT /api/sessions/{id}/files/upload": _SESSION_FILES,

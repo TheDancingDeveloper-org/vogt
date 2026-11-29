@@ -933,6 +933,7 @@ it has none:
 | `/api/push/*` | device push endpoints an agent does not have; `notifications` / `inbox.list` carry the signal |
 | `/api/assistant/*` | the assistant's effectors wait for a person's on-screen approval; another agent must not resolve them |
 | `/api/client-log`, `/api/events`, `/api/sessions/{id}/attach` | the PWA's own transport (diagnostics, SSE, terminal WebSocket and resize); `events.list`, `session.wait`, `session.screen`, `session.input` serve agents |
+| `/api/client-diag`, `/api/sessions/{id}/client-diag` | the PWA terminal performance trace (WI-4950): `POST` stores what "Send diagnostics" uploads (sizes and timings, no terminal text; at most 10 per session), `GET` reads the newest back for a `sessions` token; summarise with `scripts/summarise_client_diag.py` |
 | `/api/files*`, `/api/dir`, `/api/tree`, `/api/search*`, `/api/git/*` | an agent in a session has the workspace directly; these are gated on capabilities the core's engine credential does not hold (WI-1020) |
 | `/api/gui/*` | `gui-control` is arbitrary code execution, not held by the core's credential |
 | `/api/agent-tasks*` | `agent-tasks-write` is arbitrary code execution, not held by the core's credential; an operator decision (WI-1095) |
