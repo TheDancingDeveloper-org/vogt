@@ -2856,6 +2856,30 @@ textarea {
   outline-offset: 2px;
 }
 
+/* WI-4950: shown only while the perf trace is on (?perf=1). */
+.terminal-diag {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  z-index: 30;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.terminal-diag-button,
+.terminal-diag-note {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 13px;
+}
+.terminal-diag-note {
+  width: min(60vw, 280px);
+}
+
 .terminal-host.terminal-host--foreign-size {
   /* Drawn at a size another viewer set (WI-1089): the terminal can be wider
      or taller than this pane, so let a pointer scroll to the rest of it. */

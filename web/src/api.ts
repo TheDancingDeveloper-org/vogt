@@ -1389,6 +1389,19 @@ export const api = {
     if (!res.ok) throw refused(res.status, await res.text());
   },
 
+  /**
+   * A terminal performance trace uploaded by "Send diagnostics" (WI-4950):
+   * sizes and timings only, stored per session on the engine and capped.
+   */
+  clientDiag: async (upload: unknown): Promise<void> => {
+    const res = await runtimeTransport().request(`${getBase()}/api/client-diag`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(upload),
+    });
+    if (!res.ok) throw refused(res.status, await res.text());
+  },
+
   getBase: () => getBase(),
   getToken: () => getToken(),
 };
