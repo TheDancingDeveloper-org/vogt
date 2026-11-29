@@ -14,6 +14,7 @@ const push = vi.hoisted(() => ({
   createChannel: vi.fn(async () => {}),
   register: vi.fn(async () => {}),
   requestPermissions: vi.fn(async () => ({ receive: "granted" })),
+  checkPermissions: vi.fn(async () => ({ receive: "granted" })),
 }));
 
 vi.mock("@capacitor/core", () => ({
@@ -24,7 +25,7 @@ vi.mock("@capacitor/push-notifications", () => ({
   PushNotifications: push,
 }));
 
-import { subscribeNativeFcm } from "../push";
+import { refreshNativeFcmRegistration, showForegroundPush, subscribeNativeFcm } from "../push";
 
 function handle() {
   return { remove: vi.fn(async () => {}) };
@@ -39,7 +40,7 @@ describe("native FCM registration", () => {
     active = new Map();
     push.addListener.mockImplementation(
       (event: string, callback: Listener) => {
-        if (event === "pushNotificationActionPerformed") {
+        if (event === "pushNotificationActionPerformed" || event === "pushNotificationReceived") {
           active.set(event, callback);
           return Promise.resolve(handle());
         }
@@ -97,5 +98,32 @@ describe("native FCM registration", () => {
     }
     await expect(result).rejects.toThrow("push registration failed");
     expect(push.register).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-posts the token at boot only when push was enabled and permission is granted", async () => {
+    push.addListener.mockImplementation((event: string, callback: Listener) => {
+      active.set(event, callback);
+      return Promise.resolve(handle());
+    });
+    await refreshNativeFcmRegistration();
+    expect(push.register).not.toHaveBeenCalled();
+
+    localStorage.setItem("vogt.push.nativeSubId", "sub-1");
+    push.checkPermissions.mockResolvedValueOnce({ receive: "denied" });
+    await refreshNativeFcmRegistration();
+    expect(push.register).not.toHaveBeenCalled();
+
+    await refreshNativeFcmRegistration();
+    expect(push.register).toHaveBeenCalledTimes(1);
+    expect(push.requestPermissions).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a tappable banner for a foreground push", () => {
+    showForegroundPush("Blocked", "Open the Inbox.", "/#/t/abc");
+    const el = document.querySelector<HTMLElement>(".vogt-foreground-push");
+    expect(el?.textContent).toContain("Blocked");
+    el?.click();
+    expect(location.hash).toBe("#/t/abc");
+    expect(document.querySelector(".vogt-foreground-push")).toBeNull();
   });
 });
