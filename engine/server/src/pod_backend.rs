@@ -2255,7 +2255,7 @@ pub fn pod_template(
     // the conversation, which a raw argv would leave out. Without this every
     // pod ran the deployment's `cli` whatever the template asked for.
     let agent = crate::agent_cli::agent_name(command)
-        .filter(|name| matches!(name.as_str(), "claude" | "codex" | "opencode"));
+        .filter(|name| matches!(name.as_str(), "claude" | "codex" | "opencode" | "agy"));
     if let Some(agent) = &agent {
         if let Some(cli) = env.iter_mut().find(|e| e.name == "VOGT_CLI") {
             cli.value = Some(agent.clone());
@@ -4950,6 +4950,42 @@ mod tests {
     /// is a label, and the bootstrap token is a mounted file path. A pod
     /// without an account bundle still starts; it reports signed out rather
     /// than failing in the entrypoint.
+    #[test]
+    fn an_agy_agent_command_names_the_cli_instead_of_passing_argv() {
+        let cfg = PodConfig::default();
+        let template = SessionTemplate::default_templates()
+            .into_iter()
+            .find(|t| t.name == "OpenCode (protected)")
+            .unwrap();
+        let argv: Vec<String> = ["vogt-agent-auth", "run", "--", "agy"]
+            .map(String::from)
+            .to_vec();
+        let pod = pod_template(
+            &cfg,
+            &template,
+            Uuid::nil(),
+            &default_source(&cfg),
+            &[],
+            "session",
+            None,
+            None,
+            None,
+            None,
+            vogt_session_agent::CODEX_APPROVAL_DEFAULT,
+            &argv,
+            None,
+        );
+        let env = pod.spec.as_ref().unwrap().containers[0]
+            .env
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| (e.name, e.value.unwrap_or_default()))
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(env["VOGT_CLI"], "agy");
+        assert!(!env.contains_key("VOGT_SESSION_COMMAND"), "{env:?}");
+    }
+
     #[test]
     fn claude_and_opencode_templates_build_pod_specs_without_credentials() {
         let cfg = PodConfig::default();
