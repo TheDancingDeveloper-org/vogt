@@ -328,6 +328,27 @@ impl SessionTemplate {
                 pod_capable: false,
             },
             SessionTemplate {
+                name: "Antigravity (agy)".to_string(),
+                description: "Google Antigravity CLI through agent-auth".to_string(),
+                command: Some(vec![
+                    "vogt-agent-auth".to_string(),
+                    "run".to_string(),
+                    "--".to_string(),
+                    "agy".to_string(),
+                ]),
+                cwd: None,
+                env: vec![],
+                default_name: Some("{repo_name}-agy-{timestamp}".to_string()),
+                match_repo_names: vec![],
+                match_path_prefixes: vec![],
+                tags: vec!["agent".to_string(), "agy".to_string()],
+                account: None,
+                backend: default_session_backend(),
+                host_capable: false,
+                // Install and bootstrap are WI-4967; until then no pod.
+                pod_capable: false,
+            },
+            SessionTemplate {
                 name: "Python Env".to_string(),
                 description: "Python development environment".to_string(),
                 command: Some(vec!["bash".to_string()]),

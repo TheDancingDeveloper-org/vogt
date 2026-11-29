@@ -1108,7 +1108,7 @@ class SessionRuntime(Result):
 
     agent: str | None = Field(
         default=None,
-        description="claude / codex / opencode, from the command.",
+        description="claude / codex / opencode / agy, from the command.",
     )
     model: str | None = None
     model_basis: str | None = Field(

@@ -3,7 +3,7 @@
 // which it came from. None of them is a default the CLI might pick: an
 // unknown is absent, not a guess.
 
-const AGENTS: &[&str] = &["claude", "codex", "opencode"];
+const AGENTS: &[&str] = &["claude", "codex", "opencode", "agy"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandRuntime {

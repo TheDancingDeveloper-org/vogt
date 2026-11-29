@@ -115,11 +115,11 @@ fn is_claude_alias(model: &str) -> bool {
 }
 
 /// The agent a template name means (Python `_resolved_template_tag`): a name
-/// or tag of `claude`, `codex` or `opencode`, compared case-insensitively;
+/// or tag of `claude`, `codex`, `opencode` or `agy`, compared case-insensitively;
 /// anything else is returned lower-cased.
 fn resolved_template_tag(template: &str) -> String {
     let folded = template.trim().to_lowercase();
-    for agent in ["claude", "codex", "opencode"] {
+    for agent in ["claude", "codex", "opencode", "agy"] {
         if folded == agent || folded.ends_with(&format!("({agent})")) {
             return agent.to_string();
         }
@@ -236,7 +236,7 @@ where
             py_repr(model)
         )));
     }
-    if let (Some(agent @ ("codex" | "opencode")), true) =
+    if let (Some(agent @ ("codex" | "opencode" | "agy")), true) =
         (template.as_deref(), is_claude_alias(model))
     {
         return Err(VogtError::PolicyRefused(format!(

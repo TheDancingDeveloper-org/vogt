@@ -4850,7 +4850,7 @@ _CLAUDE_MODEL = re.compile(r"^(claude-.+|opus|sonnet|haiku|fable)$")
 #: The bare aliases among those: names only Claude Code resolves.
 _CLAUDE_ALIAS = re.compile(r"^(opus|sonnet|haiku|fable)$")
 #: Agent templates that are not Claude Code.
-_NON_CLAUDE_AGENTS = ("codex", "opencode")
+_NON_CLAUDE_AGENTS = ("codex", "opencode", "agy")
 
 
 def _resolved_template_tag(template: str | None) -> str | None:
@@ -4861,7 +4861,7 @@ def _resolved_template_tag(template: str | None) -> str | None:
     and `Claude Code (protected)` is the same template by name. The core never
     sees the deployment's template list, so the resolution mirrored here is
     the built-in set those names come from: a name or tag of `claude`,
-    `codex` or `opencode`, compared case-insensitively the way the engine
+    `codex`, `opencode` or `agy`, compared case-insensitively the way the engine
     compares them. A name that names none of them is not an agent
     template and is returned as given, lower-cased, so a deployment's own
     template still has a stable id to judge.
@@ -4869,7 +4869,7 @@ def _resolved_template_tag(template: str | None) -> str | None:
     if template is None:
         return None
     folded = template.strip().lower()
-    for agent in ("claude", "codex", "opencode"):
+    for agent in ("claude", "codex", "opencode", "agy"):
         if folded == agent or folded.endswith(f"({agent})"):
             return agent
     # The built-in template's own name, "Claude Code (protected)": the engine
