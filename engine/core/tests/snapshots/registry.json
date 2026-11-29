@@ -8341,7 +8341,7 @@
                   }
                 ],
                 "default": null,
-                "description": "claude / codex / opencode, from the command.",
+                "description": "claude / codex / opencode / agy, from the command.",
                 "title": "Agent"
               },
               "model": {
@@ -11022,7 +11022,7 @@
                   }
                 ],
                 "default": null,
-                "description": "claude / codex / opencode, from the command.",
+                "description": "claude / codex / opencode / agy, from the command.",
                 "title": "Agent"
               },
               "model": {
@@ -15112,7 +15112,7 @@
                   }
                 ],
                 "default": null,
-                "description": "claude / codex / opencode, from the command.",
+                "description": "claude / codex / opencode / agy, from the command.",
                 "title": "Agent"
               },
               "model": {
@@ -17769,7 +17769,7 @@
                   }
                 ],
                 "default": null,
-                "description": "claude / codex / opencode, from the command.",
+                "description": "claude / codex / opencode / agy, from the command.",
                 "title": "Agent"
               },
               "model": {
@@ -20421,7 +20421,7 @@
                   }
                 ],
                 "default": null,
-                "description": "claude / codex / opencode, from the command.",
+                "description": "claude / codex / opencode / agy, from the command.",
                 "title": "Agent"
               },
               "model": {
@@ -23071,7 +23071,7 @@
                   }
                 ],
                 "default": null,
-                "description": "claude / codex / opencode, from the command.",
+                "description": "claude / codex / opencode / agy, from the command.",
                 "title": "Agent"
               },
               "model": {
@@ -25719,7 +25719,7 @@
                   }
                 ],
                 "default": null,
-                "description": "claude / codex / opencode, from the command.",
+                "description": "claude / codex / opencode / agy, from the command.",
                 "title": "Agent"
               },
               "model": {
@@ -35971,7 +35971,7 @@
                   }
                 ],
                 "default": null,
-                "description": "claude / codex / opencode, from the command.",
+                "description": "claude / codex / opencode / agy, from the command.",
                 "title": "Agent"
               },
               "model": {
@@ -37639,7 +37639,7 @@
                   }
                 ],
                 "default": null,
-                "description": "claude / codex / opencode, from the command.",
+                "description": "claude / codex / opencode / agy, from the command.",
                 "title": "Agent"
               },
               "model": {
@@ -39341,7 +39341,7 @@
                   }
                 ],
                 "default": null,
-                "description": "claude / codex / opencode, from the command.",
+                "description": "claude / codex / opencode / agy, from the command.",
                 "title": "Agent"
               },
               "model": {
@@ -41675,7 +41675,7 @@
                   }
                 ],
                 "default": null,
-                "description": "claude / codex / opencode, from the command.",
+                "description": "claude / codex / opencode / agy, from the command.",
                 "title": "Agent"
               },
               "model": {
@@ -43581,7 +43581,7 @@
                   }
                 ],
                 "default": null,
-                "description": "claude / codex / opencode, from the command.",
+                "description": "claude / codex / opencode / agy, from the command.",
                 "title": "Agent"
               },
               "model": {
@@ -45201,7 +45201,7 @@
                   }
                 ],
                 "default": null,
-                "description": "claude / codex / opencode, from the command.",
+                "description": "claude / codex / opencode / agy, from the command.",
                 "title": "Agent"
               },
               "model": {
@@ -46811,7 +46811,7 @@
                   }
                 ],
                 "default": null,
-                "description": "claude / codex / opencode, from the command.",
+                "description": "claude / codex / opencode / agy, from the command.",
                 "title": "Agent"
               },
               "model": {
@@ -48547,7 +48547,7 @@
                   }
                 ],
                 "default": null,
-                "description": "claude / codex / opencode, from the command.",
+                "description": "claude / codex / opencode / agy, from the command.",
                 "title": "Agent"
               },
               "model": {
@@ -50151,7 +50151,7 @@
                   }
                 ],
                 "default": null,
-                "description": "claude / codex / opencode, from the command.",
+                "description": "claude / codex / opencode / agy, from the command.",
                 "title": "Agent"
               },
               "model": {
@@ -51765,7 +51765,7 @@
                   }
                 ],
                 "default": null,
-                "description": "claude / codex / opencode, from the command.",
+                "description": "claude / codex / opencode / agy, from the command.",
                 "title": "Agent"
               },
               "model": {
@@ -53095,7 +53095,7 @@
                   }
                 ],
                 "default": null,
-                "description": "claude / codex / opencode, from the command.",
+                "description": "claude / codex / opencode / agy, from the command.",
                 "title": "Agent"
               },
               "model": {
