@@ -3148,7 +3148,7 @@ impl PodBackendFactory {
 /// another session id.
 pub fn validate_agent_hello(frame: &vogt_session_agent::Frame, expected: Uuid) -> Result<()> {
     match frame {
-        vogt_session_agent::Frame::Hello { session_id } if session_id == &expected.to_string() => {
+        vogt_session_agent::Frame::Hello { session_id, .. } if session_id == &expected.to_string() => {
             Ok(())
         }
         vogt_session_agent::Frame::Hello { .. } => Err(ApiError::Unauthorized),
@@ -4063,6 +4063,7 @@ mod tests {
         let id = Uuid::nil();
         let hello = vogt_session_agent::Frame::Hello {
             session_id: id.to_string(),
+            files: false,
         };
         assert!(validate_agent_hello(&hello, id).is_ok());
         assert!(validate_agent_hello(&hello, Uuid::new_v4()).is_err());
