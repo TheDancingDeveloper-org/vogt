@@ -321,12 +321,12 @@ async fn a_pod_agent_that_predates_file_ops_gets_no_file_op() {
     put(&mut ws, Frame::Resume { cursor: 0 }).await;
     assert_eq!(take_skip_resize(&mut ws).await, Frame::Ack { offset: 0 });
 
-    let res =
-        h.client
-            .get(format!("{}/api/sessions/{id}/dir?path=.", h.base))
-            .send()
-            .await
-            .unwrap();
+    let res = h
+        .client
+        .get(format!("{}/api/sessions/{id}/dir?path=.", h.base))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(res.status(), 503);
     let said = res.text().await.unwrap();
     assert!(said.contains("predates file access"), "{said}");
