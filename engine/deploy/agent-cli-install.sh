@@ -43,6 +43,16 @@
 #             it and, when the image recorded one, against that member's own
 #             sha256 (WI-1142). The prefix records `source`
 #             (`<repository>@<commit>`), the same shape as `go-src`.
+#   manifest-tarball
+#             source is a vendor manifest directory (agy, WI-4967): the
+#             manifest for this machine, `<source>/linux_<amd64|arm64>.json`,
+#             gives `{version,url,sha512}` and the tarball it names is checked
+#             against that sha512. The pinned version uses the url and sha512
+#             recorded in agent-versions.env (`VOGT_AGY_URL_*`,
+#             `VOGT_AGY_SHA512_*`) instead, so the pin never depends on a
+#             manifest fetched at install time; any other version must be
+#             the one the manifest currently names. The tarball's one
+#             executable (`antigravity`, or `agy`) is installed as `bin/<binary>`.
 #   go-src    source is a git repository of a Go program whose main package
 #             is `./cmd/<binary>`; the version is a full commit id, fetched
 #             alone and built with the `go` on PATH, CGO off (WI-950). The
@@ -225,7 +235,7 @@ smoke_check() {
     local tool="$1" version="$2" prefix="$3" binary output
     binary="$(binary_for "$tool")"
     [[ -x "$prefix/bin/$binary" ]] || { log "$prefix/bin/$binary is missing or not executable"; return 1; }
-    if [[ "$(kind_for "$tool")" == "go-src" || "$(kind_for "$tool")" == "github-release" ]]; then
+    if [[ "$(kind_for "$tool")" == "go-src" || "$(kind_for "$tool")" == "github-release" || "$(kind_for "$tool")" == "manifest-tarball" ]]; then
         # A program built from a commit names its own release, not the
         # commit: a clean `--version` is the check.
         output="$("$prefix/bin/$binary" --version 2>&1)" || { log "$binary --version failed: ${output:-<no output>}"; return 1; }
@@ -349,6 +359,99 @@ install_go_src() {
     rm -rf "$src" "$src.gocache" "$build_log"
 }
 
+# The architecture suffix agy's manifests and agent-versions.env use.
+agy_arch() {
+    case "$(uname -m)" in
+        x86_64|amd64) echo linux_amd64 ;;
+        aarch64|arm64) echo linux_arm64 ;;
+        *) return 1 ;;
+    esac
+}
+
+# A value from the image's agent-versions.env (or the environment, which
+# wins), by name. The file is read as text, never sourced, so a bad line
+# cannot run.
+pinned_var() {
+    local name="$1" file="${VOGT_AGENT_VERSIONS_ENV:-/usr/local/share/vogt/agent-versions.env}"
+    if [[ -n "${!name:-}" ]]; then
+        printf '%s' "${!name}"
+    elif [[ -r "$file" ]]; then
+        sed -n "s/^$name=//p" "$file" | head -n 1
+    fi
+}
+
+# The manifest for this machine, from the directory the table names.
+# VOGT_AGY_MANIFEST points at a local copy instead (the tests' offline mirror).
+manifest_json() {
+    local source="$1" arch
+    if [[ -n "${VOGT_AGY_MANIFEST:-}" ]]; then
+        cat "$VOGT_AGY_MANIFEST"
+    else
+        arch="$(agy_arch)" || return 1
+        curl -fsSL --max-time 60 "${source%/}/$arch.json"
+    fi
+}
+
+manifest_field() {
+    python3 -c 'import json, sys
+print(json.load(sys.stdin).get(sys.argv[1], ""))' "$1"
+}
+
+# Unpack one vendor tarball into `prefix/bin/<binary>`, checked against the
+# sha512 its manifest (or the recorded pin) gives. A mismatch deletes the
+# download and leaves `current` untouched: the caller only flips after this
+# returns.
+install_manifest_tarball() {
+    local tool="$1" version="$2" prefix="$3" source binary arch_key manifest dir found url="" sum=""
+    source="$(package_for "$tool")"
+    binary="$(binary_for "$tool")"
+    arch_key="$(agy_arch)" || { log "no $tool release for $(uname -m)"; return 1; }
+    if [[ "$version" == "$(pinned_var VOGT_AGY_VERSION)" ]]; then
+        local suffix="${arch_key#linux_}"
+        suffix="$(printf '%s' "$suffix" | tr '[:lower:]' '[:upper:]')"
+        url="$(pinned_var "VOGT_AGY_URL_LINUX_$suffix")"
+        sum="$(pinned_var "VOGT_AGY_SHA512_LINUX_$suffix")"
+    fi
+    if [[ -z "$url" || -z "$sum" ]]; then
+        manifest="$(manifest_json "$source")" || { log "could not read the $tool manifest"; return 1; }
+        if [[ "$(manifest_field version <<<"$manifest")" != "$version" ]]; then
+            log "the $tool manifest names $(manifest_field version <<<"$manifest"), not $version"
+            return 1
+        fi
+        url="$(manifest_field url <<<"$manifest")"
+        sum="$(manifest_field sha512 <<<"$manifest")"
+    fi
+    [[ "$url" == https://* && "$sum" =~ ^[0-9a-f]{128}$ ]] \
+        || { log "no https url and sha512 for $tool $version"; return 1; }
+    dir="$(mktemp -d "$prefix.dl.XXXXXX")"
+    if ! curl -fsSL --max-time 900 "$url" -o "$dir/archive.tar.gz"; then
+        log "could not download $url"
+        rm -rf "$dir"
+        return 1
+    fi
+    if ! echo "$sum  $dir/archive.tar.gz" | sha512sum -c - >/dev/null 2>&1; then
+        log "$tool $version does not match the sha512 recorded for it"
+        rm -rf "$dir"
+        return 1
+    fi
+    mkdir "$dir/x"
+    if ! tar -xzf "$dir/archive.tar.gz" -C "$dir/x"; then
+        log "the $tool archive did not unpack"
+        rm -rf "$dir"
+        return 1
+    fi
+    found="$(find "$dir/x" -maxdepth 2 -type f \( -name antigravity -o -name "$binary" \) | head -n 1)"
+    if [[ -z "$found" ]]; then
+        log "the $tool archive carries no antigravity or $binary executable"
+        rm -rf "$dir"
+        return 1
+    fi
+    mkdir -p "$prefix/bin"
+    install -m 0755 "$found" "$prefix/bin/$binary"
+    printf '%s@%s\n' "$url" "$version" > "$prefix/source"
+    rm -rf "$dir"
+}
+
 # The rustc target triple this machine's musl release is built for.
 musl_target() {
     case "$(uname -m)" in
@@ -469,6 +572,10 @@ fetch_into() {
             log "installing $tool $version from $(package_for "$tool") fork-$version"
             install_github_release "$tool" "$version" "$prefix"
             ;;
+        manifest-tarball)
+            log "installing $tool $version from the vendor manifest"
+            install_manifest_tarball "$tool" "$version" "$prefix"
+            ;;
         *)
             log "'$(kind_for "$tool")' is not a kind of tool this installer knows"
             return 1
@@ -504,6 +611,8 @@ main() {
             fi
             if [[ "$kind" == "go-dist" ]]; then
                 version="$(go_latest "$package" 2>/dev/null | tr -d '[:space:]')"
+            elif [[ "$kind" == "manifest-tarball" ]]; then
+                version="$(manifest_json "$package" 2>/dev/null | manifest_field version | tr -d '[:space:]')"
             elif [[ "$kind" == "go-src" ]]; then
                 # The repository's default branch, as it is now.
                 version="$(git ls-remote "$package" HEAD 2>/dev/null | cut -f1 | tr -d '[:space:]')"

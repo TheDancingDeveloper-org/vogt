@@ -178,6 +178,12 @@ if [[ "${ENGINE_AGENT_POLICY_HOOK:-1}" != "0" ]] \
         && command -v python3 >/dev/null 2>&1; then
     /usr/local/bin/vogt-policy-hook install-policy \
         || echo "agent-onboarding: could not add the policy hook; continuing" >&2
+    # Antigravity (agy, WI-4967) has a PreToolUse hook of its own, with a
+    # different protocol; the same script adapts it.
+    if command -v agy >/dev/null 2>&1; then
+        /usr/local/bin/vogt-policy-hook install-policy-agy \
+            || echo "agent-onboarding: could not add the agy policy hook; continuing" >&2
+    fi
 fi
 
 # Agent CLIs are deliberately not installed at container startup; the image

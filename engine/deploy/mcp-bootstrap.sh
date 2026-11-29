@@ -1466,6 +1466,56 @@ print(url if isinstance(url, str) else "")
     return 0
 }
 
+# Antigravity (`agy`, WI-4967). `agy mcp add` exists but is untested here, so
+# this writes agy's own config file, ~/.gemini/config/mcp_config.json
+# ({"mcpServers": {name: {command, args}}}), keeping every entry it did not
+# write. Like the other clients it registers the wrappers, never a token: the
+# wrappers read the session's token (`VOGT_HTTP_TOKEN`, `CADASTRE_HTTP_TOKEN`,
+# or the file/broker behind it) from the environment at spawn, so a session's
+# registration holds no credential and survives a token rotation. `cadastre` is
+# registered only while the session can get its token, and dropped again when
+# it cannot, only if the entry is ours (its command is the wrapper).
+install_agy() {
+    command -v agy >/dev/null 2>&1 || return 0
+    command -v jq >/dev/null 2>&1 || {
+        printf 'mcp-bootstrap: no jq; skipping the agy registration\n' >&2
+        return 0
+    }
+    local dir="$HOME/.gemini/config" file tmp wanted=false source=/dev/null
+    file="$dir/mcp_config.json"
+    optional_dir "$dir" "agy config directory" || return 0
+    cadastre_wanted && wanted=true
+    if [[ -s "$file" ]]; then
+        if ! jq -e 'type == "object"' "$file" >/dev/null 2>&1; then
+            printf 'mcp-bootstrap: %s is not a JSON object; leaving it alone\n' "$file" >&2
+            return 0
+        fi
+        source="$file"
+    fi
+    tmp="$(mktemp "$dir/.mcp_config.json.XXXXXX")" || return 0
+    chmod 600 "$tmp"
+    if ! jq -n --arg vogt "$VOGT_WRAPPER" --arg cadastre "$CADASTRE_WRAPPER" \
+            --argjson wanted "$wanted" '
+            (try input catch {}) as $c
+            | $c
+            | .mcpServers = (
+                ($c.mcpServers // {})
+                | .vogt = {command: $vogt, args: []}
+                | if $wanted then .cadastre = {command: $cadastre, args: []}
+                  elif (.cadastre.command? == $cadastre) then del(.cadastre)
+                  else . end)' \
+            "$source" >"$tmp" 2>/dev/null; then
+        rm -f "$tmp"
+        printf 'mcp-bootstrap: could not write the agy MCP config\n' >&2
+        return 0
+    fi
+    if [[ -f "$file" ]] && cmp -s "$tmp" "$file"; then
+        rm -f "$tmp"
+    else
+        mv -f "$tmp" "$file"
+    fi
+}
+
 # Vogt registrations are best-effort: a failure here must not cost an agent its
 # git/gh credentials.
 optional_step "Vogt bridge" install_vogt_bridge
@@ -1473,6 +1523,7 @@ optional_step "Codex Vogt registration" install_vogt_codex
 optional_step "Claude Vogt registration" install_vogt_claude
 optional_step "opencode Vogt registration" install_vogt_opencode
 optional_step "cadastre registration" install_cadastre
+optional_step "agy registration" install_agy
 optional_step "vogt-prod registration" install_vogt_prod
 if command -v codex >/dev/null 2>&1; then
     codex_disable_daemon "${CODEX_HOME:-$HOME/.codex}/config.toml" \

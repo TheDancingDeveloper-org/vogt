@@ -160,6 +160,23 @@ of its own: it starts
 `CODEX_PATH` at the baked fork binary (the runtime pin's `codex/current` when
 one is flipped, else `/usr/local/libexec/codex-real`) so it never falls back to
 the older `@openai/codex` its package bundles. An explicit `CODEX_PATH` wins.
+The Google Antigravity CLI `agy` (WI-4967) is baked into the stack, pod and
+estate images from a vendor tarball, not npm: `engine/agent-versions.env`
+pins `VOGT_AGY_VERSION` with the tarball URL and **sha512** Google's manifest
+(`<VOGT_AGY_MANIFEST_URL>/linux_<amd64|arm64>.json`, `{version,url,sha512}`)
+gives for each architecture, the build checks the download with `sha512sum`,
+and the tarball's one executable (`antigravity`) is installed as
+`/usr/local/bin/agy`. Renovate has no datasource for that manifest, so the
+pin carries no `# renovate:` line; a bump edits the version and both URL and
+sha512 pairs together. The images set `AGY_CLI_DISABLE_AUTO_UPDATE=true`:
+the value must be exactly `true`, since `1` was observed to leave agy's
+background updater running (WI-4933). The runtime installer knows agy as the
+`manifest-tarball` kind (`vogt-agent-cli-install agy <version>`): the pinned
+version uses the recorded URL and sha512, any other must be the version the
+manifest currently names, and both are checked before `current` flips.
+The built-in session template `Antigravity (protected)` runs
+`vogt-agent-auth run -- agy` in a pod; launch flags, resume and screen handling
+for the agent kind are WI-4968.
 `/usr/local/share/vogt/agent-versions.resolved` records only the tools the
 build actually put on disk: it is written after the installs and guarded per
 binary, so an image built without `INSTALL_AI_CLIENTS=true` (or an arm64 build
@@ -546,6 +563,16 @@ argv, or the pod's long-lived environment. With no URL or no declared/granted
 token the Cadastre entry is omitted rather than installed as an endpoint that
 can only answer 401. `CADASTRE_MCP_URL` remains the host-side
 `mcp-bootstrap.sh` setting; it does not configure a pod endpoint by itself.
+
+`mcp-bootstrap.sh` also registers `vogt` and, while its token is present,
+`cadastre` for agy (WI-4967), when `agy` is on `PATH`, by writing agy's own
+`~/.gemini/config/mcp_config.json` (`{"mcpServers": {name: {command, args}}}`)
+rather than calling `agy mcp add`, which is untested. Like the other clients it
+registers the `vogt-mcp` and `cadastre-mcp` wrappers and stores no token; the
+wrappers resolve it at spawn. Entries it did not write are kept, a `cadastre`
+entry is removed only when its command is the wrapper, and a file that is not a
+JSON object is left alone. Not verified: that agy passes its own environment
+to a stdio server, which the wrappers need.
 
 On a host, or in a shell started by `vogt-agent-auth shell` (WI-4288),
 `mcp-bootstrap.sh` registers `cadastre` with Claude Code, Codex and opencode
@@ -1689,6 +1716,23 @@ Codex session's managed `SessionStart` and `PreToolUse` hook, run as
 `command`, a `cmd`, or a `shell` argv array — into the engine's request before
 asking, and adds or relaxes no rule. opencode has no equivalent hook, so for it
 the policy stays guidance in the brief.
+
+Antigravity (`agy`, WI-4967) has a PreToolUse hook of its own
+(`~/.gemini/config/hooks.json`) with a different protocol: camelCase JSON on
+stdin (`toolCall: {name, args}`, `cwd`, `conversationId`, ...) and a decision
+printed on stdout, `{"decision": "allow|deny|ask|force_ask", "reason": ...}`,
+rather than an exit status. `vogt-policy-hook agy` is the adapter: it
+translates a shell tool call (`run_command`, command in `args.CommandLine`)
+into the engine's request, runs the same check as a child, and prints `allow`
+when it exits 0 and `deny` with the engine's reason otherwise. Other tools
+(reads, edits) are allowed, a payload it cannot read or a shell call with no
+command it can find is denied, and an unreachable engine fails closed exactly
+as above. `vogt-policy-hook install-policy-agy` adds the entry
+(`"vogt-policy": {"PreToolUse": [{"matcher": "*", ...}]}`) to
+`~/.gemini/config/hooks.json` once and keeps every other entry; the engine
+image's entrypoint runs it when `agy` is on `PATH`. A deny was verified
+against `run_command` in the spike (WI-4933); the pod session entrypoint
+installs it when the agent-kind plumbing admits `agy` (WI-4968).
 
 This is a guardrail, not a boundary. The session runs as the same uid that
 owns the hook, so it can edit its own hook, run a script file (`bash
