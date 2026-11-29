@@ -19,6 +19,7 @@ import type { SessionSummary } from "./api";
 import { createNow } from "./viewAge";
 import { bookmarks } from "./bookmarks";
 import { isConnected, sessionsStore } from "./store";
+import { noteComponentUpdate } from "./terminalPerf";
 import {
   activityClass,
   activityLabel,
@@ -54,6 +55,11 @@ export const SessionList: Component<Props> = (props) => {
 
   // Who started whom is read once for every list on the screen (railStarters).
   createEffect(on(() => props.sessions.map((s) => s.id).join("\n"), noteRailSessions));
+  // WI-2328: how often the session panel recomputes (term.perf `updates`).
+  createEffect(() => {
+    void props.sessions;
+    noteComponentUpdate("sessionPanel");
+  });
 
   const entries = createMemo<RailEntry[]>((previous) => {
     const omit = new Set(props.omit ?? []);
