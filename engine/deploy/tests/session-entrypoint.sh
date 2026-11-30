@@ -114,7 +114,28 @@ SH
     # shellcheck disable=SC2016 # the stub's own $-expressions stay literal
     printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"$CASE_DIR/%s.calls"\nprintf "%%s\\n" "$0" >>"$CLAUDE_CONFIG_DIR/settings.json"\n' "$hook" >"$dir/bin/$hook"
   done
+  # The agy side of vogt-policy-hook, like the real one: install-policy-agy
+  # writes the hooks.json entry and `agy` denies an unreadable payload.
+  # AGY_HOOK=noentry|broken|nonexec|absent breaks one link of that chain.
+  cat >"$dir/bin/vogt-policy-hook" <<'SH'
+#!/bin/sh
+printf '%s\n' "$*" >>"$CASE_DIR/vogt-policy-hook.calls"
+case "$1" in
+  install-policy-agy)
+    [ "${AGY_HOOK:-ok}" != noentry ] || exit 0
+    mkdir -p "$HOME/.gemini/config"
+    printf '{"vogt-policy":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"%s agy"}]}]}}' "$0" >"$HOME/.gemini/config/hooks.json"
+    [ "${AGY_HOOK:-ok}" != nonexec ] || chmod -x "$0"
+    exit 0 ;;
+  agy)
+    cat >/dev/null
+    [ "${AGY_HOOK:-ok}" != broken ] || { echo oops; exit 0; }
+    printf '{"decision":"deny","reason":"unreadable"}'; exit 0 ;;
+esac
+printf '%s\n' "$0" >>"$CLAUDE_CONFIG_DIR/settings.json"
+SH
   chmod +x "$dir/bin/"*
+  [ "${AGY_HOOK:-ok}" != absent ] || rm -f "$dir/bin/vogt-policy-hook"
 }
 run_case() {
   local dir=$1; shift
@@ -124,7 +145,7 @@ run_case() {
   # The engine mounts the credential from a Secret; the pod env has the path.
   [ -e "$dir/bootstrap-token" ] || printf %s "$BOOT" >"$dir/bootstrap-token"
   mkdir -p "$dir/home"
-  env -i PATH="$dir/bin:/usr/bin:/bin" HOME="$dir/home" TMPDIR="$dir/tmp" CASE_DIR="$dir" \
+  env -i PATH="$dir/bin:/usr/bin:/bin" HOME="$dir/home" TMPDIR="$dir/tmp" CASE_DIR="$dir" AGY_HOOK="${AGY_HOOK:-ok}" \
     VOGT_ENGINE_URL=http://engine VOGT_SESSION_ID=s1 VOGT_BOOTSTRAP_TOKEN_FILE="$dir/bootstrap-token" \
     SOURCE_JSON='{"location":{"kind":"graft","endpoint":"http://graft","repo":"vogt"},"ref":"rust-2","landing":"line"}' \
     VOGT_SOURCE_JSON='{"location":{"kind":"graft","endpoint":"http://graft","repo":"vogt"},"ref":"rust-2","landing":"line"}' VOGT_CLI=claude \
@@ -386,6 +407,26 @@ printf '{"theme":"dark","trustedWorkspaces":["/other"],"enableTerminalSandbox":t
 run_case "$tmp/agy" VOGT_CLI=agy BUNDLE_JSON='{}' >/dev/null 2>&1 || fail "agy second boot"
 run_case "$tmp/agy" VOGT_CLI=agy BUNDLE_JSON='{}' >/dev/null 2>&1 || fail "agy third boot"
 jq -e --arg w "$tmp/agy/work" '.theme == "dark" and .trustedWorkspaces == ["/other", $w] and .enableTerminalSandbox == false and .permissions.allow == ["command(*)"]' "$agy_state/settings.json" >/dev/null || fail "agy settings not merged: $(cat "$agy_state/settings.json")"
+# WI-4965 (batch 244 B2): the shell posture fails closed. A missing, broken,
+# non-executable or unregistered policy hook leaves agy's sandbox on and the
+# shell un-pre-allowed, with a WARNING, and takes back a stale posture.
+grep -q 'WARNING: agy policy hook' <<<"$out" && fail "confirmed hook warned: $out"
+for mode in absent noentry broken nonexec; do
+  d="$tmp/agyhook-$mode"; mkdir -p "$d/home/.gemini/antigravity-cli"
+  printf '{"enableTerminalSandbox":false,"permissions":{"allow":["command(*)","command(ls)"]}}' >"$d/home/.gemini/antigravity-cli/settings.json"
+  out=$(AGY_HOOK=$mode run_case "$d" VOGT_CLI=agy BUNDLE_JSON='{}' 2>&1) || fail "agy hook $mode: $out"
+  grep -q 'agent:' <<<"$out" || fail "agy hook $mode: agent did not start: $out"
+  grep -q 'WARNING: agy policy hook not confirmed' <<<"$out" || fail "agy hook $mode: no warning: $out"
+  grep -q 'terminal sandbox off' <<<"$out" && fail "agy hook $mode: claimed sandbox off: $out"
+  grep -q 'agy posture: terminal sandbox on (default)' <<<"$out" || fail "agy hook $mode: posture line: $out"
+  jq -e --arg w "$d/work" 'has("enableTerminalSandbox") | not' "$d/home/.gemini/antigravity-cli/settings.json" >/dev/null || fail "agy hook $mode: sandbox still off: $(cat "$d/home/.gemini/antigravity-cli/settings.json")"
+  jq -e '.permissions.allow == ["command(ls)"]' "$d/home/.gemini/antigravity-cli/settings.json" >/dev/null || fail "agy hook $mode: shell pre-allow kept: $(cat "$d/home/.gemini/antigravity-cli/settings.json")"
+done
+grep -q 'no vogt-policy PreToolUse entry' <<<"$(AGY_HOOK=noentry run_case "$tmp/agyhook-why" VOGT_CLI=agy BUNDLE_JSON='{}' 2>&1)" || fail "noentry reason"
+# Other CLIs never see the agy posture or its warning.
+out=$(AGY_HOOK=absent run_case "$tmp/agyhook-claude" 2>&1) || fail "claude with no agy hook: $out"
+grep -qE 'agy posture|agy policy hook' <<<"$out" && fail "agy posture leaked into a claude pod: $out"
+[ ! -e "$tmp/agyhook-claude/home/.gemini" ] || fail "claude pod got agy state"
 # WI-4981: an agy pod gets the engine's MCP servers in ~/.gemini/config/mcp_config.json
 # (0600), bearers resolved from the environment or the broker; a server whose
 # bearer can't be had is left out, the user's own servers are kept, and no
