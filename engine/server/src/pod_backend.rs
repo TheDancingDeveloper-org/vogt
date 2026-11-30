@@ -199,6 +199,11 @@ pub struct PodConfig {
     /// no credential; see [`crate::session_tailnet`].
     #[serde(default)]
     pub tailnet: Option<crate::session_tailnet::PodTailnet>,
+    /// Where a session may be placed and what it may ask for (WI-5002),
+    /// seeded from `ENGINE_POD_PLACEMENT` and changeable by a person while
+    /// the engine runs. Clones share it.
+    #[serde(skip)]
+    pub placement: Arc<crate::pod_placement::LivePlacement>,
 }
 /// The read-only workspace tree every session pod gets (WI-3373) and the
 /// writable per-pod clone beneath it (WI-3374). Off unless
@@ -793,6 +798,7 @@ impl Default for PodConfig {
             workspace: None,
             engine_id: default_engine_id(),
             tailnet: None,
+            placement: Arc::default(),
         }
     }
 }
@@ -858,6 +864,10 @@ impl PodConfig {
                 .map(String::from)
                 .collect();
         }
+        let placement =
+            crate::pod_placement::policy_from_env(text("ENGINE_POD_PLACEMENT").as_deref())
+                .map_err(ApiError::Config)?;
+        cfg.placement = Arc::new(crate::pod_placement::LivePlacement::new(placement));
         if let Some(v) = text("ENGINE_POD_TOLERATIONS").filter(|v| !v.is_empty()) {
             cfg.tolerations = serde_json::from_str(&v).map_err(|e| {
                 ApiError::Config(format!("ENGINE_POD_TOLERATIONS: invalid JSON: {e}"))
@@ -1264,7 +1274,7 @@ const WORKSPACE_VOLUME: &str = "session-workspace";
 const WORKSPACE_INIT_CONTAINER: &str = "workspace-config";
 /// The shared per-node claim, read-only. Sessions can read a seed an operator
 /// put there but can never write it; nothing in the image reads it by default.
-const SHARED_CACHE_VOLUME: &str = "session-cache-seed";
+pub const SHARED_CACHE_VOLUME: &str = "session-cache-seed";
 const SHARED_CACHE_DIR: &str = "/cache-ro";
 /// Cache locations pinned in the container env. A container `env` entry beats
 /// `envFrom`, so the cache ConfigMap cannot point a tool back at shared
@@ -1440,6 +1450,67 @@ fn push_tool_cap_env(env: &mut Vec<EnvVar>, limits: (Option<u64>, Option<u64>)) 
         }
         None => set("GRADLE_OPTS", GRADLE_OPTS.into()),
     }
+}
+
+/// Re-derive the tool caps after a placement changed the pod's limits
+/// (WI-5002): a cap the old limits derived is replaced; one the operator or
+/// template set (a value the old limits would not give) is kept.
+pub(crate) fn retune_tool_caps(
+    env: &mut Vec<EnvVar>,
+    before: (Option<u64>, Option<u64>),
+    after: (Option<u64>, Option<u64>),
+) {
+    let mut derived = Vec::new();
+    push_tool_cap_env(&mut derived, before);
+    env.retain(|e| {
+        !derived
+            .iter()
+            .any(|d| d.name == e.name && d.value == e.value)
+    });
+    push_tool_cap_env(env, after);
+}
+
+/// A pod as `pod_template` builds it for an ordinary agent session, for
+/// tests outside this module.
+#[cfg(test)]
+pub(crate) fn test_pod(cfg: &PodConfig) -> Pod {
+    let template = SessionTemplate {
+        name: "pod".into(),
+        description: "pod".into(),
+        command: None,
+        cwd: None,
+        env: vec![],
+        default_name: None,
+        match_repo_names: vec![],
+        match_path_prefixes: vec![],
+        tags: vec![],
+        backend: "pod".into(),
+        host_capable: false,
+        pod_capable: false,
+        account: None,
+    };
+    pod_template(
+        cfg,
+        &template,
+        Uuid::nil(),
+        &SourceDescriptor {
+            location: SourceLocation::Git {
+                url: "https://example.test/o/demo.git".into(),
+                repo: "demo".into(),
+            },
+            reference: "main".into(),
+            landing: LandingMode::PushBranch,
+        },
+        &[],
+        "session",
+        None,
+        None,
+        None,
+        None,
+        vogt_session_agent::CODEX_APPROVAL_DEFAULT,
+        &["bash".into()],
+        None,
+    )
 }
 
 /// Volumes in `pod` that a session can write and another session's pod can

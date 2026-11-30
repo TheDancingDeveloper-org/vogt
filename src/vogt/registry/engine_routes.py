@@ -141,7 +141,7 @@ _SESSION_FILES = (
 )
 _CLIENT_DIAG = (
     "The PWA's terminal performance trace (WI-4950): `POST /api/client-diag` "
-    "stores what \"Send diagnostics\" uploads (sizes and timings, no terminal "
+    'stores what "Send diagnostics" uploads (sizes and timings, no terminal '
     "text) and the `GET` reads it back for an agent holding a `sessions` "
     "token. Read it with `scripts/summarise_client_diag.py`; an MCP operation "
     "for it is tracked on WI-4950."
@@ -205,6 +205,12 @@ _HIBERNATION_POLICY = (
 )
 
 #: Engine route -> why it has no MCP counterpart.
+_POD_PLACEMENT_POLICY = (
+    "the engine's pod placement policy (WI-5002): node allowlist, resource "
+    "profiles and capability approvals, read by anyone with `sessions` and "
+    "changed by a person only; a core MCP counterpart is WI-5002 follow-up"
+)
+
 ENGINE_ONLY: Mapping[str, str] = {
     "GET /healthz": _PROBE,
     "GET /readyz": _PROBE,
@@ -214,6 +220,8 @@ ENGINE_ONLY: Mapping[str, str] = {
     "GET /health/live": _PROBE,
     "GET /api/hibernation/policy": _HIBERNATION_POLICY,
     "PUT /api/hibernation/policy": _HIBERNATION_POLICY,
+    "GET /api/pod-placement/policy": _POD_PLACEMENT_POLICY,
+    "PUT /api/pod-placement/policy": _POD_PLACEMENT_POLICY,
     "GET /api/config": _BOOTSTRAP,
     "GET /api/install/status": _BOOTSTRAP,
     "POST /api/install/bootstrap": _BOOTSTRAP,

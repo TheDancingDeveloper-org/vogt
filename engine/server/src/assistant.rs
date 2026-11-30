@@ -3299,6 +3299,7 @@ mod tests {
     fn spawn_cat(sessions: &SessionRegistry) -> Arc<crate::pty::Session> {
         sessions
             .create(SessionSpec {
+                pod_placement: None,
                 name: "cat".into(),
                 command: Some(vec!["cat".into()]),
                 template: None,
@@ -4632,6 +4633,7 @@ mod tests {
     ) -> Arc<crate::pty::Session> {
         sessions
             .create(SessionSpec {
+                pod_placement: None,
                 name: name.into(),
                 command: Some(vec!["cat".into()]),
                 template: None,
