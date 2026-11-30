@@ -902,34 +902,39 @@ fn worker_gate(policy: &SessionPolicy, pattern: &str, command: &str) -> Gate {
         "eval", "source", ".", "alias", "xargs", "parallel", "-exec", "-execdir", "-ok", "-okdir",
     ];
     const SHELLS: &[&str] = &[
-        "sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "ash", "busybox",
+        "sh", "bash", "zsh", "dash", "ksh", "mksh", "oksh", "fish", "ash", "busybox", "csh",
+        "tcsh", "yash", "posh", "rbash",
     ];
     if command.contains("<(") || command.contains(">(") {
         return refuse("a worker may not use process substitution");
     }
-    const WRAPPERS: &[&str] = &[
-        "env", "sudo", "command", "exec", "nice", "nohup", "time", "timeout", "stdbuf",
-    ];
-    for simple in command.split(|c: char| ";&|(){}\n".contains(c)) {
-        // Round 6: a shell as the program (by basename or path, also behind
-        // a wrapper) runs text the gate never sees.
-        let mut programs = simple
-            .split_whitespace()
-            .map(|w| w.trim_matches(['\'', '"']))
-            .filter(|w| !is_assignment(w) && !matches!(*w, "!" | "then" | "do" | "else"));
-        while let Some(w) = programs.next() {
-            if SHELLS.contains(&base(w)) {
-                return refuse("a worker may not run a shell");
-            }
-            if !WRAPPERS.contains(&base(w)) {
-                break;
-            }
-            // Skip the wrapper's flags and values up to the next program.
-            let mut rest = programs.clone();
-            if rest.any(|w| SHELLS.contains(&base(w))) {
-                return refuse("a worker may not run a shell");
-            }
+    // Round 8: judge canonical words, fail closed. Quotes, escapes and
+    // `$'…'` are removed from the whole line and it is split at blanks,
+    // redirection and control characters, so a shell name hidden inside
+    // quotes, behind a redirection or behind ANY wrapper (setsid, su -c,
+    // ssh host, …) is still a word of its own. A shell basename anywhere on
+    // the line refuses it; so does a glob that could match one and a brace
+    // expansion.
+    if command.contains("$'") || command.contains("$\"") {
+        return refuse("a worker may not use $'…' or $\"…\" quoting");
+    }
+    if has_brace_expansion(command) {
+        return refuse("a worker may not use brace expansion");
+    }
+    let canonical: String = command
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+        .collect();
+    for word in canonical
+        .split(|c: char| c.is_whitespace() || ";&|(){}<>".contains(c))
+        .filter(|w| !w.is_empty())
+    {
+        let name = base(word);
+        if SHELLS.contains(&name) || SHELLS.iter().any(|sh| glob_may_match(name, sh)) {
+            return refuse("a worker may not run a shell");
         }
+    }
+    for simple in command.split(|c: char| ";&|(){}\n".contains(c)) {
         let words: Vec<&str> = simple.split_whitespace().collect();
         if words
             .iter()
@@ -954,6 +959,58 @@ fn worker_gate(policy: &SessionPolicy, pattern: &str, command: &str) -> Gate {
         }
     }
     Gate::Continue
+}
+
+/// WI-5019 round 8: a `{…}` holding `,` or `..`, which the shell expands.
+fn has_brace_expansion(command: &str) -> bool {
+    let mut rest = command;
+    while let Some(open) = rest.find('{') {
+        let after = &rest[open + 1..];
+        match after.find('}') {
+            Some(close) if after[..close].contains(',') || after[..close].contains("..") => {
+                return true;
+            }
+            _ => rest = after,
+        }
+    }
+    false
+}
+
+/// WI-5019 round 8: whether `pattern`, read as a shell glob (`*`, `?`,
+/// `[…]`), might match `name`. A bracket class is taken to match any one
+/// character, so the answer errs towards yes.
+fn glob_may_match(pattern: &str, name: &str) -> bool {
+    if !pattern.contains(['*', '?', '[']) {
+        return false;
+    }
+    let mut tokens = Vec::new();
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '*' => tokens.push(None),
+            '?' => tokens.push(Some(None)),
+            '[' => {
+                for c in chars.by_ref() {
+                    if c == ']' {
+                        break;
+                    }
+                }
+                tokens.push(Some(None));
+            }
+            c => tokens.push(Some(Some(c))),
+        }
+    }
+    fn go(tokens: &[Option<Option<char>>], name: &[char]) -> bool {
+        match tokens.split_first() {
+            None => name.is_empty(),
+            Some((None, rest)) => (0..=name.len()).any(|k| go(rest, &name[k..])),
+            Some((Some(want), rest)) => name
+                .split_first()
+                .is_some_and(|(c, tail)| want.is_none_or(|w| w == *c) && go(rest, tail)),
+        }
+    }
+    let name: Vec<char> = name.chars().collect();
+    go(&tokens, &name)
 }
 
 /// WI-5019 (batch 244 B1): a worker line the shell may rewrite before git
@@ -7245,6 +7302,75 @@ mod tests {
             ("X=1 bash /tmp/x", true),
             ("sudo sh x", true),
             ("exec bash", true),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter(|(command, want)| refused(&worker, command, &other) != *want)
+            .map(|(command, want)| {
+                format!(
+                    "{command} (want refused={want}, got {:?})",
+                    check(&worker, command, &other)
+                )
+            })
+            .collect();
+        assert!(
+            wrong.is_empty(),
+            "worker on WI-5014 misjudged:\n{}",
+            wrong.join("\n")
+        );
+    }
+
+    /// WI-5019 round 8: the shell refusal works on canonical words, so
+    /// quoting or escaping inside the name, a leading redirection, a glob or
+    /// brace, or any wrapper in front does not hide the shell.
+    #[test]
+    fn a_worker_may_not_hide_a_shell_behind_quotes_redirections_globs_or_wrappers() {
+        let worker = worker_on_5014();
+        let other = repo("wi-9999-hidden-shells");
+        let cases = [
+            ("git push -u origin wi-5014-x", false),
+            ("git status", false),
+            ("git commit -m msg", false),
+            ("cat build.sh", false),
+            ("ls src/*.rs", false),
+            ("cargo test 2>/dev/null", false),
+            ("grep -rn sh_x src", false),
+            ("\\sh x", true),
+            ("s\"h\" x", true),
+            ("s'h' x", true),
+            ("b\\ash x", true),
+            ("$'sh' x", true),
+            ("<x sh", true),
+            (">/dev/null bash /tmp/x", true),
+            ("2>/dev/null bash x", true),
+            ("2> /dev/null bash x", true),
+            ("/bin/s? x", true),
+            ("/bin/ba* x", true),
+            ("/bin/[b]ash x", true),
+            ("/bin/{sh,} x", true),
+            ("/bin/{s,}h x", true),
+            ("setsid sh x", true),
+            ("chroot / sh x", true),
+            ("unbuffer bash x", true),
+            ("runuser -u me -- bash x", true),
+            ("systemd-run --user bash x", true),
+            ("script -c 'bash x' /dev/null", true),
+            ("su -c 'bash x' me", true),
+            ("stdbuf -o0 bash x", true),
+            ("ionice -c3 bash x", true),
+            ("taskset 1 bash x", true),
+            ("flock /tmp/l bash x", true),
+            ("xvfb-run bash x", true),
+            ("sudo -u me bash x", true),
+            ("doas bash x", true),
+            ("nsenter -t 1 bash x", true),
+            ("unshare -r bash x", true),
+            ("firejail bash x", true),
+            ("bwrap --bind / / bash x", true),
+            ("ssh localhost bash x", true),
+            ("ssh localhost 'sh x'", true),
+            ("setsid s\"h\" x", true),
+            ("setsid /bin/s? x", true),
         ];
         let wrong: Vec<String> = cases
             .iter()

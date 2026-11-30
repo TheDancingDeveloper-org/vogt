@@ -1544,6 +1544,17 @@ What is refused, and only for an agent session that carries a policy:
   `busybox`), and any `<(…)` or `>(…)` process substitution. This closes
   `… | base64 -d | sh`, `bash <(printf …)` and `bash /tmp/x`.
 
+  Round 8 judges canonical words and fails closed. Quotes and backslashes
+  are removed from the whole line, which is then split at blanks,
+  redirections and control characters. A shell basename (now also `oksh`,
+  `csh`, `tcsh`, `yash`, `posh`, `rbash`) as ANY word refuses the line, so
+  `s"h"`, `\sh`, `<x sh`, `2>/dev/null bash` and every wrapper (`setsid`,
+  `su -c`, `ssh host`, `bwrap`, …) are covered without a wrapper list. A
+  glob that could match a shell name (`/bin/s?`, `*`), a brace expansion
+  (`{sh,}`) and `$'…'`/`$"…"` quoting are refused too. The cost is that a
+  shell name as a plain argument (`echo bash`, `ls *`) is refused for
+  workers.
+
   Residual risk, accepted: an interpreter (`python3 -c`, `perl -e`, `node
   -e` and the like) can still build and run a push the hook never sees as
   text. The local hook is defence-in-depth against mistakes, not a
