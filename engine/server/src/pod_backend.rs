@@ -1288,6 +1288,10 @@ const PRIVATE_CACHE_ENV: &[(&str, &str)] = &[
     ("PNPM_HOME", "/cache/pnpm"),
     ("PIP_CACHE_DIR", "/cache/pip"),
     ("UV_CACHE_DIR", "/cache/uv"),
+    ("GOPATH", "/cache/go"),
+    ("GOMODCACHE", "/cache/go/pkg/mod"),
+    ("GOCACHE", "/cache/go-build"),
+    ("GOLANGCI_LINT_CACHE", "/cache/golangci-lint"),
 ];
 
 /// Gradle/Kotlin daemon hygiene (WI-898), carried in the pod spec because the
@@ -1315,13 +1319,15 @@ const GRADLE_OPTS: &str = "-Dorg.gradle.daemon.idletimeout=1800000 \
 -Dorg.gradle.project.kotlin.daemon.jvmargs=-Xmx3g \
 -Dorg.gradle.jvmargs=\"-Xmx4G -XX:MaxMetaspaceSize=1G\"";
 
-/// Tool caps derived from a pod's memory limit (WI-4748).
+/// Tool caps derived from a pod's memory limit (WI-4748, WI-5046).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ToolCaps {
     cargo_jobs: u64,
     gradle_mib: u64,
     kotlin_mib: u64,
     jvm_mib: u64,
+    go_max_procs: u64,
+    go_memlimit_mib: u64,
 }
 
 /// Bytes of a Kubernetes memory quantity (`1Gi`, `6144Mi`, `2G`, `500000`).
@@ -1368,32 +1374,46 @@ fn cpu_limit_cores(raw: &str) -> Option<u64> {
 /// 512 MiB per job, rounded down, at least one job and, when `cpu_cores` is
 /// known, at most that many jobs. Each heap is at least 128 MiB.
 ///
+/// Go builds and tests run in their own sessions (not alongside Gradle/cargo),
+/// so Go gets its own budget from the same pod limits (WI-5046): `GOMAXPROCS`
+/// is 1 per 3 GiB of pod memory (at least 1, capped at `cpu_cores` when
+/// known), and `GOMEMLIMIT` splits 60% of the pod memory limit evenly across
+/// those `GOMAXPROCS` workers (at least 512 MiB per process). On a 6 GiB pod
+/// that yields `GOMAXPROCS=2` and `GOMEMLIMIT=1843MiB` (~3.6 GiB combined),
+/// keeping `go build`/`go test`/`golangci-lint` below the 80% memory warning.
+///
 /// The 70% counts the three heaps and the cargo jobs only. Gradle's
 /// `MaxMetaspaceSize=1G` and JVM native memory are not counted.
 ///
 /// Returns `None` when the heaps and jobs would not fit in 70% of the limit
 /// (below about 3.4 GiB, where the one-job minimum and the floors dominate):
 /// the caller then keeps today's fixed `GRADLE_OPTS` ceilings and sets no
-/// `JAVA_TOOL_OPTIONS` or `CARGO_BUILD_JOBS`, as for an unparsable limit.
+/// `JAVA_TOOL_OPTIONS`, `CARGO_BUILD_JOBS`, `GOMAXPROCS` or `GOMEMLIMIT`, as
+/// for an unparsable limit.
 ///
-/// | limit | cargo jobs | Gradle | Kotlin | other JVM | sum (jobs at 512 MiB) |
-/// |-------|-----------|--------|--------|-----------|-----------------------|
-/// | 1Gi   | -         | 4G fixed | 3G fixed | -         | fallback              |
-/// | 2Gi   | -         | 4G fixed | 3G fixed | -         | fallback              |
-/// | 6Gi   | 1         | 1720m  | 1044m  | 614m      | 3890m (63%)           |
-/// | 8Gi   | 2         | 2293m  | 1392m  | 819m      | 5528m (67%)           |
+/// | limit | cargo jobs | Gradle | Kotlin | other JVM | sum (jobs at 512 MiB) | Go (`GOMAXPROCS` / `GOMEMLIMIT`) |
+/// |-------|-----------|--------|--------|-----------|-----------------------|----------------------------------|
+/// | 1Gi   | -         | 4G fixed | 3G fixed | -         | fallback              | fallback                         |
+/// | 2Gi   | -         | 4G fixed | 3G fixed | -         | fallback              | fallback                         |
+/// | 6Gi   | 1         | 1720m  | 1044m  | 614m      | 3890m (63%)           | 2 / 1843MiB                      |
+/// | 8Gi   | 2         | 2293m  | 1392m  | 819m      | 5528m (67%)           | 2 / 2457MiB                      |
 ///
-/// With a 1-CPU limit the 8Gi row gets 1 job.
+/// With a 1-CPU limit the 8Gi row gets 1 cargo job and `GOMAXPROCS=1`.
 fn derive_tool_caps(limit_bytes: u64, cpu_cores: Option<u64>) -> Option<ToolCaps> {
     const MIB: u64 = 1 << 20;
     let mib = limit_bytes / MIB;
     let heap = |percent: u64| (mib * percent / 100).max(128);
     let by_memory = (mib * 15 / 100 / 512).max(1);
+    let go_by_memory = (mib / 3072).max(1);
+    let go_max_procs = cpu_cores.map_or(go_by_memory, |c| go_by_memory.min(c.max(1)));
+    let go_memlimit_mib = (mib * 60 / 100 / go_max_procs).max(512);
     let caps = ToolCaps {
         cargo_jobs: cpu_cores.map_or(by_memory, |c| by_memory.min(c.max(1))),
         gradle_mib: heap(28),
         kotlin_mib: heap(17),
         jvm_mib: heap(10),
+        go_max_procs,
+        go_memlimit_mib,
     };
     let total = caps.gradle_mib + caps.kotlin_mib + caps.jvm_mib + caps.cargo_jobs * 512;
     (total * 100 <= mib * 70).then_some(caps)
@@ -1447,6 +1467,8 @@ fn push_tool_cap_env(env: &mut Vec<EnvVar>, limits: (Option<u64>, Option<u64>)) 
             set("GRADLE_OPTS", gradle_opts_for(&caps));
             set("CARGO_BUILD_JOBS", caps.cargo_jobs.to_string());
             set("JAVA_TOOL_OPTIONS", format!("-Xmx{}m", caps.jvm_mib));
+            set("GOMAXPROCS", caps.go_max_procs.to_string());
+            set("GOMEMLIMIT", format!("{}MiB", caps.go_memlimit_mib));
         }
         None => set("GRADLE_OPTS", GRADLE_OPTS.into()),
     }
@@ -4683,6 +4705,10 @@ mod tests {
             "PNPM_HOME",
             "PIP_CACHE_DIR",
             "UV_CACHE_DIR",
+            "GOPATH",
+            "GOMODCACHE",
+            "GOCACHE",
+            "GOLANGCI_LINT_CACHE",
         ] {
             let value = env.get(name).unwrap_or_else(|| panic!("{name} not pinned"));
             assert!(
@@ -6128,6 +6154,8 @@ mod tests {
         let six = cap_env(&cfg_with_memory("6Gi"), &[]);
         assert_eq!(six["CARGO_BUILD_JOBS"], "1");
         assert_eq!(six["JAVA_TOOL_OPTIONS"], "-Xmx614m");
+        assert_eq!(six["GOMAXPROCS"], "2");
+        assert_eq!(six["GOMEMLIMIT"], "1843MiB");
         assert!(
             six["GRADLE_OPTS"].contains("-Xmx1720m"),
             "{}",
@@ -6137,6 +6165,8 @@ mod tests {
         let eight = cap_env(&cfg_with_memory("8Gi"), &[]);
         assert_eq!(eight["CARGO_BUILD_JOBS"], "2");
         assert_eq!(eight["JAVA_TOOL_OPTIONS"], "-Xmx819m");
+        assert_eq!(eight["GOMAXPROCS"], "2");
+        assert_eq!(eight["GOMEMLIMIT"], "2457MiB");
         assert!(eight["GRADLE_OPTS"].contains("-Xmx2293m"));
         // The deployment default (1Gi) is below the threshold: today's fixed
         // ceilings, no other caps.
@@ -6144,6 +6174,8 @@ mod tests {
         assert_eq!(one["GRADLE_OPTS"], GRADLE_OPTS);
         assert!(!one.contains_key("CARGO_BUILD_JOBS"));
         assert!(!one.contains_key("JAVA_TOOL_OPTIONS"));
+        assert!(!one.contains_key("GOMAXPROCS"));
+        assert!(!one.contains_key("GOMEMLIMIT"));
     }
 
     #[test]
@@ -6230,11 +6262,39 @@ mod tests {
             ("CARGO_BUILD_JOBS".to_string(), "4".to_string()),
             ("JAVA_TOOL_OPTIONS".to_string(), "-Xmx9g".to_string()),
             ("GRADLE_OPTS".to_string(), "-Dmine=1".to_string()),
+            ("GOMAXPROCS".to_string(), "4".to_string()),
+            ("GOMEMLIMIT".to_string(), "4096MiB".to_string()),
         ];
         let env = cap_env(&cfg_with_memory("6Gi"), &extra);
         assert_eq!(env["CARGO_BUILD_JOBS"], "4");
         assert_eq!(env["JAVA_TOOL_OPTIONS"], "-Xmx9g");
         assert_eq!(env["GRADLE_OPTS"], "-Dmine=1");
+        assert_eq!(env["GOMAXPROCS"], "4");
+        assert_eq!(env["GOMEMLIMIT"], "4096MiB");
+    }
+
+    #[test]
+    fn go_caps_respect_cpu_limits_and_stay_within_60_percent_budget() {
+        // 6Gi on a 1-CPU pod lowers GOMAXPROCS to 1 and gives that one worker
+        // the full 60% budget.
+        let one_cpu = cap_env(&cfg_with_limits("6Gi", "1"), &[]);
+        assert_eq!(one_cpu["GOMAXPROCS"], "1");
+        assert_eq!(one_cpu["GOMEMLIMIT"], "3686MiB");
+        // 4Gi gets GOMAXPROCS=1; 16Gi (8 CPU) gets GOMAXPROCS=5.
+        let four = cap_env(&cfg_with_limits("4Gi", "2"), &[]);
+        assert_eq!(four["GOMAXPROCS"], "1");
+        assert_eq!(four["GOMEMLIMIT"], "2457MiB");
+        let sixteen = cap_env(&cfg_with_limits("16Gi", "8"), &[]);
+        assert_eq!(sixteen["GOMAXPROCS"], "5");
+        assert_eq!(sixteen["GOMEMLIMIT"], "1966MiB");
+        // Combined Go soft ceiling never exceeds 60% of the pod memory limit.
+        const MIB: u64 = 1 << 20;
+        for gib in [4u64, 5, 6, 8, 12, 16, 32, 64] {
+            let limit = gib << 30;
+            let c = derive_tool_caps(limit, None).expect("derived");
+            let total = c.go_max_procs * c.go_memlimit_mib * MIB;
+            assert!(total * 100 <= limit * 60, "{gib}Gi: {total} of {limit}");
+        }
     }
 
     #[test]
