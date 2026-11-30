@@ -4117,6 +4117,70 @@ placement the template or deployment cannot provide is refused with a `400`
 naming it. Codex's pod-only rule is a refusal, not a default that silently
 moves: `placement=host` for Codex is `400`.
 
+### Node, resource and capability placement (WI-5002)
+
+A pod-backed session can ask for a node, a size and opt-in capabilities.
+`session_start` (MCP and the core HTTP API) takes `node`, `resources`,
+`capabilities` and `host_paths`; the core sends them to the engine as one
+`pod_placement` object on `POST /api/sessions`. Nothing asked is today's
+default pod, byte for byte.
+
+- **Who.** Only a person or an oversight session. A start made by a worker
+  (core `refuse_privilege_above_caller`, engine `check_parent_standing`) is
+  refused with 403.
+- **`node`.** A `kubernetes.io/hostname` from the operator's `nodes`
+  allowlist, and not in `ENGINE_POD_EXCLUDED_NODES`. The pod is placed by
+  the scheduler with a hostname `nodeSelector` (never `nodeName`), so taints
+  and requests still apply. Off the cache node, the shared cache claim is
+  not mounted; the pod keeps its private cache.
+- **`resources`.** `{"profile": "micro"|"small"|"medium"|"large"}`, sizes
+  from the operator's `profiles` (defaults 1 CPU/2Gi/5Gi, 2/4Gi/10Gi,
+  3/6Gi/20Gi, 8/16Gi/40Gi; `medium` is today's size). A profile sets the
+  container's CPU and memory limits and the session-tmp size, and raises the
+  ephemeral-storage limit by the extra tmp. `{"profile": "custom", "cpu",
+  "memory", "tmp", "audit"}` takes explicit sizes, needs `node`, and needs
+  `audit` (what the caller checked of that node's free capacity). `custom`
+  is bounded by `custom_max` when set, its requests equal its limits, and
+  before the pod is created the engine reads the node's allocatable CPU and
+  memory minus the requests of every pod bound to it and refuses (409) with
+  those numbers when the request does not fit.
+- **`capabilities`.** Each must be approved for the project
+  (`project:<repo>`) or template (`template:<name>`) in `approvals`.
+  `gpu` needs `node` in `gpu_nodes` and asks the device plugin for one
+  `gpu_resource` (default `gpu.intel.com/i915`), with no privilege and no
+  `/dev` hostPath. `docker` sets `BUILDKIT_HOST` (and `VOGT_DOCKER_BUILDER`)
+  to the operator's rootless remote BuildKit builder (`docker_builder`,
+  `tcp://` or `https://`; use `buildctl --addr "$BUILDKIT_HOST"` or
+  `docker buildx create --driver remote "$BUILDKIT_HOST"`); the host Docker
+  socket is never mounted and the policy refuses a socket address.
+  `host_path` mounts each `host_paths` entry read-only at the same path; each
+  must be at or under an allowlisted `host_paths` directory, never under
+  `/proc`, `/sys`, `/dev`, `/etc`, `/run`, `/var/run`, `/root` or the
+  kubelet's and k3s's state, and never a runtime socket. The session
+  namespace's Pod Security level must admit hostPath for this to schedule.
+- **Audit and reads.** Every refusal and every non-default placement is an
+  `event=session.placement` audit line (session, caller, effective placement
+  and, for `custom`, the stated audit). The effective placement is on the
+  session summary as `pod_placement`, on the pod as the `vogt.placement`
+  annotation, and in the hibernation record, so a wake asks for it again
+  (and is re-checked against the policy of the day).
+
+**The policy.** `ENGINE_POD_PLACEMENT` seeds it (JSON; unset is the
+defaults with every allowlist empty). `GET /api/pod-placement/policy` reads
+the live policy; `PUT /api/pod-placement/policy` with `{"policy": {...}}`
+replaces it, a person only, audited as `event=pod_placement.policy` and
+saved to `pod-placement-policy.json` in the engine's state directory. The
+operator's starting allowlist (2026-11-30) is Node B, winrarhost1,
+winrarhost4 and winrarhosttrig, for example:
+
+```json
+{"nodes": ["nodeb", "winrarhost1", "winrarhost4", "winrarhosttrig"],
+ "gpu_nodes": ["winrarhost1", "winrarhost4"],
+ "docker_builder": "tcp://buildkitd.vogt-builders.svc:1234",
+ "host_paths": ["/srv/media"],
+ "approvals": {"project:org/ether": ["docker"]}}
+```
+
 ### Host placement (WI-4428)
 
 The host is a capped exception. On a deployment whose default backend is

@@ -36,6 +36,10 @@ pub struct StartSessionParams {
     /// the profile decides; a value that names `full` is sent, since an unset
     /// value lets the engine pick its own agent default.
     pub mcp_set: Option<String>,
+    /// The engine's `pod_placement` (WI-5002), built from the start's
+    /// `node`, `resources`, `capabilities` and `host_paths`. `None` asks for
+    /// the default pod.
+    pub pod_placement: Option<Value>,
     /// Never compact this session on a cold wake (WI-2037).
     pub cold_wake_opt_out: bool,
     /// The change kinds an oversight session is woken for (WI-1521), sent to

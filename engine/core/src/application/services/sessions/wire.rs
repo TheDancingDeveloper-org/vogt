@@ -434,6 +434,7 @@ impl<'de> serde::Deserialize<'de> for StartRequest {
                 worktree: optional_bool(params, "worktree")?,
                 repo_map: optional_bool(params, "repo_map")?,
                 mcp_set: optional_mcp_set(params)?,
+                pod_placement: pod_placement(params)?,
                 cold_wake_opt_out: optional_bool(params, "cold_wake_opt_out")?.unwrap_or(false),
                 wake_on: optional_string_list(params, "wake_on")?.unwrap_or_default(),
                 explicit_null: PROFILE_FIELDS
@@ -601,6 +602,56 @@ fn optional_i64_some(params: &Value, field: &str) -> Result<Option<i64>, VogtErr
 }
 
 /// A list of strings that may be absent.
+/// The engine's `pod_placement` from a start's `node`, `resources`,
+/// `capabilities` and `host_paths` (WI-5002); `None` for the default pod.
+/// The engine checks it against the operator's policy.
+fn pod_placement(params: &Value) -> Result<Option<Value>, VogtError> {
+    let mut out = serde_json::Map::new();
+    if let Some(node) = optional_string(params, "node")? {
+        out.insert("node".into(), Value::String(node));
+    }
+    match params.get("resources") {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(raw)) => {
+            const KEYS: [&str; 5] = ["profile", "cpu", "memory", "tmp", "audit"];
+            let mut resources = serde_json::Map::new();
+            for (key, value) in raw {
+                if !KEYS.contains(&key.as_str()) {
+                    return Err(VogtError::InvalidRequest(format!(
+                        "invalid resources: unknown field {key:?} (known: {})",
+                        KEYS.join(", ")
+                    )));
+                }
+                match value {
+                    Value::Null => {}
+                    Value::String(_) => {
+                        resources.insert(key.clone(), value.clone());
+                    }
+                    _ => {
+                        return Err(VogtError::InvalidRequest(format!(
+                            "invalid resources: {key} must be a string"
+                        )))
+                    }
+                }
+            }
+            if !resources.is_empty() {
+                out.insert("resources".into(), Value::Object(resources));
+            }
+        }
+        Some(_) => {
+            return Err(VogtError::InvalidRequest(
+                "invalid resources: must be an object".into(),
+            ))
+        }
+    }
+    for field in ["capabilities", "host_paths"] {
+        if let Some(list) = optional_string_list(params, field)?.filter(|l| !l.is_empty()) {
+            out.insert(field.into(), serde_json::json!(list));
+        }
+    }
+    Ok((!out.is_empty()).then_some(Value::Object(out)))
+}
+
 fn optional_string_list(params: &Value, field: &str) -> Result<Option<Vec<String>>, VogtError> {
     match params.get(field) {
         None | Some(Value::Null) => Ok(None),

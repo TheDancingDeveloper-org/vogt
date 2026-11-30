@@ -73,7 +73,10 @@ import {
   onVogtLive,
 } from "./viewAge";
 import { renderMarkdown, safeHref } from "./markdown";
-import { actorName as resolveActorName, projectName as resolveProjectName } from "./refNames";
+import {
+  actorName as resolveActorName,
+  projectName as resolveProjectName,
+} from "./refNames";
 import { looksLikeYesNo, tailOf, TAIL_FETCH_BYTES } from "./terminalTail";
 
 interface Props {
@@ -91,8 +94,7 @@ interface Props {
  * with the server's own words rather than as no data.
  */
 type Loaded<T> =
-  | { ok: true; value: T }
-  | { ok: false; absent: boolean; message: string };
+  { ok: true; value: T } | { ok: false; absent: boolean; message: string };
 
 async function attempt<T>(read: () => Promise<T>): Promise<Loaded<T>> {
   try {
@@ -244,14 +246,20 @@ function branchStatusText(branch: WorkItemBranch): string {
   }
   const parts: string[] = [];
   const age = branch.last_commit_age_seconds;
-  parts.push(age === null || age === undefined ? "observed" : `active ${describeAge(age)} ago`);
+  parts.push(
+    age === null || age === undefined
+      ? "observed"
+      : `active ${describeAge(age)} ago`,
+  );
   const ahead = branch.ahead ?? 0;
   const behind = branch.behind ?? 0;
   if (ahead || behind) {
     const bits: string[] = [];
     if (ahead) bits.push(`${ahead} ahead`);
     if (behind) bits.push(`${behind} behind`);
-    const base = branch.default_branch ? ` ${branch.default_branch}` : " the default branch";
+    const base = branch.default_branch
+      ? ` ${branch.default_branch}`
+      : " the default branch";
     parts.push(`${bits.join(", ")} of${base}`);
   }
   return parts.join(" · ");
@@ -304,8 +312,11 @@ function freshnessText(state: FreshnessView | null): string {
       "nothing has been swept yet — this is 'not collected', not 'nothing found'",
     );
   } else {
-    parts.push(`evidence is ${describeAge(state.age_seconds)} old at its oldest`);
-    if (status === "partial") parts.push("at least one collector did not complete");
+    parts.push(
+      `evidence is ${describeAge(state.age_seconds)} old at its oldest`,
+    );
+    if (status === "partial")
+      parts.push("at least one collector did not complete");
   }
   if (state.detail) parts.push(state.detail);
   return parts.join(" · ");
@@ -330,7 +341,10 @@ type Liveness = {
  * could not be asked at all — which must not render as "not running", since
  * the session may well be running perfectly.
  */
-function liveness(session: SessionSummary, engineNote: string | null): Liveness {
+function liveness(
+  session: SessionSummary,
+  engineNote: string | null,
+): Liveness {
   if (session.stopped_at) {
     return {
       label: "stopped",
@@ -743,7 +757,10 @@ const AnswerWaitingSession: Component<{
                     aria-label="Answer this session"
                     onInput={(event) => setAnswer(event.currentTarget.value)}
                   />
-                  <button type="submit" disabled={sending() || !answer().trim()}>
+                  <button
+                    type="submit"
+                    disabled={sending() || !answer().trim()}
+                  >
                     {sending() ? "sending…" : "Send"}
                   </button>
                   {/* Offered only when the prompt reads like a yes/no
@@ -838,7 +855,8 @@ const ReasonForm: Component<{
           when={props.blockedBy}
           fallback={
             <span class="wid-hint">
-              Vogt records who asked and why; a write without a reason is refused.
+              Vogt records who asked and why; a write without a reason is
+              refused.
             </span>
           }
         >
@@ -863,7 +881,10 @@ const WorkItemDetail: Component<Props> = (props) => {
   // the difference between "no sessions" and "we could not look".
   const [sessions, { refetch: refetchSessions }] = createResource(
     () => props.itemRef,
-    (ref) => attempt(() => listSessions({ mode: "full", work_item: ref, include_stopped: true })),
+    (ref) =>
+      attempt(() =>
+        listSessions({ mode: "full", work_item: ref, include_stopped: true }),
+      ),
   );
 
   const [evidence, { refetch: refetchEvidence }] = createResource(
@@ -894,9 +915,10 @@ const WorkItemDetail: Component<Props> = (props) => {
 
   /** Vogt's answer to the last accepted edit, kept only until the refetch
    *  lands so the page does not flicker back through the stale value. */
-  const [accepted, setAccepted] = createSignal<{ ref: string; item: WorkItem } | null>(
-    null,
-  );
+  const [accepted, setAccepted] = createSignal<{
+    ref: string;
+    item: WorkItem;
+  } | null>(null);
   /** What was submitted and is not yet answered, as the patch it makes to the
    *  item on screen. Discarded on refusal. One signal serves both writes that
    *  render optimistically — the edit and the Move-to transition — because only
@@ -975,12 +997,12 @@ const WorkItemDetail: Component<Props> = (props) => {
   // the picker then offers only "nobody", never a made-up name.
   const [actors] = createResource(() => attempt(() => taxonomy.actors()));
 
-  const actorOptions = createMemo<{ identity_ref: string; display_name: string }[]>(
-    () => {
-      const loaded = actors();
-      return loaded && loaded.ok ? loaded.value.actors : [];
-    },
-  );
+  const actorOptions = createMemo<
+    { identity_ref: string; display_name: string }[]
+  >(() => {
+    const loaded = actors();
+    return loaded && loaded.ok ? loaded.value.actors : [];
+  });
 
   // The registry, read for the same reason: the item names a project by slug,
   // and the fact chip should read the project's name.
@@ -992,7 +1014,8 @@ const WorkItemDetail: Component<Props> = (props) => {
   });
 
   const assigneeName = (ref: string) => resolveActorName(actorOptions(), ref);
-  const projectLabel = (slug: string) => resolveProjectName(projectRows(), slug);
+  const projectLabel = (slug: string) =>
+    resolveProjectName(projectRows(), slug);
 
   // -- this item's state history ------------------------------------
   //
@@ -1003,16 +1026,18 @@ const WorkItemDetail: Component<Props> = (props) => {
   // an unnarrowed read of the whole estate's feed would be a different one.
   const historyKey = createMemo<string | null>(() => serverItem()?.id ?? null);
 
-  const [history, { refetch: refetchHistory }] = createResource(historyKey, (id) =>
-    attempt(() => walkHistory(id)),
+  const [history, { refetch: refetchHistory }] = createResource(
+    historyKey,
+    (id) => attempt(() => walkHistory(id)),
   );
 
   // The audit rows the events name. Read alongside rather than joined on the
   // server because there is no operation that joins them — and read at all
   // because the events name their actor by id, which is not a name (see the
   // note above `HISTORY_PAGE`).
-  const [reasons, { refetch: refetchReasons }] = createResource(historyKey, (id) =>
-    attempt(() => listAudit({ entity_id: id, limit: HISTORY_REASONS })),
+  const [reasons, { refetch: refetchReasons }] = createResource(
+    historyKey,
+    (id) => attempt(() => listAudit({ entity_id: id, limit: HISTORY_REASONS })),
   );
 
   // The engine's own template list, so the start form offers the templates
@@ -1136,13 +1161,17 @@ const WorkItemDetail: Component<Props> = (props) => {
    *  known to be gone — running, waiting, hibernated, or unknown when the
    *  engine could not be asked. Liveness is read, never stored. */
   const workedBy = createMemo(() =>
-    sessionList().filter((session) => !session.stopped_at && session.alive !== false),
+    sessionList().filter(
+      (session) => !session.stopped_at && session.alive !== false,
+    ),
   );
 
   /** Running sessions the engine holds that serve no item yet: what "Attach a
    *  running session…" offers, newest first. */
   const attachable = createMemo(() => {
-    const bound = new Set(sessionList().map((session) => session.engine_session_id));
+    const bound = new Set(
+      sessionList().map((session) => session.engine_session_id),
+    );
     return sessionsStore.order
       .map((id) => sessionsStore.sessions[id])
       .filter(
@@ -1261,8 +1290,8 @@ const WorkItemDetail: Component<Props> = (props) => {
     parts.push(
       live > 0
         ? `${live} backed by a session that had not finished when it was ` +
-          `observed, so ${live === 1 ? "it is a snapshot" : "they are snapshots"} ` +
-          "taken mid-flight and not a settled outcome"
+            `observed, so ${live === 1 ? "it is a snapshot" : "they are snapshots"} ` +
+            "taken mid-flight and not a settled outcome"
         : "every session behind this evidence had finished when it was observed",
     );
     if (unsure > 0) {
@@ -1285,7 +1314,9 @@ const WorkItemDetail: Component<Props> = (props) => {
     const current = item();
     const loaded = workflows();
     if (!current || !loaded || !loaded.ok) return null;
-    return loaded.value.workflows.find((flow) => flow.kind === current.kind) ?? null;
+    return (
+      loaded.value.workflows.find((flow) => flow.kind === current.kind) ?? null
+    );
   });
 
   const workflowStates = createMemo<string[]>(() => {
@@ -1316,11 +1347,16 @@ const WorkItemDetail: Component<Props> = (props) => {
   const moves = createMemo<Move[]>(() => {
     const loaded = history();
     if (!loaded || !loaded.ok) return [];
-    return movesFrom(loaded.value.events, workflowForKind()?.initial_state ?? null);
+    return movesFrom(
+      loaded.value.events,
+      workflowForKind()?.initial_state ?? null,
+    );
   });
 
   /** Moves that are transitions. The creation is a move and is not one. */
-  const transitions = createMemo(() => moves().filter((move) => move.from !== null));
+  const transitions = createMemo(() =>
+    moves().filter((move) => move.from !== null),
+  );
 
   const historyCut = createMemo(() => {
     const loaded = history();
@@ -1360,7 +1396,9 @@ const WorkItemDetail: Component<Props> = (props) => {
 
   /** Moves whose audit row is not held, and which therefore link for the why. */
   const unexplained = createMemo(
-    () => moves().filter((move) => !move.auditId || !reasonById().has(move.auditId)).length,
+    () =>
+      moves().filter((move) => !move.auditId || !reasonById().has(move.auditId))
+        .length,
   );
 
   /** Where a move sends a reader for the reason behind it. The browser holds
@@ -1387,8 +1425,8 @@ const WorkItemDetail: Component<Props> = (props) => {
       parts.push(
         moves().length === 0
           ? `no event is recorded for ${props.itemRef} at all, not even its ` +
-            "creation — so this is what the feed holds, and not a claim that " +
-            "nothing happened"
+              "creation — so this is what the feed holds, and not a claim that " +
+              "nothing happened"
           : `${props.itemRef} has not been moved since it was created`,
       );
     } else {
@@ -1398,10 +1436,10 @@ const WorkItemDetail: Component<Props> = (props) => {
     parts.push(
       historyCut()
         ? `this is the first ${HISTORY_PAGE * HISTORY_PAGES} events recorded ` +
-          "for it and the feed has more, so later moves are missing from the " +
-          "list below"
+            "for it and the feed has more, so later moves are missing from the " +
+            "list below"
         : "the feed these come from is never pruned, so this is the whole of " +
-          "its history and not a recent window on it",
+            "its history and not a recent window on it",
     );
 
     if (reasonsFailure()) {
@@ -1413,7 +1451,9 @@ const WorkItemDetail: Component<Props> = (props) => {
       parts.push(
         `${unexplained()} name${unexplained() === 1 ? "s" : ""} an audit row ` +
           `this page does not hold${
-            reasonsCut() ? `, the log being longer than ${HISTORY_REASONS} rows` : ""
+            reasonsCut()
+              ? `, the log being longer than ${HISTORY_REASONS} rows`
+              : ""
           } and link${unexplained() === 1 ? "s" : ""} to the audit trail for ` +
           "the reason — every one of them has one, because Vogt refuses a " +
           "write without it",
@@ -1426,6 +1466,17 @@ const WorkItemDetail: Component<Props> = (props) => {
   const [writeBack, setWriteBack] = createSignal<string | null>(null);
   const [template, setTemplate] = createSignal("");
   const [sessionName, setSessionName] = createSignal("");
+  // Pod placement (WI-5002): a person may pick a node, a size and
+  // capabilities; the engine checks them against the operator's policy.
+  const [placeNode, setPlaceNode] = createSignal("");
+  const [placeProfile, setPlaceProfile] = createSignal("");
+  const [placeCustom, setPlaceCustom] = createSignal({
+    cpu: "",
+    memory: "",
+    tmp: "",
+    audit: "",
+  });
+  const [placeCaps, setPlaceCaps] = createSignal("");
   const [stopping, setStopping] = createSignal<string | null>(null);
   /** Show the item body as its Markdown source rather than rendered. */
   const [bodyRaw, setBodyRaw] = createSignal(false);
@@ -1562,7 +1613,9 @@ const WorkItemDetail: Component<Props> = (props) => {
       // what the item went back to, so the rollback is seen and not merely
       // true.
       setOptimistic(null);
-      setRolledBack(`${ref} is unchanged: still “${current.title}” at ${current.priority}.`);
+      setRolledBack(
+        `${ref} is unchanged: still “${current.title}” at ${current.priority}.`,
+      );
       throw error;
     }
   };
@@ -1615,7 +1668,11 @@ const WorkItemDetail: Component<Props> = (props) => {
   const [startOpen, setStartOpen] = createSignal(false);
 
   const submitComment = async (reason: string) => {
-    const result = await commentWork(props.itemRef, commentBody().trim(), reason);
+    const result = await commentWork(
+      props.itemRef,
+      commentBody().trim(),
+      reason,
+    );
     setCommentBody("");
     // A write-back that failed upstream never fails the local write, which
     // is exactly why it has to be said out loud rather than assumed.
@@ -1629,10 +1686,20 @@ const WorkItemDetail: Component<Props> = (props) => {
       work_item: props.itemRef,
       template: template().trim() || undefined,
       name: sessionName().trim() || undefined,
+      ...placementParams(
+        placeNode(),
+        placeProfile(),
+        placeCustom(),
+        placeCaps(),
+      ),
       reason,
     });
     setTemplate("");
     setSessionName("");
+    setPlaceNode("");
+    setPlaceProfile("");
+    setPlaceCustom({ cpu: "", memory: "", tmp: "", audit: "" });
+    setPlaceCaps("");
     void refetchSessions();
     void refetchWork();
   };
@@ -1675,14 +1742,16 @@ const WorkItemDetail: Component<Props> = (props) => {
       <SurfaceHeader
         class="wid-header"
         label="Work item header"
-        title={(
+        title={
           <div class="wid-heading">
             <span class="wid-ref">{props.itemRef}</span>
-            <h2>{item()?.title ?? (work.loading ? "Loading…" : props.itemRef)}</h2>
+            <h2>
+              {item()?.title ?? (work.loading ? "Loading…" : props.itemRef)}
+            </h2>
           </div>
-        )}
+        }
         honestyClass={honestyToneClass(viewAge().tone)}
-        honesty={(
+        honesty={
           <div class="wid-honesty" aria-live="polite">
             <strong>
               <ViewAgeBadge
@@ -1692,8 +1761,8 @@ const WorkItemDetail: Component<Props> = (props) => {
               />
             </strong>
           </div>
-        )}
-        controls={(
+        }
+        controls={
           <>
             <span
               class={`wid-trust wid-trust--${trustLabel(item()?.trust_state)}`}
@@ -1705,8 +1774,8 @@ const WorkItemDetail: Component<Props> = (props) => {
               Refresh
             </button>
           </>
-        )}
-        action={(
+        }
+        action={
           <button
             type="button"
             class="wid-edit-open"
@@ -1719,7 +1788,7 @@ const WorkItemDetail: Component<Props> = (props) => {
           >
             {editing() ? "Cancel edit" : "Edit"}
           </button>
-        )}
+        }
       />
 
       <Show when={outage()}>
@@ -1766,10 +1835,7 @@ const WorkItemDetail: Component<Props> = (props) => {
               </Show>
               <span class="wid-chip">
                 project:{" "}
-                <Show
-                  when={current().project_slug}
-                  fallback={<>unassigned</>}
-                >
+                <Show when={current().project_slug} fallback={<>unassigned</>}>
                   {(slug) => (
                     <a
                       class="wid-chip-link"
@@ -1790,10 +1856,16 @@ const WorkItemDetail: Component<Props> = (props) => {
                   ? assigneeName(current().assignee_identity_ref ?? "")
                   : "nobody"}
               </span>
-              <span class="wid-chip">origin: {current().origin ?? "created"}</span>
-              <span class="wid-chip">updated {formatWhen(current().updated_at)}</span>
+              <span class="wid-chip">
+                origin: {current().origin ?? "created"}
+              </span>
+              <span class="wid-chip">
+                updated {formatWhen(current().updated_at)}
+              </span>
               <Show when={optimistic()}>
-                <span class="wid-chip wid-chip--unsaved">unsaved — Vogt is deciding</span>
+                <span class="wid-chip wid-chip--unsaved">
+                  unsaved — Vogt is deciding
+                </span>
               </Show>
             </div>
 
@@ -1829,7 +1901,11 @@ const WorkItemDetail: Component<Props> = (props) => {
             </Show>
             <Show when={closeWarning()}>
               {(warning) => (
-                <p class="wid-engine-note" role="status" data-testid="close-warning">
+                <p
+                  class="wid-engine-note"
+                  role="status"
+                  data-testid="close-warning"
+                >
                   {warning()}
                 </p>
               )}
@@ -1861,7 +1937,9 @@ const WorkItemDetail: Component<Props> = (props) => {
                       type="text"
                       value={draftTitle()}
                       disabled={Boolean(vogtWritesBlocked())}
-                      onInput={(event) => setDraftTitle(event.currentTarget.value)}
+                      onInput={(event) =>
+                        setDraftTitle(event.currentTarget.value)
+                      }
                     />
                   </label>
                   <label class="wid-field">
@@ -1869,10 +1947,14 @@ const WorkItemDetail: Component<Props> = (props) => {
                     <select
                       value={draftPriority()}
                       disabled={Boolean(vogtWritesBlocked())}
-                      onInput={(event) => setDraftPriority(event.currentTarget.value)}
+                      onInput={(event) =>
+                        setDraftPriority(event.currentTarget.value)
+                      }
                     >
                       <For each={PRIORITIES}>
-                        {(priority) => <option value={priority}>{priority}</option>}
+                        {(priority) => (
+                          <option value={priority}>{priority}</option>
+                        )}
                       </For>
                     </select>
                   </label>
@@ -1888,7 +1970,9 @@ const WorkItemDetail: Component<Props> = (props) => {
                       aria-label="Assignee"
                       value={draftAssignee()}
                       disabled={Boolean(vogtWritesBlocked())}
-                      onInput={(event) => setDraftAssignee(event.currentTarget.value)}
+                      onInput={(event) =>
+                        setDraftAssignee(event.currentTarget.value)
+                      }
                     >
                       <option value="">nobody</option>
                       <For each={actorOptions()}>
@@ -1905,7 +1989,9 @@ const WorkItemDetail: Component<Props> = (props) => {
                     <select
                       value={draftEffort()}
                       disabled={Boolean(vogtWritesBlocked())}
-                      onInput={(event) => setDraftEffort(event.currentTarget.value)}
+                      onInput={(event) =>
+                        setDraftEffort(event.currentTarget.value)
+                      }
                     >
                       <option value="">no effort set</option>
                       <For each={EFFORTS}>
@@ -1920,7 +2006,9 @@ const WorkItemDetail: Component<Props> = (props) => {
                       placeholder="comma-separated, e.g. infra, docs"
                       value={draftLabels()}
                       disabled={Boolean(vogtWritesBlocked())}
-                      onInput={(event) => setDraftLabels(event.currentTarget.value)}
+                      onInput={(event) =>
+                        setDraftLabels(event.currentTarget.value)
+                      }
                     />
                   </label>
                   <label class="wid-field">
@@ -1929,7 +2017,9 @@ const WorkItemDetail: Component<Props> = (props) => {
                       rows={5}
                       value={draftBody()}
                       disabled={Boolean(vogtWritesBlocked())}
-                      onInput={(event) => setDraftBody(event.currentTarget.value)}
+                      onInput={(event) =>
+                        setDraftBody(event.currentTarget.value)
+                      }
                     />
                   </label>
                   <Show when={rolledBack()}>
@@ -1966,14 +2056,20 @@ const WorkItemDetail: Component<Props> = (props) => {
                   </div>
                   <Show
                     when={current().body?.trim()}
-                    fallback={<p class="wid-absent">No description was written.</p>}
+                    fallback={
+                      <p class="wid-absent">No description was written.</p>
+                    }
                   >
                     {(body) => (
                       <Show
                         when={!bodyRaw()}
-                        fallback={<pre class="wid-body wid-body-raw">{body()}</pre>}
+                        fallback={
+                          <pre class="wid-body wid-body-raw">{body()}</pre>
+                        }
                       >
-                        <div class="wid-body md-body">{renderMarkdown(body())}</div>
+                        <div class="wid-body md-body">
+                          {renderMarkdown(body())}
+                        </div>
                       </Show>
                     )}
                   </Show>
@@ -2000,7 +2096,9 @@ const WorkItemDetail: Component<Props> = (props) => {
                         {(comment) => (
                           <li class="wid-comment">
                             <div class="wid-comment-head">
-                              <span>{comment.actor_display_name ?? "unattributed"}</span>
+                              <span>
+                                {comment.actor_display_name ?? "unattributed"}
+                              </span>
                               <span>{formatWhen(comment.created_at)}</span>
                             </div>
                             <div class="wid-body md-body">
@@ -2038,7 +2136,9 @@ const WorkItemDetail: Component<Props> = (props) => {
                         rows={4}
                         value={commentBody()}
                         disabled={Boolean(vogtWritesBlocked())}
-                        onInput={(event) => setCommentBody(event.currentTarget.value)}
+                        onInput={(event) =>
+                          setCommentBody(event.currentTarget.value)
+                        }
                       />
                     </label>
                   </ReasonForm>
@@ -2099,7 +2199,9 @@ const WorkItemDetail: Component<Props> = (props) => {
                           >
                             <option value="">Choose a state…</option>
                             <For each={moveTargets()}>
-                              {(state) => <option value={state}>{state}</option>}
+                              {(state) => (
+                                <option value={state}>{state}</option>
+                              )}
                             </For>
                           </select>
                         </label>
@@ -2148,15 +2250,18 @@ const WorkItemDetail: Component<Props> = (props) => {
                         <ol class="wid-moves">
                           <For each={moves()}>
                             {(move) => {
-                              const record = createMemo<AuditRecord | null>(() =>
-                                move.auditId
-                                  ? (reasonById().get(move.auditId) ?? null)
-                                  : null,
+                              const record = createMemo<AuditRecord | null>(
+                                () =>
+                                  move.auditId
+                                    ? (reasonById().get(move.auditId) ?? null)
+                                    : null,
                               );
                               return (
                                 <li
                                   class={`wid-move${
-                                    move.from === null ? " wid-move--created" : ""
+                                    move.from === null
+                                      ? " wid-move--created"
+                                      : ""
                                   }`}
                                 >
                                   <div class="wid-move-head">
@@ -2167,7 +2272,9 @@ const WorkItemDetail: Component<Props> = (props) => {
                                       >
                                         {(from) => (
                                           <>
-                                            <span class="wid-mono">{from()}</span>
+                                            <span class="wid-mono">
+                                              {from()}
+                                            </span>
                                             {" → "}
                                           </>
                                         )}
@@ -2206,7 +2313,9 @@ const WorkItemDetail: Component<Props> = (props) => {
                                     }
                                   >
                                     {(row) => (
-                                      <p class="wid-move-reason">“{row().reason}”</p>
+                                      <p class="wid-move-reason">
+                                        “{row().reason}”
+                                      </p>
                                     )}
                                   </Show>
                                 </li>
@@ -2294,9 +2403,7 @@ const WorkItemDetail: Component<Props> = (props) => {
                             </p>
                             <Show when={pr().provenance}>
                               {(prov) => (
-                                <p class="wid-pr-provenance">
-                                  edge {prov()}
-                                </p>
+                                <p class="wid-pr-provenance">edge {prov()}</p>
                               )}
                             </Show>
                           </div>
@@ -2417,7 +2524,9 @@ const WorkItemDetail: Component<Props> = (props) => {
                         <select
                           aria-label="Session to attach"
                           value={attachChoice() || attachable()[0]?.id || ""}
-                          onInput={(event) => setAttachChoice(event.currentTarget.value)}
+                          onInput={(event) =>
+                            setAttachChoice(event.currentTarget.value)
+                          }
                         >
                           <For each={attachable()}>
                             {(session) => (
@@ -2512,7 +2621,9 @@ const WorkItemDetail: Component<Props> = (props) => {
                                 </Show>
                               </div>
                               <div class="wid-session-meta">
-                                <span>{session.template ?? "default shell"}</span>
+                                <span>
+                                  {session.template ?? "default shell"}
+                                </span>
                                 {/* What it was asked to run. Shown
                                     beside the template because "Claude Code"
                                     and "Claude Code on Opus at high effort"
@@ -2522,18 +2633,26 @@ const WorkItemDetail: Component<Props> = (props) => {
                                   {(model) => (
                                     <span class="wid-mono">
                                       {model()}
-                                      {session.effort ? ` · ${session.effort}` : ""}
+                                      {session.effort
+                                        ? ` · ${session.effort}`
+                                        : ""}
                                     </span>
                                   )}
                                 </Show>
                                 <span class="wid-mono">{session.cwd}</span>
                                 <span>as {session.actor}</span>
-                                <span>started {formatWhen(session.started_at)}</span>
+                                <span>
+                                  started {formatWhen(session.started_at)}
+                                </span>
                                 <Show when={session.stopped_at}>
-                                  {(at) => <span>stopped {formatWhen(at())}</span>}
+                                  {(at) => (
+                                    <span>stopped {formatWhen(at())}</span>
+                                  )}
                                 </Show>
                               </div>
-                              <p class="wid-session-reason">“{session.reason}”</p>
+                              <p class="wid-session-reason">
+                                “{session.reason}”
+                              </p>
                               {/* The phone's "session start/approve", and
                                   the phone demo: a session waiting for input
                                   is the one a push tells somebody about, and
@@ -2554,7 +2673,9 @@ const WorkItemDetail: Component<Props> = (props) => {
                                 <AnswerWaitingSession
                                   engineSessionId={session.engine_session_id}
                                   onDone={() => void refetchSessions()}
-                                  onFailure={(message) => props.onError?.(message)}
+                                  onFailure={(message) =>
+                                    props.onError?.(message)
+                                  }
                                 />
                               </Show>
                               <Show when={!session.stopped_at}>
@@ -2666,12 +2787,17 @@ const WorkItemDetail: Component<Props> = (props) => {
                           <select
                             value={template()}
                             disabled={Boolean(sessionWritesBlocked())}
-                            onInput={(event) => setTemplate(event.currentTarget.value)}
+                            onInput={(event) =>
+                              setTemplate(event.currentTarget.value)
+                            }
                           >
                             <option value="">Default shell</option>
                             <For each={templates() ?? []}>
                               {(entry) => (
-                                <option value={entry.name} title={entry.description}>
+                                <option
+                                  value={entry.name}
+                                  title={entry.description}
+                                >
                                   {entry.name}
                                 </option>
                               )}
@@ -2687,6 +2813,70 @@ const WorkItemDetail: Component<Props> = (props) => {
                             disabled={Boolean(sessionWritesBlocked())}
                             onInput={(event) =>
                               setSessionName(event.currentTarget.value)
+                            }
+                          />
+                        </label>
+                        <label class="wid-field">
+                          <span>Node (optional, pod sessions)</span>
+                          <input
+                            type="text"
+                            placeholder="cluster default"
+                            value={placeNode()}
+                            disabled={Boolean(sessionWritesBlocked())}
+                            onInput={(event) =>
+                              setPlaceNode(event.currentTarget.value)
+                            }
+                          />
+                        </label>
+                        <label class="wid-field">
+                          <span>Resources</span>
+                          <select
+                            value={placeProfile()}
+                            disabled={Boolean(sessionWritesBlocked())}
+                            onChange={(event) =>
+                              setPlaceProfile(event.currentTarget.value)
+                            }
+                          >
+                            <For each={PLACEMENT_PROFILES}>
+                              {(profile) => (
+                                <option value={profile.value}>
+                                  {profile.label}
+                                </option>
+                              )}
+                            </For>
+                          </select>
+                        </label>
+                        <Show when={placeProfile() === "custom"}>
+                          <For each={CUSTOM_FIELDS}>
+                            {(field) => (
+                              <label class="wid-field">
+                                <span>{field.label}</span>
+                                <input
+                                  type="text"
+                                  placeholder={field.placeholder}
+                                  value={placeCustom()[field.key]}
+                                  disabled={Boolean(sessionWritesBlocked())}
+                                  onInput={(event) => {
+                                    const value = event.currentTarget.value;
+                                    setPlaceCustom((prev) => ({
+                                      ...prev,
+                                      [field.key]: value,
+                                    }));
+                                  }}
+                                />
+                              </label>
+                            )}
+                          </For>
+                        </Show>
+                        <label class="wid-field">
+                          <span>Capabilities (optional: gpu, docker)</span>
+                          <input
+                            type="text"
+                            placeholder="none"
+                            value={placeCaps()}
+                            disabled={Boolean(sessionWritesBlocked())}
+                            onInput={(event) =>
+                              setPlaceCaps(event.currentTarget.value)
                             }
                           />
                         </label>
@@ -2713,7 +2903,9 @@ const WorkItemDetail: Component<Props> = (props) => {
                     </Show>
                     {freshnessText(freshnessState())}
                     <Show when={sweepFailure()}>
-                      {(message) => <> — the sweep could not be read: {message()}</>}
+                      {(message) => (
+                        <> — the sweep could not be read: {message()}</>
+                      )}
                     </Show>
                   </p>
 
@@ -2740,8 +2932,8 @@ const WorkItemDetail: Component<Props> = (props) => {
                       >
                         {(message) => (
                           <p class="wid-absent">
-                            The ranking evidence for {props.itemRef} could not be
-                            read: {message()}
+                            The ranking evidence for {props.itemRef} could not
+                            be read: {message()}
                           </p>
                         )}
                       </Show>
@@ -2808,7 +3000,8 @@ const WorkItemDetail: Component<Props> = (props) => {
                   <div class="wid-panel-head">
                     <h3>Observed evidence</h3>
                     <span class="wid-hint">
-                      what collectors saw, before any ranking made anything of it
+                      what collectors saw, before any ranking made anything of
+                      it
                     </span>
                   </div>
 
@@ -2862,7 +3055,9 @@ const WorkItemDetail: Component<Props> = (props) => {
                                   </span>
                                 </div>
                                 <div class="wid-session-meta">
-                                  <span class="wid-mono">{row.subject_key}</span>
+                                  <span class="wid-mono">
+                                    {row.subject_key}
+                                  </span>
                                   <span>by {row.collector}</span>
                                   <span>
                                     {payloadText(row, "state") ??
@@ -2910,7 +3105,9 @@ const WorkItemDetail: Component<Props> = (props) => {
                             <Show
                               when={relation.related_ref}
                               fallback={
-                                <span class="wid-mono">{relation.related_id}</span>
+                                <span class="wid-mono">
+                                  {relation.related_id}
+                                </span>
                               }
                             >
                               {(ref) => (
@@ -2923,7 +3120,9 @@ const WorkItemDetail: Component<Props> = (props) => {
                               )}
                             </Show>
                             <Show when={relation.related_state}>
-                              {(state) => <span class="wid-chip">{state()}</span>}
+                              {(state) => (
+                                <span class="wid-chip">{state()}</span>
+                              )}
                             </Show>
                           </li>
                         )}
@@ -2936,7 +3135,8 @@ const WorkItemDetail: Component<Props> = (props) => {
                   <h3>Audit trail</h3>
                   <p class="wid-note">
                     Every write to {props.itemRef} — creates, updates,
-                    transitions and comments — is audited with who, what and why.
+                    transitions and comments — is audited with who, what and
+                    why.
                   </p>
                   <a
                     class="wid-action"
@@ -2959,3 +3159,51 @@ const WorkItemDetail: Component<Props> = (props) => {
 };
 
 export default WorkItemDetail;
+
+/** The resource profiles the start form offers (WI-5002). Empty is the
+ *  default pod; the operator configures the sizes behind each name. */
+const PLACEMENT_PROFILES = [
+  { value: "", label: "Default (medium)" },
+  { value: "micro", label: "Micro" },
+  { value: "small", label: "Small" },
+  { value: "medium", label: "Medium" },
+  { value: "large", label: "Large" },
+  { value: "custom", label: "Custom (needs a node)" },
+] as const;
+
+const CUSTOM_FIELDS = [
+  { key: "cpu", label: "CPU", placeholder: "8" },
+  { key: "memory", label: "Memory", placeholder: "16Gi" },
+  { key: "tmp", label: "Session tmp", placeholder: "40Gi" },
+  {
+    key: "audit",
+    label: "Capacity audit",
+    placeholder: "what you checked of the node's free capacity",
+  },
+] as const;
+
+/** The `session.start` fields for a pod placement; empty asks for nothing. */
+export function placementParams(
+  node: string,
+  profile: string,
+  custom: { cpu: string; memory: string; tmp: string; audit: string },
+  caps: string,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (node.trim()) out.node = node.trim();
+  if (profile) {
+    const resources: Record<string, string> = { profile };
+    if (profile === "custom") {
+      for (const [key, value] of Object.entries(custom)) {
+        if (value.trim()) resources[key] = value.trim();
+      }
+    }
+    out.resources = resources;
+  }
+  const capabilities = caps
+    .split(/[\s,]+/)
+    .map((c) => c.trim())
+    .filter(Boolean);
+  if (capabilities.length) out.capabilities = capabilities;
+  return out;
+}

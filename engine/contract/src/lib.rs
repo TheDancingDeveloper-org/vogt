@@ -91,6 +91,14 @@ pub struct SessionSpec {
     /// template/deployment default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placement: Option<String>,
+    /// Where on the cluster a pod-backed session runs and what it gets
+    /// (WI-5002): a node from the operator's allowlist, a resource profile or
+    /// explicit sizes within the operator's caps, and opt-in capabilities.
+    /// Absent keeps today's default pod. Only a person or an oversight
+    /// session may ask for anything but the default. Kept in the record, so a
+    /// wake keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pod_placement: Option<PodPlacementRequest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -476,6 +484,11 @@ pub struct SessionSummary {
     /// (`accept-edits`, `bypass`) (WI-926).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    /// The pod placement it was started with, when not the default
+    /// (WI-5002): node, resources and capabilities as the engine applied
+    /// them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pod_placement: Option<EffectivePodPlacement>,
     /// The session showed bypass before it was hibernated, and was woken
     /// without it (WI-2252): a person granted bypass after the start (Shift+Tab
     /// in the TUI, or a hand-typed `claude --dangerously-skip-permissions`),
@@ -2146,4 +2159,88 @@ mod tests {
             .get("work_item")
             .is_none());
     }
+}
+
+/// A request for a non-default pod placement (WI-5002). Every field is
+/// optional; an empty request is the default pod.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PodPlacementRequest {
+    /// A node hostname (`kubernetes.io/hostname`) from the operator's
+    /// allowlist.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resources: Option<ResourceRequest>,
+    /// Opt-in capabilities: `gpu`, `docker`, `host_path`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+    /// Node directories to mount read-only, each from the operator's
+    /// hostPath allowlist. Needs the `host_path` capability.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub host_paths: Vec<String>,
+}
+
+impl PodPlacementRequest {
+    /// Whether this asks for nothing beyond the default pod.
+    pub fn is_default(&self) -> bool {
+        self.node.is_none()
+            && self
+                .resources
+                .as_ref()
+                .is_none_or(ResourceRequest::is_empty)
+            && self.capabilities.is_empty()
+            && self.host_paths.is_empty()
+    }
+}
+
+/// A resource profile (WI-5002): `micro`, `small`, `medium` (today's size,
+/// the default), `large`, or `custom`. `custom` takes explicit `cpu`,
+/// `memory` and `tmp` (Kubernetes quantities; `tmp` is the session-tmp
+/// size), needs an explicit `node`, and carries the caller's `audit` of that
+/// node's free capacity, which goes in the audit row. Sizes are refused with
+/// any other profile.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResourceRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tmp: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit: Option<String>,
+}
+
+impl ResourceRequest {
+    pub fn is_empty(&self) -> bool {
+        self.profile.is_none()
+            && self.cpu.is_none()
+            && self.memory.is_none()
+            && self.tmp.is_none()
+            && self.audit.is_none()
+    }
+}
+
+/// The placement the engine applied to a session's pod (WI-5002), shown on
+/// the session's summary.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EffectivePodPlacement {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tmp: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub host_paths: Vec<String>,
 }

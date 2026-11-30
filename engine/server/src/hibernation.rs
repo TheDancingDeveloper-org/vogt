@@ -63,6 +63,13 @@ pub struct Record {
     /// to the template's current default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placement: Option<String>,
+    /// The pod placement request from the first start (WI-5002), so a wake
+    /// asks for the same node, resources and capabilities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pod_placement: Option<vogt_engine_contract::PodPlacementRequest>,
+    /// The placement as it was applied, for the hibernated summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_pod_placement: Option<vogt_engine_contract::EffectivePodPlacement>,
     /// The command as the template expanded it, before the engine added
     /// model, resume, session-id or brief arguments: a wake adds its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -257,6 +264,8 @@ impl Record {
             created_at,
             template: None,
             placement: None,
+            pod_placement: None,
+            effective_pod_placement: None,
             command: None,
             cwd: None,
             env: Vec::new(),
