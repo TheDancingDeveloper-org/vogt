@@ -1035,19 +1035,6 @@ impl SessionRegistry {
         Ok(self.cfg.pod.clone())
     }
 
-    /// The live pod placement policy (WI-5002).
-    pub fn pod_placement_policy(&self) -> crate::pod_placement::PlacementPolicy {
-        self.cfg.pod.placement.get()
-    }
-
-    /// Replace the live pod placement policy; returns the one it replaced.
-    pub fn set_pod_placement_policy(
-        &self,
-        next: crate::pod_placement::PlacementPolicy,
-    ) -> Result<crate::pod_placement::PlacementPolicy> {
-        self.cfg.pod.placement.set(next)
-    }
-
     /// The MCP endpoints a pod-backed session is given: `engine_endpoint` is
     /// where a pod reaches this engine, which also serves `/mcp`. A remote
     /// Vogt (`vogt-prod`, WI-4289) is added only when one is configured and
@@ -1112,10 +1099,6 @@ impl SessionRegistry {
         }
         let asked = if spec.role == SessionRole::Oversight {
             "role=oversight"
-        } else if spec.pod_placement.as_ref().is_some_and(|p| !p.is_default()) {
-            // WI-5002: a non-default node, resource profile or capability is
-            // for a person or an oversight session to ask for.
-            "a non-default pod_placement (node, resources or capabilities)"
         } else if crate::mcp_set::McpSet::parse(spec.mcp_set.as_deref())?
             == crate::mcp_set::McpSet::Full
             && spec.mcp_set.is_some()
@@ -1173,44 +1156,6 @@ impl SessionRegistry {
         let provider = registry
             .for_source(&source)
             .map_err(|e| ApiError::BadRequest(e.to_string()))?;
-        // WI-5002: a non-default placement is checked against the live
-        // policy before anything is created, applied to the pod, audited and
-        // shown on the session. A wake re-checks it against today's policy.
-        let placement = match spec.pod_placement.as_ref() {
-            Some(req) => crate::pod_placement::resolve(
-                &pod_config.placement.get(),
-                &pod_config,
-                req,
-                &crate::pod_placement::Context {
-                    project: source.location.repo(),
-                    template: &template.name,
-                },
-            )
-            .inspect_err(|e| {
-                tracing::warn!(
-                    target: "vogt::audit",
-                    event = "session.placement",
-                    outcome = "refused",
-                    session = %id,
-                    error = %e,
-                    "pod placement refused"
-                );
-            })?,
-            None => None,
-        };
-        if let Some(resolved) = &placement {
-            tracing::info!(
-                target: "vogt::audit",
-                event = "session.placement",
-                outcome = "applied",
-                session = %id,
-                session_ref = spec.session_ref.as_deref().unwrap_or("-"),
-                started_by = %spec.started_by.map_or_else(|| "-".to_string(), |p| p.to_string()),
-                placement = %serde_json::to_string(&resolved.effective).unwrap_or_default(),
-                audit = resolved.audit.as_deref().unwrap_or("-"),
-                "non-default pod placement"
-            );
-        }
         let (link, reader, adopted_uid, adopting) = match self.adopting.lock().remove(&id) {
             Some((link, reader, uid)) => (link, reader, uid, true),
             None => {
@@ -1251,11 +1196,6 @@ impl SessionRegistry {
             auth.forget_pod(id);
         }
         let spawned = spawned?;
-        if let Some(resolved) = &placement {
-            spawned
-                .session
-                .set_pod_placement(Some(resolved.effective.clone()));
-        }
         let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()).into_bytes();
         let state_dir = self.cfg.state_dir.clone();
         let shutting_down = Arc::clone(&self.shutting_down);
@@ -1286,14 +1226,9 @@ impl SessionRegistry {
                 tier,
             )
         });
-        let capacity_check = placement.as_ref().and_then(|r| r.capacity_check.clone());
-        let capacity_cfg = capacity_check.is_some().then(|| pod_config.clone());
         let pod = pod.map(|mut pod| {
             if long_lived {
                 crate::pod_backend::clear_active_deadline(&mut pod);
-            }
-            if let Some(resolved) = &placement {
-                crate::pod_placement::apply(&mut pod, &pod_config, resolved);
             }
             pod
         });
@@ -1364,13 +1299,6 @@ impl SessionRegistry {
                             "the source provider mints no per-session credential: \
                              this pod gets the deployment's shared one"
                         );
-                    }
-                    if let (Some((node, cpu, memory)), Some(cfg)) =
-                        (capacity_check.as_ref(), capacity_cfg.as_ref())
-                    {
-                        let client = cfg.client().await?;
-                        crate::pod_placement::check_node_capacity(client, node, *cpu, *memory)
-                            .await?;
                     }
                     launcher.create(id, &token, pod).await
                 }
@@ -2471,8 +2399,6 @@ impl SessionRegistry {
         let mut record = Record::new(id, session.name(), session.created_at_rfc3339());
         record.template = spec.template.clone();
         record.placement = spec.placement.clone();
-        record.pod_placement = spec.pod_placement.clone();
-        record.effective_pod_placement = session.pod_placement();
         record.command = base_command;
         // Only a directory the caller chose. The engine's default can
         // sit outside the workspace (`~` on the pods), and a wake that
@@ -4521,7 +4447,6 @@ impl SessionRegistry {
     ) -> SessionSpec {
         let placement = self.wake_placement(record, template.as_deref());
         SessionSpec {
-            pod_placement: record.pod_placement.clone(),
             name: record.name.clone(),
             command,
             template,
@@ -6040,7 +5965,6 @@ fn fresh_wake_prompt(summary: &str, record: &Record) -> String {
 fn hibernated_summary(record: &Record, screen_bytes: u64) -> Option<SessionSummary> {
     let hibernation = record.hibernation.clone()?;
     Some(SessionSummary {
-        pod_placement: record.effective_pod_placement.clone(),
         id: record.id,
         name: record.name.clone(),
         activity: ActivityState::Hibernated,
@@ -7632,7 +7556,6 @@ mod tests {
     fn aged(id: u128, activity: vogt_engine_contract::ActivityState) -> SessionSummary {
         use vogt_engine_contract::SessionSummary;
         SessionSummary {
-            pod_placement: None,
             id: uuid::Uuid::from_u128(id),
             name: format!("s{id}"),
             activity,
@@ -8077,7 +8000,6 @@ mod host_placement_tests {
 
     pub(super) fn spec(name: &str, placement: Option<&str>) -> SessionSpec {
         SessionSpec {
-            pod_placement: None,
             name: name.into(),
             command: Some(vec!["cat".into()]),
             template: None,

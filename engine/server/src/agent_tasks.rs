@@ -1518,7 +1518,6 @@ impl AgentTaskRegistry {
         let session = self
             .sessions
             .create_for_task(SessionSpec {
-                pod_placement: None,
                 name: session_name.clone(),
                 command: Some(command),
                 template: None,

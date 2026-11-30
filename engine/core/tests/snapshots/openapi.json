@@ -867,8 +867,8 @@
     "/api/work/get": {
       "get": {
         "operationId": "work_get",
-        "summary": "Fetch one work item with its relations, labels and comments (`id` is accepted for `ref`).",
-        "description": "Fetch one work item with its relations, labels and comments (`id` is accepted for `ref`).",
+        "summary": "Fetch one work item (`id` is accepted for `ref`). Lean by default: the item with its relations and labels, the newest 3 comments, and its `delivery` (landed, deployed per lane, verified, each with its evidence). Pass `include` to choose sections (comments, sessions, branches, git, delivery, relations); `include=[all]` returns everything, as the default did before WI-4726.",
+        "description": "Fetch one work item (`id` is accepted for `ref`). Lean by default: the item with its relations and labels, the newest 3 comments, and its `delivery` (landed, deployed per lane, verified, each with its evidence). Pass `include` to choose sections (comments, sessions, branches, git, delivery, relations); `include=[all]` returns everything, as the default did before WI-4726.",
         "parameters": [
           {
             "name": "ref",
@@ -1109,8 +1109,8 @@
     "/api/work/transition": {
       "post": {
         "operationId": "work_transition",
-        "summary": "Move a work item to another state, validating the edge; a refusal lists the allowed edges and the shortest path. walk=true takes that path, one audited hop per edge.",
-        "description": "Move a work item to another state, validating the edge; a refusal lists the allowed edges and the shortest path. walk=true takes that path, one audited hop per edge.",
+        "summary": "Move a work item to another state, validating the edge; a refusal lists the allowed edges and the shortest path. walk=true takes that path, one audited hop per edge. An agent closing a feature or bug on a project whose policy has verification.required_for_done is refused (403 person_required) until a verification comment exists.",
+        "description": "Move a work item to another state, validating the edge; a refusal lists the allowed edges and the shortest path. walk=true takes that path, one audited hop per edge. An agent closing a feature or bug on a project whose policy has verification.required_for_done is refused (403 person_required) until a verification comment exists.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3055,8 +3055,8 @@
     "/api/sessions": {
       "post": {
         "operationId": "session_start",
-        "summary": "Open a coding session (a terminal) for a work item or a project. With `template` (e.g. claude) it runs that agent, and a `task` is delivered as the agent's first prompt, so it starts working instead of opening idle. `cwd` opens it in an existing worktree under the workspace Active/ directory instead of the project's checkout; it cannot be combined with `worktree=true`. Returns both ids (ses_… and engine_session_id); then poll session_screen until `ready`.",
-        "description": "Open a coding session (a terminal) for a work item or a project. With `template` (e.g. claude) it runs that agent, and a `task` is delivered as the agent's first prompt, so it starts working instead of opening idle. `cwd` opens it in an existing worktree under the workspace Active/ directory instead of the project's checkout; it cannot be combined with `worktree=true`. Returns both ids (ses_… and engine_session_id); then poll session_screen until `ready`.",
+        "summary": "Open a coding session (a terminal) for a work item or a project. With `template` (e.g. claude) it runs that agent, and a `task` is delivered as the agent's first prompt, so it starts working instead of opening idle. `cwd` opens it in an existing worktree under the workspace Active/ directory instead of the project's checkout; it cannot be combined with `worktree=true`. `resume` continues an agent conversation: pass a `conversation_id` from session_history_list (whose `resume_template` names the template to use), or the id of a session (ses_… or engine UUID), whose recorded conversation and `resume_template` are used; a session with no recorded conversation is refused, and a `template` that conflicts with its `resume_template` is refused. Any other value is passed to the agent CLI as its own conversation id. Returns both ids (ses_… and engine_session_id); then poll session_screen until `ready`.",
+        "description": "Open a coding session (a terminal) for a work item or a project. With `template` (e.g. claude) it runs that agent, and a `task` is delivered as the agent's first prompt, so it starts working instead of opening idle. `cwd` opens it in an existing worktree under the workspace Active/ directory instead of the project's checkout; it cannot be combined with `worktree=true`. `resume` continues an agent conversation: pass a `conversation_id` from session_history_list (whose `resume_template` names the template to use), or the id of a session (ses_… or engine UUID), whose recorded conversation and `resume_template` are used; a session with no recorded conversation is refused, and a `template` that conflicts with its `resume_template` is refused. Any other value is passed to the agent CLI as its own conversation id. Returns both ids (ses_… and engine_session_id); then poll session_screen until `ready`.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3092,8 +3092,8 @@
       },
       "get": {
         "operationId": "session_list",
-        "summary": "List coding sessions with their live activity state (running / idle / waiting-for-input / exited / errored) and `alive`, including sessions opened from the GUI (unlinked, engine UUID only). Each row has both ids: `id` (ses_…) and `engine_session_id`. `started_by_session` keeps only the sessions that one started (engine id or ses_…). `fields` accepts a list or a comma-separated string.",
-        "description": "List coding sessions with their live activity state (running / idle / waiting-for-input / exited / errored) and `alive`, including sessions opened from the GUI (unlinked, engine UUID only). Each row has both ids: `id` (ses_…) and `engine_session_id`. `started_by_session` keeps only the sessions that one started (engine id or ses_…). `fields` accepts a list or a comma-separated string.",
+        "summary": "List coding sessions with their live activity state (running / idle / waiting-for-input / exited / errored) and `alive`, including sessions opened from the GUI (unlinked, engine UUID only). Each row has both ids: `id` (ses_…) and `engine_session_id`. `started_by_session` keeps only the sessions that one started (engine id or ses_…), on every path (digest or full, any `states`). `fields` accepts a list or a comma-separated string. `mode=full` omits the long launch `command` unless `fields` names it.",
+        "description": "List coding sessions with their live activity state (running / idle / waiting-for-input / exited / errored) and `alive`, including sessions opened from the GUI (unlinked, engine UUID only). Each row has both ids: `id` (ses_…) and `engine_session_id`. `started_by_session` keeps only the sessions that one started (engine id or ses_…), on every path (digest or full, any `states`). `fields` accepts a list or a comma-separated string. `mode=full` omits the long launch `command` unless `fields` names it.",
         "parameters": [
           {
             "name": "project",
@@ -3337,8 +3337,8 @@
     "/api/sessions/stop": {
       "post": {
         "operationId": "session_stop",
-        "summary": "Stop a coding session and revoke the token it ran with. Takes either id: Vogt's ses_… id or the engine's session UUID (an unlinked GUI session is killed, with no token to revoke). The process is killed; its screen and log stay readable.",
-        "description": "Stop a coding session and revoke the token it ran with. Takes either id: Vogt's ses_… id or the engine's session UUID (an unlinked GUI session is killed, with no token to revoke). The process is killed; its screen and log stay readable.",
+        "summary": "Stop a coding session and revoke the token it ran with. Takes either id: Vogt's ses_… id or the engine's session UUID (an unlinked GUI session is killed, with no token to revoke). The process is killed; its screen and log stay readable. `mode` compact (default) returns a few fields (ids, name, activity, alive); `mode=full` returns the complete session record.",
+        "description": "Stop a coding session and revoke the token it ran with. Takes either id: Vogt's ses_… id or the engine's session UUID (an unlinked GUI session is killed, with no token to revoke). The process is killed; its screen and log stay readable. `mode` compact (default) returns a few fields (ids, name, activity, alive); `mode=full` returns the complete session record.",
         "requestBody": {
           "required": true,
           "content": {
@@ -5859,8 +5859,8 @@
     "/api/sessions/history": {
       "get": {
         "operationId": "session_history_list",
-        "summary": "List archived sessions (history), newest first.",
-        "description": "List archived sessions (history), newest first.",
+        "summary": "List archived sessions (history), newest first. Each row carries `conversation_id` (the agent's own id, for session_start `resume`) and `resume_template` (the template session_start should use with it); session_start `resume` also takes a row's session id.",
+        "description": "List archived sessions (history), newest first. Each row carries `conversation_id` (the agent's own id, for session_start `resume`) and `resume_template` (the template session_start should use with it); session_start `resume` also takes a row's session id.",
         "parameters": [
           {
             "name": "limit",
@@ -17574,74 +17574,6 @@
         ],
         "title": "DriftResult"
       },
-      "SessionResourcesParams": {
-        "additionalProperties": false,
-        "description": "The size of a pod-backed session (WI-5002).\n\n`profile` is one of the operator's profiles (by default `micro`,\n`small`, `medium` — today's size — and `large`) or `custom`. `custom`\ntakes explicit `cpu`, `memory` and `tmp`, needs an explicit `node`, and\n`audit` says what the caller checked of that node's free capacity; the\nengine also checks the node and refuses with the numbers when it does\nnot fit.",
-        "properties": {
-          "profile": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "micro, small, medium, large (operator-configurable), or custom.",
-            "title": "Profile"
-          },
-          "cpu": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "custom only: CPU limit, e.g. `8` or `1500m`.",
-            "title": "Cpu"
-          },
-          "memory": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "custom only: memory limit, e.g. `16Gi`.",
-            "title": "Memory"
-          },
-          "tmp": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "custom only: session-tmp size, e.g. `40Gi`.",
-            "title": "Tmp"
-          },
-          "audit": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "custom only: what the caller checked of the node's free capacity. Recorded in the audit row.",
-            "title": "Audit"
-          }
-        },
-        "title": "SessionResourcesParams",
-        "type": "object"
-      },
       "EffectivePolicy": {
         "additionalProperties": false,
         "description": "The landing rule a started session runs under (WI-1832).",
@@ -18182,59 +18114,6 @@
               }
             ],
             "description": "Limits the engine enforces on this session (C7): a soft warning as one is approached, then hibernation (trigger `budget`) when one is reached. Omitted means the default for an agent template started with a `task` as a worker — 120 turns and 90 minutes of wall clock, no context limit — and no budget otherwise. An empty object sets no limits, which is how a start declines the default."
-          },
-          "node": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Pod sessions only (WI-5002): the node (kubernetes hostname) to run on, from the operator's placement allowlist. Omitted lets the cluster place it. Only a person or an oversight session may set node, resources or capabilities.",
-            "title": "Node"
-          },
-          "resources": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SessionResourcesParams"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Pod sessions only (WI-5002): a resource profile (micro, small, medium, large) or custom sizes. Omitted is today's default pod."
-          },
-          "capabilities": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Pod sessions only (WI-5002): opt-in capabilities the operator approved for the project or template: `gpu` (one GPU on a GPU node), `docker` (the operator's rootless remote BuildKit builder as BUILDKIT_HOST; never the host socket), `host_path` (mount `host_paths` read-only).",
-            "title": "Capabilities"
-          },
-          "host_paths": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "With the host_path capability: node directories from the operator's allowlist, mounted read-only at the same path.",
-            "title": "Host Paths"
           },
           "worktree": {
             "anyOf": [

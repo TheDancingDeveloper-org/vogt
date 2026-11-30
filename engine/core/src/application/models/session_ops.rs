@@ -115,19 +115,6 @@ pub struct StartSessionParams {
     /// Limits the engine enforces on this session (C7): a soft warning as one is approached, then hibernation (trigger `budget`) when one is reached. Omitted means the default for an agent template started with a `task` as a worker — 120 turns and 90 minutes of wall clock, no context limit — and no budget otherwise. An empty object sets no limits, which is how a start declines the default.
     #[serde(default)]
     pub budget: Option<SessionBudgetParams>,
-    /// Pod sessions only (WI-5002): the node (kubernetes hostname) to run on, from the operator's placement allowlist. Omitted lets the cluster place it. Only a person or an oversight session may set node, resources or capabilities.
-    #[serde(default)]
-    #[schemars(schema_with = "optional_string")]
-    pub node: Option<String>,
-    /// Pod sessions only (WI-5002): a resource profile (micro, small, medium, large) or custom sizes. Omitted is today's default pod.
-    #[serde(default)]
-    pub resources: Option<SessionResourcesParams>,
-    /// Pod sessions only (WI-5002): opt-in capabilities the operator approved for the project or template: `gpu` (one GPU on a GPU node), `docker` (the operator's rootless remote BuildKit builder as BUILDKIT_HOST; never the host socket), `host_path` (mount `host_paths` read-only).
-    #[serde(default)]
-    pub capabilities: Option<Vec<String>>,
-    /// With the host_path capability: node directories from the operator's allowlist, mounted read-only at the same path.
-    #[serde(default)]
-    pub host_paths: Option<Vec<String>>,
     /// Start the session in a git worktree of its own rather than in the project's shared checkout (WI-1298). The engine cuts the worktree from the project's integration branch — `agent_policy.base_branch` when the project states one, otherwise `main` — onto a new branch `<work item>-<session>` (or `<project>-<session>` when no work item is given), and the session's working directory is that worktree. The shared checkout is never written to, so a dirty tree there cannot leak into the session and the session cannot disturb it. Requires a project, or a work item that belongs to one. Unset, the purpose's dispatch profile decides (WI-1323), and with no purpose the session opens in the project's checkout, as `false` does. Cannot be combined with `cwd` (WI-1671). Recorded on the audit row.
     #[serde(default)]
     pub worktree: Option<bool>,
@@ -1450,37 +1437,4 @@ fn default_search_output_params_limit() -> i64 {
 
 fn default_search_output_params_include_live() -> bool {
     true
-}
-
-/// The size of a pod-backed session (WI-5002).
-///
-/// `profile` is one of the operator's profiles (by default `micro`,
-/// `small`, `medium` — today's size — and `large`) or `custom`. `custom`
-/// takes explicit `cpu`, `memory` and `tmp`, needs an explicit `node`, and
-/// `audit` says what the caller checked of that node's free capacity; the
-/// engine also checks the node and refuses with the numbers when it does
-/// not fit.
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SessionResourcesParams {
-    /// micro, small, medium, large (operator-configurable), or custom.
-    #[serde(default)]
-    #[schemars(schema_with = "optional_string")]
-    pub profile: Option<String>,
-    /// custom only: CPU limit, e.g. `8` or `1500m`.
-    #[serde(default)]
-    #[schemars(schema_with = "optional_string")]
-    pub cpu: Option<String>,
-    /// custom only: memory limit, e.g. `16Gi`.
-    #[serde(default)]
-    #[schemars(schema_with = "optional_string")]
-    pub memory: Option<String>,
-    /// custom only: session-tmp size, e.g. `40Gi`.
-    #[serde(default)]
-    #[schemars(schema_with = "optional_string")]
-    pub tmp: Option<String>,
-    /// custom only: what the caller checked of the node's free capacity. Recorded in the audit row.
-    #[serde(default)]
-    #[schemars(schema_with = "optional_string")]
-    pub audit: Option<String>,
 }
