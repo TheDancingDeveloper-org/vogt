@@ -70,6 +70,8 @@ case "$(rustc +stable --version)" in
     *) echo "FAIL: stable does not resolve to 1.100.0: $(rustc +stable --version)" >&2; exit 1 ;;
 esac
 gh --version
+g version
+g grep --help >/dev/null
 
 work=/tmp/scratch
 mkdir -p "$work/src"
