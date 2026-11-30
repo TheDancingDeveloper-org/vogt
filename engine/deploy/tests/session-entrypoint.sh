@@ -379,12 +379,13 @@ grep -q 'agy posture: first-run dialogs pre-answered' <<<"$out" || fail "agy pos
 grep -qx 'install-policy-agy' "$tmp/agy/vogt-policy-hook.calls" || fail "agy policy hook not installed"
 agy_state="$tmp/agy/home/.gemini/antigravity-cli"
 jq -e '.onboardingComplete == true and .consumerOnboardingComplete == true' "$agy_state/cache/onboarding.json" >/dev/null || fail "agy onboarding not seeded"
-jq -e --arg w "$tmp/agy/work" '.trustedWorkspaces == [$w] and has("permissions") == false' "$agy_state/settings.json" >/dev/null || fail "agy cwd not trusted, or rules without MCP servers"
+jq -e --arg w "$tmp/agy/work" '.trustedWorkspaces == [$w] and .permissions.allow == ["command(*)"] and .enableTerminalSandbox == false' "$agy_state/settings.json" >/dev/null || fail "agy cwd not trusted, sandbox on, or shell not pre-allowed: $(cat "$agy_state/settings.json")"
+grep -q 'agy posture: terminal sandbox off, shell commands pre-allowed' <<<"$out" || fail "agy sandbox posture: $out"
 [[ $(stat -c %a "$agy_state/settings.json") == 600 ]] || fail "agy settings mode"
-printf '{"theme":"dark","trustedWorkspaces":["/other"]}' >"$agy_state/settings.json"
+printf '{"theme":"dark","trustedWorkspaces":["/other"],"enableTerminalSandbox":true}' >"$agy_state/settings.json"
 run_case "$tmp/agy" VOGT_CLI=agy BUNDLE_JSON='{}' >/dev/null 2>&1 || fail "agy second boot"
 run_case "$tmp/agy" VOGT_CLI=agy BUNDLE_JSON='{}' >/dev/null 2>&1 || fail "agy third boot"
-jq -e --arg w "$tmp/agy/work" '.theme == "dark" and .trustedWorkspaces == ["/other", $w]' "$agy_state/settings.json" >/dev/null || fail "agy settings not merged: $(cat "$agy_state/settings.json")"
+jq -e --arg w "$tmp/agy/work" '.theme == "dark" and .trustedWorkspaces == ["/other", $w] and .enableTerminalSandbox == false and .permissions.allow == ["command(*)"]' "$agy_state/settings.json" >/dev/null || fail "agy settings not merged: $(cat "$agy_state/settings.json")"
 # WI-4981: an agy pod gets the engine's MCP servers in ~/.gemini/config/mcp_config.json
 # (0600), bearers resolved from the environment or the broker; a server whose
 # bearer can't be had is left out, the user's own servers are kept, and no
@@ -413,16 +414,17 @@ grep -q 'agy MCP servers left out (no bearer): nokey' <<<"$out" || fail "agy dro
 ! grep -q 'secret-val' <<<"$out" || fail "a token reached the log"
 ! grep -q 'secret-val' "$tmp/agymcp/argv.log" "$tmp/agymcp/agent-auth.calls" || fail "a token reached argv"
 grep -qx 'fetch CADASTRE_TOKEN' "$tmp/agymcp/agent-auth.calls" || fail "cadastre bearer not fetched"
-# WI-4965: only the engine's servers written above are pre-allowed, one
-# mcp(<server>/*) rule each; the user's own server, a dropped one and any
-# command/file rule are not, and existing rules are kept without duplicates.
+# WI-4965: shell commands (command(*), the sandbox being off) and only the
+# engine's servers written above are pre-allowed, one mcp(<server>/*) rule
+# each; the user's own server, a dropped one and any file rule are not, and
+# existing allow and deny rules are kept without duplicates.
 ast="$tmp/agymcp/home/.gemini/antigravity-cli/settings.json"
-jq -e '.permissions.allow == ["mcp(cadastre/*)", "mcp(extra/*)", "mcp(vogt/*)"]' "$ast" >/dev/null || fail "agy mcp allow: $(jq -c . "$ast")"
+jq -e '.permissions.allow == ["command(*)", "mcp(cadastre/*)", "mcp(extra/*)", "mcp(vogt/*)"] and .enableTerminalSandbox == false' "$ast" >/dev/null || fail "agy mcp allow: $(jq -c . "$ast")"
 grep -q 'agy posture: MCP tools pre-allowed for cadastre,extra,vogt' <<<"$out" || fail "agy allow posture: $out"
 jq '.permissions = {allow: ["command(git status)", "mcp(vogt/*)"], deny: ["mcp(extra/x)"]}' "$ast" >"$ast.t" && mv "$ast.t" "$ast"
 run_case "$tmp/agymcp" VOGT_CLI=agy BUNDLE_JSON='{}' MCP_CONFIG="$AGY_MCP" VOGT_HTTP_TOKEN=vogt-secret-val \
   PATH="$tmp/agymcp/shim:$tmp/agymcp/bin:/usr/bin:/bin" >/dev/null 2>&1 || fail "agy mcp second boot"
-jq -e '.permissions == {allow: ["command(git status)", "mcp(vogt/*)", "mcp(cadastre/*)", "mcp(extra/*)"], deny: ["mcp(extra/x)"]}' "$ast" >/dev/null || fail "agy allow merge: $(jq -c . "$ast")"
+jq -e '.permissions == {allow: ["command(git status)", "mcp(vogt/*)", "command(*)", "mcp(cadastre/*)", "mcp(extra/*)"], deny: ["mcp(extra/x)"]}' "$ast" >/dev/null || fail "agy allow merge: $(jq -c . "$ast")"
 ! grep -q 'fetch VOGT_HTTP_TOKEN' "$tmp/agymcp/agent-auth.calls" || fail "a held bearer was fetched again"
 
 if out=$(run_case "$tmp/badcli" VOGT_CLI=gemini 2>&1); then fail "unknown CLI accepted"; fi
