@@ -177,6 +177,7 @@ manifest currently names, and both are checked before `current` flips.
 The built-in session template `Antigravity (protected)` runs
 `vogt-agent-auth run -- agy` in a pod; launch flags, resume and screen handling
 for the agent kind are WI-4968.
+Verified end to end on vogt-dev on 2026-11-30 by an agy worker session.
 `/usr/local/share/vogt/agent-versions.resolved` records only the tools the
 build actually put on disk: it is written after the installs and guarded per
 binary, so an image built without `INSTALL_AI_CLIENTS=true` (or an arm64 build
