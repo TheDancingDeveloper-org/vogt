@@ -2282,6 +2282,20 @@ impl SessionRegistry {
             .map(str::to_string);
         let agent = base_command.and_then(agent_cli::agent_name);
         let is_claude = agent.as_deref() == Some("claude");
+        // An agy session's account names the stored login its pod fetches,
+        // AGY_TOKEN_<NAME> (WI-5026). It holds no Claude slot or config
+        // directory. A name off the agy allowlist is refused; none named
+        // leaves the pod on the stack's default agy account.
+        if agent.as_deref() == Some("agy") {
+            if let (Some(name), Creating::Fresh(_)) = (account.as_deref(), creating) {
+                self.cfg
+                    .agent_onboarding
+                    .agy_account(name)
+                    .map_err(ApiError::BadRequest)?;
+            }
+            spec.account = account.clone();
+            return Ok((account, None));
+        }
         // A shell pod runs no agent, but whoever types `claude` in it expects
         // to be signed in (WI-4522). Only a pod is seeded (a host shell keeps
         // the user's own login), and only a shell template (tagged `shell`) or a shell that
@@ -2294,7 +2308,7 @@ impl SessionRegistry {
         let shell_template = pod_template.is_some_and(crate::pod_backend::is_shell_template);
         if account.is_some() && !is_claude && !shell_pod {
             return Err(ApiError::BadRequest(
-                "account is applied to Claude Code and shell pods only; the command is not `claude`"
+                "account is applied to Claude Code, agy and shell pods only; the command is not `claude` or `agy`"
                     .into(),
             ));
         }

@@ -782,6 +782,7 @@ where
         autopilot: prepared.spec.autopilot,
         overlay_template: ctx.config.branch_binding_template.clone(),
         purpose: params.purpose.clone(),
+        account: params.account.clone(),
         started_by: admitted.started_by_session.clone(),
         started_by_kind: admitted.started_by_kind.clone(),
         audit_overrides: admitted.overrides.clone(),
@@ -840,6 +841,8 @@ struct StartRecord {
     autopilot: bool,
     overlay_template: String,
     purpose: Option<String>,
+    /// The account the start named (WI-5026), for the audit.
+    account: Option<String>,
     started_by: Option<String>,
     started_by_kind: Option<String>,
     audit_overrides: Vec<&'static str>,
@@ -970,6 +973,7 @@ fn started_summary(record: &StartRecord, declared_branch: Option<String>) -> Val
         "role": record.role,
         "permission_mode": record.permission_mode,
         "purpose": record.purpose,
+        "account": record.account,
         "overrides": record.audit_overrides,
         "budget": record.audit_budget,
         "review_of": record.review_of,
@@ -1419,6 +1423,7 @@ where
     spec.autopilot = autopilot;
     spec.mcp_set = params.mcp_set.clone();
     spec.pod_placement = params.pod_placement.clone();
+    spec.account = params.account.clone();
     spec.prompt = Some(brief_with_task(
         &subject.brief.text,
         params.task.as_deref(),

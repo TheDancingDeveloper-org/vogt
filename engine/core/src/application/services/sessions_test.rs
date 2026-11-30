@@ -137,6 +137,7 @@ pub(super) fn start_params(
         wake_on: Vec::new(),
         explicit_null: Vec::new(),
         override_reason: None,
+        account: None,
     }
 }
 
@@ -246,6 +247,60 @@ fn an_explicit_mcp_set_full_reaches_the_engine() {
     start_session(ctx, &params).unwrap();
     let body = engine_create_body(&script);
     assert!(body.contains(r#""mcp_set":"full""#), "{body}");
+}
+
+/// WI-5026: the start's `account` reaches the engine, which allowlists it
+/// (an agy account names the AGY_TOKEN_<NAME> the pod fetches); a blank one
+/// is not sent, so the engine's default applies.
+#[test]
+fn a_named_account_reaches_the_engine() {
+    for (account, want) in [
+        (serde_json::json!("agy2"), Some(r#""account":"agy2""#)),
+        (serde_json::json!("  "), None),
+    ] {
+        let script = script_with(vec![(
+            200,
+            r#"{"id":"eng-12","name":"beta","cwd":"/work/tree"}"#.to_string(),
+        )]);
+        let built = opened(Some(Arc::clone(&script)));
+        insert_project(&built, "beta");
+        super::sessions::start_session_op(
+            &built,
+            serde_json::json!({"project": "beta", "reason": "because", "account": account}),
+        )
+        .unwrap();
+        let body = engine_create_body(&script);
+        match want {
+            Some(want) => assert!(body.contains(want), "{body}"),
+            None => assert!(!body.contains("\"account\""), "{body}"),
+        }
+    }
+}
+
+/// WI-5026: an account the engine refuses fails the start; it is never
+/// retried on the default login.
+#[test]
+fn an_account_the_engine_refuses_fails_the_start() {
+    let script = script_with(vec![(
+        400,
+        r#"{"error":"agy account \"agy3\" is not one of workspace, agy2"}"#.to_string(),
+    )]);
+    let built = opened(Some(Arc::clone(&script)));
+    insert_project(&built, "beta");
+    let error = super::sessions::start_session_op(
+        &built,
+        serde_json::json!({"project": "beta", "reason": "because", "account": "agy3"}),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("agy3"), "{error:?}");
+    let posts = script
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|line| line.starts_with("POST "))
+        .count();
+    assert_eq!(posts, 1, "the start was retried");
 }
 
 #[test]

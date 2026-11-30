@@ -117,6 +117,7 @@ pub fn one_slot_sandbox() -> (tempfile::TempDir, Config, std::path::PathBuf) {
             tmp.path().join("acct-a").display()
         ))),
         codex_policy: Ok(None),
+        agy_accounts: Vec::new(),
     };
     (tmp, cfg, stub)
 }

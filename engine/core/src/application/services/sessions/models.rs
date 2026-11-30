@@ -51,6 +51,10 @@ pub struct StartSessionParams {
     /// Why this start may break the dispatch rules (WI-1329). Accepted only
     /// from an oversight session; audited as `dispatch.override`.
     pub override_reason: Option<String>,
+    /// The subscription account the session runs under (WI-5026): a Claude
+    /// Code account, or an agy account whose stored login the pod fetches.
+    /// Sent to the engine, which refuses a name it does not allow.
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Clone)]

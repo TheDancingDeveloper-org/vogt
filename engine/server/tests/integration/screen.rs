@@ -903,6 +903,7 @@ async fn a_claude_session_starts_with_its_directory_trusted_and_its_brief_readab
         account_concurrency_cap: 8,
         default_account: None,
         codex_policy: Ok(None),
+        agy_accounts: Vec::new(),
     };
     let state_dir = cfg.state_dir.clone();
     let workspace = cfg.workspace_root.clone();
@@ -990,6 +991,7 @@ async fn a_discovered_account_starts_a_session_alongside_configured_accounts() {
             acct2.display()
         ))),
         codex_policy: Ok(None),
+        agy_accounts: Vec::new(),
     };
     let stub = tmp.path().join("bin").join("claude");
     std::fs::write(
