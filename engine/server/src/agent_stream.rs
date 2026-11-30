@@ -1482,7 +1482,7 @@ async fn pod_agent_configs(
     Option<serde_json::Value>,
 ) {
     let (mut mcp_config, mut codex_config, mut opencode_config) = (None, None, None);
-    if matches!(req.cli.as_str(), "claude" | "codex" | "opencode") {
+    if matches!(req.cli.as_str(), "claude" | "codex" | "opencode" | "agy") {
         let token = state.sessions.mint_agent_token(&req.cli, id).await;
         let endpoints = state.sessions.pod_mcp_endpoints(
             inputs.engine_endpoint,
@@ -1492,7 +1492,9 @@ async fn pod_agent_configs(
         );
         let has = token.is_some();
         let wants = |cli: &str| req.cli == cli || (req.shell && cli != "opencode");
-        if wants("claude") {
+        // WI-4981: an agy pod gets the Claude-shaped servers too; the
+        // entrypoint rewrites them into agy's own mcp_config.json.
+        if wants("claude") || req.cli == "agy" {
             mcp_config = Some(crate::session_endpoints::claude_mcp_config(
                 &endpoints,
                 has,

@@ -380,6 +380,36 @@ printf '{"theme":"dark","trustedWorkspaces":["/other"]}' >"$agy_state/settings.j
 run_case "$tmp/agy" VOGT_CLI=agy BUNDLE_JSON='{}' >/dev/null 2>&1 || fail "agy second boot"
 run_case "$tmp/agy" VOGT_CLI=agy BUNDLE_JSON='{}' >/dev/null 2>&1 || fail "agy third boot"
 jq -e --arg w "$tmp/agy/work" '.theme == "dark" and .trustedWorkspaces == ["/other", $w]' "$agy_state/settings.json" >/dev/null || fail "agy settings not merged: $(cat "$agy_state/settings.json")"
+# WI-4981: an agy pod gets the engine's MCP servers in ~/.gemini/config/mcp_config.json
+# (0600), bearers resolved from the environment or the broker; a server whose
+# bearer can't be had is left out, the user's own servers are kept, and no
+# token reaches any command's argv. A jq shim records every jq argv.
+mkdir -p "$tmp/agymcp/shim" "$tmp/agymcp/secrets" "$tmp/agymcp/home/.gemini/config"
+printf 'cadastre-secret-val' >"$tmp/agymcp/secrets/CADASTRE_TOKEN"
+printf '{"mcpServers":{"mine":{"serverUrl":"https://mine/mcp"},"vogt":{"serverUrl":"https://stale"}}}' >"$tmp/agymcp/home/.gemini/config/mcp_config.json"
+cat >"$tmp/agymcp/shim/jq" <<'SH'
+#!/bin/sh
+printf '%s\n' "$*" >>"$CASE_DIR/argv.log"
+exec /usr/bin/jq "$@"
+SH
+chmod +x "$tmp/agymcp/shim/jq"
+# shellcheck disable=SC2016 # ${...} references are the engine's, resolved by the entrypoint
+AGY_MCP='{"mcpServers":{"vogt":{"type":"http","url":"https://e/mcp","headers":{"Authorization":"Bearer ${VOGT_HTTP_TOKEN}"}},"cadastre":{"type":"http","url":"https://c/mcp","headers":{"Authorization":"Bearer ${CADASTRE_TOKEN}"}},"extra":{"type":"http","url":"https://x/mcp"},"nokey":{"type":"http","url":"https://n/mcp","headers":{"Authorization":"Bearer ${NOPE_TOKEN}"}}}}'
+out=$(run_case "$tmp/agymcp" VOGT_CLI=agy BUNDLE_JSON='{}' MCP_CONFIG="$AGY_MCP" VOGT_HTTP_TOKEN=vogt-secret-val \
+  PATH="$tmp/agymcp/shim:$tmp/agymcp/bin:/usr/bin:/bin" 2>&1) || fail "agy mcp pod: $out"
+amc="$tmp/agymcp/home/.gemini/config/mcp_config.json"
+jq -e '.mcpServers.vogt == {serverUrl: "https://e/mcp", headers: {Authorization: "Bearer vogt-secret-val"}}
+  and .mcpServers.cadastre.headers.Authorization == "Bearer cadastre-secret-val"
+  and .mcpServers.extra == {serverUrl: "https://x/mcp"} and .mcpServers.mine.serverUrl == "https://mine/mcp"
+  and (.mcpServers | has("nokey") | not)' "$amc" >/dev/null || fail "agy mcp config: $(jq -c . "$amc")"
+[[ $(stat -c %a "$amc") == 600 ]] || fail "agy mcp config mode"
+grep -q 'agy posture: mcp-config cadastre,extra,vogt' <<<"$out" || fail "agy mcp posture: $out"
+grep -q 'agy MCP servers left out (no bearer): nokey' <<<"$out" || fail "agy dropped server: $out"
+! grep -q 'secret-val' <<<"$out" || fail "a token reached the log"
+! grep -q 'secret-val' "$tmp/agymcp/argv.log" "$tmp/agymcp/agent-auth.calls" || fail "a token reached argv"
+grep -qx 'fetch CADASTRE_TOKEN' "$tmp/agymcp/agent-auth.calls" || fail "cadastre bearer not fetched"
+! grep -q 'fetch VOGT_HTTP_TOKEN' "$tmp/agymcp/agent-auth.calls" || fail "a held bearer was fetched again"
+
 if out=$(run_case "$tmp/badcli" VOGT_CLI=gemini 2>&1); then fail "unknown CLI accepted"; fi
 grep -q 'VOGT_CLI must be claude, codex, opencode or agy' <<<"$out" || fail "unknown CLI reason: $out"
 
