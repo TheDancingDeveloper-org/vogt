@@ -125,7 +125,7 @@ case "$1" in
     [ "${AGY_HOOK:-ok}" != noentry ] || exit 0
     mkdir -p "$HOME/.gemini/config"
     printf '{"vogt-policy":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"%s agy"}]}]}}' "$0" >"$HOME/.gemini/config/hooks.json"
-    [ "${AGY_HOOK:-ok}" != nonexec ] || chmod -x "$0"
+    [ "${AGY_HOOK:-ok}" != nonexec ] || chmod 0644 "$0"
     exit 0 ;;
   agy)
     cat >/dev/null
