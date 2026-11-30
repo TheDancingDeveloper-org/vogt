@@ -80,6 +80,8 @@ pub(super) mod forge_ops_test;
 #[cfg(test)]
 mod project_import_test;
 #[cfg(test)]
+mod project_root_test;
+#[cfg(test)]
 pub(super) mod services_test;
 #[cfg(test)]
 mod upstream_truth_test;

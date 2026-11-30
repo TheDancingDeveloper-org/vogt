@@ -1882,6 +1882,10 @@ _RUST_AHEAD: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         ("project.update",),
     ),
     (
+        ("params_schema", "properties", "root_path"),
+        ("project.update",),
+    ),
+    (
         ("result_schema", "$defs", "Delivery"),
         (
             "work.create",

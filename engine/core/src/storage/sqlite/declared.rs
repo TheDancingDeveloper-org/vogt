@@ -1913,6 +1913,7 @@ impl<I: IdFactory> WriteTxn for SqliteWrite<I> {
         };
         push("lifecycle_state", &update.lifecycle_state);
         push("repo_url", &update.repo_url);
+        push("root_path", &update.root_path);
         push("default_branch", &update.default_branch);
         push("current_version", &update.current_version);
         push("compliance_status", &update.compliance_status);

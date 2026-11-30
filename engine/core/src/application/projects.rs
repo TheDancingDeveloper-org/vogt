@@ -104,6 +104,8 @@ struct UpdateProjectParams {
     mcp_extra: Option<Vec<String>>,
     #[serde(default)]
     agent_policy: Option<crate::application::models::AgentPolicy>,
+    #[serde(default)]
+    root_path: Option<String>,
     reason: String,
 }
 
@@ -1466,6 +1468,7 @@ struct ProjectChange {
     exclusions: Option<Vec<String>>,
     mcp_extra: Option<Vec<String>>,
     agent_policy: Option<crate::core::AgentPolicy>,
+    root_path: Option<String>,
     lifecycle_state: Option<String>,
     at: crate::core::Moment,
     event: &'static str,
@@ -1484,9 +1487,10 @@ fn apply_change<C: Clock + 'static, I: IdFactory + 'static>(
             && change.exclusions.is_none()
             && change.mcp_extra.is_none()
             && change.agent_policy.is_none()
+            && change.root_path.is_none()
         {
             return Err(VogtError::InvalidRequest(
-                "give --repo-url, --exclusions, --mcp-extra or --agent-policy; there is nothing else to update"
+                "give --repo-url, --exclusions, --mcp-extra, --agent-policy or --root-path; there is nothing else to update"
                     .to_string(),
             ));
         }
@@ -1504,6 +1508,7 @@ fn apply_change<C: Clock + 'static, I: IdFactory + 'static>(
                 exclusions: change.exclusions.clone(),
                 mcp_extra: change.mcp_extra.clone(),
                 agent_policy: change.agent_policy.clone(),
+                root_path: change.root_path.clone(),
                 lifecycle_state: change.lifecycle_state.clone(),
                 ..ProjectUpdate::default()
             },
@@ -1516,13 +1521,17 @@ fn apply_change<C: Clock + 'static, I: IdFactory + 'static>(
         let summary = if change.event == PROJECT_TRANSITIONED_EVENT {
             json!({"slug": project.slug, "from": project.lifecycle_state.to_string(), "to": change.lifecycle_state})
         } else {
-            json!({
+            let mut summary = json!({
                 "slug": project.slug,
                 "exclusions": updated.exclusions,
                 "mcp_extra": updated.mcp_extra,
                 "repo_url": updated.repo_url,
                 "agent_policy": serde_json::to_value(&updated.agent_policy).unwrap_or(Value::Null),
-            })
+            });
+            if change.root_path.is_some() {
+                summary["root_path"] = json!({"from": project.root_path, "to": updated.root_path});
+            }
+            summary
         };
         let id = project.id.clone();
         Ok(WriteOutcome::new(
@@ -1566,6 +1575,13 @@ fn update_project<C: Clock + 'static, I: IdFactory + 'static>(
             Ok(normalised_mcp_extra(names))
         })
         .transpose()?;
+    let root_path = params
+        .root_path
+        .as_deref()
+        .map(|requested| {
+            checked_root_path(ctx, &params.slug, params.repo_url.as_deref(), requested)
+        })
+        .transpose()?;
     let updated = place_change(
         ctx,
         ProjectChange {
@@ -1574,6 +1590,7 @@ fn update_project<C: Clock + 'static, I: IdFactory + 'static>(
             exclusions: params.exclusions,
             mcp_extra,
             agent_policy,
+            root_path,
             lifecycle_state: None,
             at: now_of(&ctx.clock),
             event: PROJECT_UPDATED_EVENT,
@@ -1582,6 +1599,101 @@ fn update_project<C: Clock + 'static, I: IdFactory + 'static>(
         &params.reason,
     )?;
     Ok(json!({"project": updated}))
+}
+
+/// Check a new `root_path` for `project.update` (WI-5008) and return it
+/// canonical. Only a person or an oversight session may move a checkout. The
+/// path is held to the session engine's own rule for a session cwd
+/// (`resolve_existing_allow_absolute` under its `workspace_root`), so a path
+/// accepted here is never refused later by `session_start`. It must be a git
+/// checkout of the project's remote (`repo_url`, or the one this same update
+/// sets).
+fn checked_root_path<C: Clock + 'static, I: IdFactory + 'static>(
+    ctx: &AppContext<C, I>,
+    slug: &str,
+    new_repo_url: Option<&str>,
+    requested: &str,
+) -> Result<String, VogtError> {
+    let person = crate::application::services::sessions::answers_as_person(ctx)?;
+    if !person && !crate::application::session_changes::caller_is_oversight(ctx) {
+        return Err(VogtError::RoleRefused(format!(
+            "only a person, or an oversight session, may change a project's root_path ({} is neither)",
+            ctx.principal.identity_ref
+        )));
+    }
+    let requested = requested.trim();
+    if !Path::new(requested).is_absolute() {
+        return Err(VogtError::InvalidRequest(format!(
+            "root_path {} must be an absolute path",
+            py_repr(requested)
+        )));
+    }
+    let engine = ctx.engine.as_ref().ok_or_else(|| {
+        VogtError::InvalidRequest(
+            "no session engine is configured, so root_path cannot be checked against its workspace_root"
+                .to_string(),
+        )
+    })?;
+    let status = engine.operational_status()?;
+    let workspace_root = status
+        .get("storage")
+        .and_then(|storage| storage.get("workspace_root"))
+        .and_then(Value::as_str)
+        .filter(|root| !root.trim().is_empty())
+        .ok_or_else(|| {
+            VogtError::EngineUnavailable(
+                "the session engine did not report its workspace_root".to_string(),
+            )
+        })?;
+    let workspace_root = Path::new(workspace_root).canonicalize().map_err(|error| {
+        VogtError::InvalidRequest(format!(
+            "the engine's workspace_root {workspace_root} cannot be resolved here: {error}"
+        ))
+    })?;
+    let resolved = vogt_engine_contract::workspace_path::resolve_existing_allow_absolute(
+        &workspace_root,
+        requested,
+    )
+    .map_err(|error| {
+        VogtError::InvalidRequest(format!(
+            "root_path {} is refused: {error} (sessions may only start inside {})",
+            py_repr(requested),
+            workspace_root.display()
+        ))
+    })?;
+    if !resolved.is_dir() {
+        return Err(VogtError::InvalidRequest(format!(
+            "root_path {} is not a directory",
+            py_repr(requested)
+        )));
+    }
+    let project = resolve::project(&ctx.declared.read()?, slug)?;
+    let Some(remote) = new_repo_url
+        .map(str::to_string)
+        .or(project.repo_url.clone())
+        .filter(|url| !url.trim().is_empty())
+    else {
+        return Err(VogtError::InvalidRequest(format!(
+            "project {} has no repo_url, so root_path's origin cannot be checked; set repo_url first",
+            py_repr(slug)
+        )));
+    };
+    let origin = crate::adapters::git::origin_url(&resolved)
+        .ok()
+        .flatten()
+        .ok_or_else(|| {
+            VogtError::InvalidRequest(format!(
+                "root_path {} is not a git checkout with an origin remote",
+                py_repr(requested)
+            ))
+        })?;
+    if !crate::adapters::git::same_remote(&origin, &remote) {
+        return Err(VogtError::InvalidRequest(format!(
+            "root_path {} is a clone of {origin}, not of the project's remote {remote}",
+            py_repr(requested)
+        )));
+    }
+    Ok(resolved.display().to_string())
 }
 
 fn transition_project<C: Clock + 'static, I: IdFactory + 'static>(
@@ -1597,6 +1709,7 @@ fn transition_project<C: Clock + 'static, I: IdFactory + 'static>(
             exclusions: None,
             mcp_extra: None,
             agent_policy: None,
+            root_path: None,
             lifecycle_state: Some(params.to_state),
             at: now_of(&ctx.clock),
             event: PROJECT_TRANSITIONED_EVENT,

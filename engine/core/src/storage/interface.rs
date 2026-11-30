@@ -154,6 +154,8 @@ pub struct Blocker {
 pub struct ProjectUpdate {
     pub lifecycle_state: Option<String>,
     pub repo_url: Option<String>,
+    /// A checked, canonical checkout path (WI-5008).
+    pub root_path: Option<String>,
     /// Backfills the branch a project was registered without (WI-4026). Only
     /// ever written when the stored value is empty.
     pub default_branch: Option<String>,
