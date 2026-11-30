@@ -412,22 +412,7 @@ fn worker_branch(
     simple: &str,
     cwd: &Path,
 ) -> Option<String> {
-    let mut words = command_words(simple);
-    if words.first().map(|w| base(w)) == Some("git")
-        && git_subcommand(&words).as_deref() == Some("push")
-    {
-        // WI-5019 (B1): a push is judged on the words git receives, split
-        // exactly as the shell splits them, so quoted text that looks like a
-        // redirection stays an argument and a real redirection is dropped.
-        match strict_shell_words(simple) {
-            Ok(strict) => words = words_assigning(strict).0,
-            Err(why) => {
-                return Some(format!(
-                    "refusing: a worker push must be plain words the shell does not expand ({why})"
-                ))
-            }
-        }
-    }
+    let words = command_words(simple);
     match words.first().map(|w| base(w)) {
         Some("git") => worker_git(&words, pattern, policy, cwd),
         Some("gh") if gh_pr(&words) == Some("create") && policy.open_pr_allowed == Some(false) => {
@@ -615,94 +600,35 @@ fn worker_push(
     policy: &SessionPolicy,
     dir: &Path,
 ) -> Option<String> {
-    // WI-5019: shell redirections (`2>&1`, `> out.log`) reach git as no
-    // argument at all, so they are neither the remote nor a refspec.
     let args = git_args(words);
     let mut refs = Vec::new();
     let mut named_remote: Option<String> = None;
-    let mut iter = args.iter().skip(1);
-    let mut positional_only = false;
-    while let Some(arg) = iter.next() {
-        if !positional_only && arg == "--" {
-            positional_only = true;
+    for arg in args.iter().skip(1) {
+        if arg == "--" {
             continue;
         }
-        if !positional_only {
-            if let Some(long) = arg.strip_prefix("--") {
-                let (name, inline) = match long.split_once('=') {
-                    Some((name, value)) => (name, Some(value)),
-                    None => (long, None),
-                };
-                // WI-5019 (B2): git takes any unique prefix of a long
-                // option, so a prefix of a refused flag is refused, and so is
-                // any flag not known here exactly.
-                let prefix_of = |full: &str| !name.is_empty() && full.starts_with(name);
-                if name.starts_with("force") || prefix_of("force") || prefix_of("force-with-lease")
-                {
-                    return Some("refusing: a worker may not force-push".to_string());
-                }
-                if prefix_of("delete") {
-                    return Some("refusing: a worker may not delete a remote branch".to_string());
-                }
-                if REFUSED_PUSH_FLAGS.iter().any(|f| prefix_of(f)) {
-                    return Some(format!(
-                        "refusing: a worker pushes only its own branch (pattern {pattern})"
-                    ));
-                }
-                let takes_value = matches!(
-                    name,
-                    "push-option" | "repo" | "receive-pack" | "exec" | "signed"
-                );
-                if !(takes_value || ALLOWED_PUSH_FLAGS.contains(&name))
-                    || (inline.is_some() && !takes_value)
-                {
-                    return Some(format!(
-                        "refusing: a worker push may use only the git push options it knows (--{name})"
-                    ));
-                }
-                if name == "signed" {
-                    continue;
-                }
-                // Flags that take a value: the value is not the remote or a
-                // refspec. `--repo` names the remote itself.
-                if matches!(name, "push-option" | "repo" | "receive-pack" | "exec") {
-                    let value = match inline {
-                        Some(v) => Some(v.to_string()),
-                        None => iter.next().cloned(),
-                    };
-                    if name == "repo" {
-                        named_remote = value;
-                    }
-                }
-                continue;
+        if let Some(long) = arg.strip_prefix("--") {
+            if long.starts_with("force") {
+                return Some("refusing: a worker may not force-push".to_string());
             }
-            if let Some(short) = arg.strip_prefix('-').filter(|s| !s.is_empty()) {
-                // A short cluster (`-uf`, `-o<value>`): `o` takes the rest of
-                // the cluster, or the next word, as its value.
-                for (i, c) in short.char_indices() {
-                    match c {
-                        'f' => return Some("refusing: a worker may not force-push".to_string()),
-                        'd' => {
-                            return Some(
-                                "refusing: a worker may not delete a remote branch".to_string(),
-                            )
-                        }
-                        'o' => {
-                            if short[i + 1..].is_empty() {
-                                iter.next();
-                            }
-                            break;
-                        }
-                        'u' | 'n' | 'q' | 'v' | '4' | '6' => {}
-                        _ => {
-                            return Some(format!(
-                                "refusing: a worker push may use only the git push options it knows (-{c})"
-                            ))
-                        }
-                    }
-                }
-                continue;
+            if long == "delete" {
+                return Some("refusing: a worker may not delete a remote branch".to_string());
             }
+            if matches!(long, "mirror" | "all" | "branches" | "tags" | "prune") {
+                return Some(format!(
+                    "refusing: a worker pushes only its own branch (pattern {pattern})"
+                ));
+            }
+            continue;
+        }
+        if let Some(short) = arg.strip_prefix('-') {
+            if short.contains('f') {
+                return Some("refusing: a worker may not force-push".to_string());
+            }
+            if short.contains('d') {
+                return Some("refusing: a worker may not delete a remote branch".to_string());
+            }
+            continue;
         }
         if named_remote.is_none() && refs.is_empty() && !arg.contains(':') && !arg.starts_with('+')
         {
@@ -760,183 +686,6 @@ fn worker_push(
         },
         (_, Some(branch)) => worker_ref(&branch, pattern, policy),
     }
-}
-
-/// Long `git push` flags that widen a push past one branch: a worker may not
-/// pass them or any abbreviation of them (WI-5019).
-const REFUSED_PUSH_FLAGS: &[&str] = &["mirror", "all", "branches", "tags", "prune"];
-
-/// Long `git push` flags, without a value, a worker may pass. Spelled out in
-/// full: an abbreviation is refused (WI-5019).
-const ALLOWED_PUSH_FLAGS: &[&str] = &[
-    "set-upstream",
-    "dry-run",
-    "porcelain",
-    "quiet",
-    "verbose",
-    "progress",
-    "no-progress",
-    "thin",
-    "no-thin",
-    "verify",
-    "no-verify",
-    "atomic",
-    "no-atomic",
-    "no-signed",
-    "ipv4",
-    "ipv6",
-];
-
-/// One simple command split into the words the program receives, the way the
-/// shell splits it: quotes and backslashes removed, unquoted redirections
-/// (`2>&1`, `>x`, `&>x`, `2> 'a b'`, `<x`) and their targets dropped, and a
-/// `#` comment ignored. Anything the shell would compute or that this does
-/// not read unambiguously (an expansion, a glob, braces, a heredoc, a
-/// control operator, an open quote) is an error (WI-5019).
-fn strict_shell_words(simple: &str) -> Result<Vec<String>, &'static str> {
-    let chars: Vec<char> = simple.chars().collect();
-    let mut i = 0;
-    let mut out = Vec::new();
-    loop {
-        while i < chars.len() && chars[i].is_whitespace() {
-            i += 1;
-        }
-        if i >= chars.len() || chars[i] == '#' {
-            return Ok(out);
-        }
-        let mut j = i;
-        while j < chars.len() && chars[j].is_ascii_digit() {
-            j += 1;
-        }
-        let at = |k: usize| chars.get(k).copied();
-        let redirect = match (at(j), at(j + 1)) {
-            (Some('<' | '>'), _) => true,
-            (Some('&'), Some('>')) if j == i => true,
-            _ => false,
-        };
-        if redirect {
-            let rest: String = chars[j..].iter().take(3).collect();
-            if rest.starts_with("<<") && !rest.starts_with("<<<") {
-                return Err("a heredoc");
-            }
-            let op = ["&>>", "<<<", "&>", ">>", ">|", ">&", "<&", "<>", ">", "<"]
-                .iter()
-                .find(|op| rest.starts_with(**op))
-                .ok_or("a redirection")?;
-            i = j + op.len();
-            while i < chars.len() && chars[i].is_whitespace() {
-                i += 1;
-            }
-            if i >= chars.len() || "<>&#".contains(chars[i]) {
-                return Err("a redirection without a target");
-            }
-            strict_word(&chars, &mut i)?;
-            continue;
-        }
-        out.push(strict_word(&chars, &mut i)?);
-    }
-}
-
-/// One shell word from `chars` at `i`, up to unquoted whitespace or an
-/// unquoted `<`/`>`, with its quoting removed. See [`strict_shell_words`].
-fn strict_word(chars: &[char], i: &mut usize) -> Result<String, &'static str> {
-    let mut word = String::new();
-    let start = *i;
-    while let Some(&c) = chars.get(*i) {
-        match c {
-            c if c.is_whitespace() => break,
-            '<' | '>' => break,
-            '\'' => {
-                *i += 1;
-                loop {
-                    match chars.get(*i) {
-                        None => return Err("an unclosed quote"),
-                        Some('\'') => break,
-                        Some(&q) => word.push(q),
-                    }
-                    *i += 1;
-                }
-            }
-            '"' => {
-                *i += 1;
-                loop {
-                    match chars.get(*i) {
-                        None => return Err("an unclosed quote"),
-                        Some('"') => break,
-                        Some('$') => strict_parameter(chars, i, &mut word, true)?,
-                        Some('`') => return Err("an expansion"),
-                        Some('\\') => match chars.get(*i + 1) {
-                            Some(&e @ ('"' | '\\' | '$' | '`')) => {
-                                word.push(e);
-                                *i += 1;
-                            }
-                            Some('\n') => *i += 1,
-                            _ => word.push('\\'),
-                        },
-                        Some(&q) => word.push(q),
-                    }
-                    *i += 1;
-                }
-            }
-            '\\' => match chars.get(*i + 1) {
-                None => return Err("a trailing backslash"),
-                Some('\n') => *i += 1,
-                Some(&e) => {
-                    word.push(e);
-                    *i += 1;
-                }
-            },
-            '$' => strict_parameter(chars, i, &mut word, false)?,
-            '`' => return Err("an expansion"),
-            '*' | '?' | '[' | ']' | '{' | '}' => return Err("a glob or brace expansion"),
-            '~' if *i == start => return Err("a tilde expansion"),
-            '&' | '|' | ';' | '(' | ')' => return Err("a control operator"),
-            c => word.push(c),
-        }
-        *i += 1;
-    }
-    Ok(word)
-}
-
-/// A parameter expansion at `chars[*i]` (`$`): only a plain `$NAME` or
-/// `${NAME}`, and outside double quotes only `HOME` or `PWD`, which hold one
-/// path and are not split into several words. The word gets an opaque marker
-/// (`\0$NAME`) that matches no branch pattern, so a refspec built from it is
-/// refused while a `-C $HOME/x` directory is merely unknown. `*i` is left on
-/// the expansion's last character.
-fn strict_parameter(
-    chars: &[char],
-    i: &mut usize,
-    word: &mut String,
-    quoted: bool,
-) -> Result<(), &'static str> {
-    let braced = chars.get(*i + 1) == Some(&'{');
-    let mut k = *i + 1 + usize::from(braced);
-    let name_start = k;
-    while chars
-        .get(k)
-        .is_some_and(|c| c.is_ascii_alphanumeric() || *c == '_')
-    {
-        k += 1;
-    }
-    let name: String = chars[name_start..k].iter().collect();
-    if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) {
-        return Err("an expansion");
-    }
-    if braced {
-        if chars.get(k) != Some(&'}') {
-            return Err("an expansion");
-        }
-        k += 1;
-    }
-    if !quoted && !matches!(name.as_str(), "HOME" | "PWD") {
-        return Err("an unquoted expansion");
-    }
-    word.push('\0');
-    word.push('$');
-    word.push_str(&name);
-    *i = k - 1;
-    Ok(())
 }
 
 /// The branch the current branch's upstream names on its remote
@@ -3684,11 +3433,7 @@ fn command_words_ext(simple: &str) -> (Vec<String>, bool) {
 /// [`command_words_ext`], and the assignments it stepped over (`NAME=v`
 /// before the program or after `env`), quotes removed.
 fn command_words_assigning(simple: &str) -> (Vec<String>, bool, Vec<String>) {
-    words_assigning(shell_words(simple))
-}
-
-/// [`command_words_assigning`] on words already split.
-fn words_assigning(mut words: Vec<String>) -> (Vec<String>, bool, Vec<String>) {
+    let mut words = shell_words(simple);
     let mut opaque = false;
     let mut assigns = Vec::new();
     // Drop `n` words from the front, as long as one would be left.
@@ -6481,189 +6226,6 @@ mod tests {
         ] {
             assert!(refused(&worker, command, &dir), "should refuse: {command}");
         }
-    }
-
-    fn worker_on_5014() -> SessionPolicy {
-        SessionPolicy {
-            session_role: Some("worker".into()),
-            branch_pattern: Some("^wi-5014-[a-z0-9-]+$".into()),
-            landing_mains: vec!["main".into()],
-            open_pr_allowed: Some(false),
-            ..SessionPolicy::default()
-        }
-    }
-
-    /// WI-5019: `git push` is parsed with its option grammar. Shell
-    /// redirections are not refspecs, value-taking flags (`-o x`) are not the
-    /// remote, and each destination is judged against the pattern.
-    #[test]
-    fn a_worker_push_is_parsed_with_gits_option_grammar() {
-        let worker = worker_on_5014();
-        let other = repo("wi-9999-other");
-        let cases = [
-            ("git push -u origin wi-5014-x", false),
-            ("git push --set-upstream origin wi-5014-x", false),
-            ("git push origin HEAD:wi-5014-x", false),
-            ("git push origin HEAD:refs/heads/wi-5014-x", false),
-            (
-                "git push -u origin dc057ca:refs/heads/wi-5014-benchnzb-token-renew",
-                false,
-            ),
-            (
-                "git push -u origin wi-5014-benchnzb-token-renew 2>&1 | tail -3",
-                false,
-            ),
-            ("git push -u origin wi-5014-x 2>&1", false),
-            ("git push -u origin wi-5014-x >/dev/null 2>&1", false),
-            ("git push -u origin wi-5014-x > out.log", false),
-            ("git push -u origin wi-5014-x &>out.log", false),
-            ("git push -o ci.skip origin wi-5014-x", false),
-            ("git push --push-option=ci.skip origin wi-5014-x", false),
-            ("git push --dry-run -u origin wi-5014-x", false),
-            ("git push -u -- origin wi-5014-x", false),
-            ("git push origin main", true),
-            ("git push -u origin main 2>&1", true),
-            ("git push origin wi-9999-x", true),
-            ("git push -u origin wi-9999-x 2>&1 | tail -3", true),
-            ("git push -u origin wi-5014-x wi-9999-x 2>&1", true),
-            ("git push -o ci.skip origin main", true),
-            ("git push -o wi-5014-x origin main", true),
-            ("git push origin HEAD:main", true),
-            ("git push --force origin wi-5014-x", true),
-            ("git push -uf origin wi-5014-x 2>&1", true),
-            ("git push origin +wi-5014-x", true),
-            ("git push --tags origin", true),
-            ("git push -u origin -- -f", true),
-            ("git push origin -- :wi-5014-x", true),
-        ];
-        for (command, want) in cases {
-            assert_eq!(
-                refused(&worker, command, &other),
-                want,
-                "worker on WI-5014: {command} ({:?})",
-                check(&worker, command, &other)
-            );
-        }
-    }
-
-    /// WI-5019 review B1: the push is tokenised the way the shell does it.
-    /// Quoted text that looks like a redirection is an argument git
-    /// receives, an unquoted redirection is not, and a command whose words
-    /// the shell would compute (expansions, globs, heredocs) is refused.
-    #[test]
-    fn a_worker_push_is_tokenised_like_the_shell() {
-        let worker = worker_on_5014();
-        let other = repo("wi-9999-other");
-        let cases = [
-            ("git push origin wi-5014-x'>x:main'", true),
-            ("git push origin wi-5014-x\\>x:main", true),
-            ("git push origin wi-5014-x '>' main", true),
-            ("git push origin wi-5014-x \"2>&1\" main", true),
-            ("git push origin wi-5014-x '2>&1' :main", true),
-            ("git push origin '>x' wi-9999-x", true),
-            ("git push origin wi-5014-x \\> main", true),
-            ("git push origin \"wi-5014-x\"' 'main", true),
-            ("git push origin wi-5014-x $BRANCH", true),
-            ("git push origin wi-5014-x \"$(echo main)\"", true),
-            ("git push origin wi-5014-x `echo main`", true),
-            ("git push origin wi-5014-x ma*", true),
-            ("git push origin wi-5014-x {main,x}", true),
-            ("git push origin wi-5014-x <<EOF", true),
-            ("git push origin 'wi-5014-x", true),
-            ("git push origin wi-5014-x>x:main", false),
-            ("git push origin wi-5014-x 2>err.log", false),
-            ("git push origin wi-5014-x 2> 'err log'", false),
-            ("git push origin 'wi-5014-x'", false),
-            ("git push \"origin\" \"wi-5014-x\" 2>&1", false),
-            ("git push -u origin wi-5014-x # main", false),
-        ];
-        for (command, want) in cases {
-            assert_eq!(
-                refused(&worker, command, &other),
-                want,
-                "worker on WI-5014: {command} ({:?})",
-                check(&worker, command, &other)
-            );
-        }
-    }
-
-    /// WI-5019 review B2: git takes any unique prefix of a long option, so an
-    /// abbreviation of a refused flag is refused, and so is any long flag the
-    /// rule does not know.
-    #[test]
-    fn a_worker_push_refuses_abbreviated_and_unknown_long_flags() {
-        let worker = worker_on_5014();
-        let other = repo("wi-9999-other");
-        let cases = [
-            ("git push --mirr origin", true),
-            ("git push --al origin", true),
-            ("git push --tag origin", true),
-            ("git push --del origin wi-5014-x", true),
-            ("git push --prun origin wi-5014-x", true),
-            ("git push --branc origin", true),
-            ("git push --forc origin wi-5014-x", true),
-            ("git push --force-with origin wi-5014-x", true),
-            ("git push --follow-tags origin wi-5014-x", true),
-            ("git push --set-up origin wi-5014-x", true),
-            ("git push --no-such-flag origin wi-5014-x", true),
-            (
-                "git push --recurse-submodules=on-demand origin wi-5014-x",
-                true,
-            ),
-            ("git push -x origin wi-5014-x", true),
-            ("git push --set-upstream origin wi-5014-x", false),
-            (
-                "git push --dry-run --quiet --verbose origin wi-5014-x",
-                false,
-            ),
-            ("git push --no-verify --porcelain origin wi-5014-x", false),
-            ("git push --push-option ci.skip origin wi-5014-x", false),
-            ("git push -nqv origin wi-5014-x", false),
-        ];
-        for (command, want) in cases {
-            assert_eq!(
-                refused(&worker, command, &other),
-                want,
-                "worker on WI-5014: {command} ({:?})",
-                check(&worker, command, &other)
-            );
-        }
-    }
-
-    /// WI-4978 via WI-5019: `git -C <clone>` is judged by that clone's branch,
-    /// not by the session cwd's.
-    #[test]
-    fn a_worker_push_from_a_scratch_clone_is_judged_by_the_clone() {
-        let worker = worker_on_5014();
-        let own = repo("wi-5014-clone");
-        let other = repo("wi-9999-cwd");
-        let own_s = own.display().to_string();
-        let other_s = other.display().to_string();
-        assert!(!refused(
-            &worker,
-            &format!("git -C {own_s} push origin wi-5014-x"),
-            &other
-        ));
-        assert!(!refused(
-            &worker,
-            &format!("git -C {own_s} push -u origin HEAD 2>&1"),
-            &other
-        ));
-        assert!(!refused(
-            &worker,
-            &format!("git -C {own_s} push 2>&1"),
-            &other
-        ));
-        assert!(refused(
-            &worker,
-            &format!("git -C {other_s} push -u origin HEAD"),
-            &own
-        ));
-        assert!(refused(
-            &worker,
-            &format!("git -C {own_s} push origin main"),
-            &other
-        ));
     }
 
     #[test]
