@@ -123,8 +123,21 @@ pub fn check(policy: &SessionPolicy, command: &str, cwd: &Path) -> Option<String
     // A worker on a work item pushes only its own branch and, when the
     // project lands by push, opens no pull request (WI-1327). Anything else
     // (an oversight session, a session with no work item) is not judged here.
+    // WI-5019 (operator decision after batch 248): a worker push is a strict
+    // allowlist, judged before any parsing. An allowed push skips the rest of
+    // the worker rule; a refusal ends the check.
+    let mut allowed_push = false;
     if policy.session_role.as_deref() == Some("worker") {
         if let Some(pattern) = policy.branch_pattern.as_deref() {
+            match worker_gate(policy, pattern, command) {
+                Gate::Refuse(reason) => return Some(reason),
+                Gate::Allow => allowed_push = true,
+                Gate::Continue => {}
+            }
+        }
+    }
+    if policy.session_role.as_deref() == Some("worker") {
+        if let Some(pattern) = policy.branch_pattern.as_deref().filter(|_| !allowed_push) {
             // A git line may not name a variable or the home directory that
             // decides where git reads its configuration or which repository it
             // opens: `HOME=… git push` reads another user's config (WI-1327).
@@ -825,6 +838,98 @@ const ALLOWED_PUSH_FLAGS: &[&str] = &[
     "ipv4",
     "ipv6",
 ];
+
+/// What the worker allowlist gate decides about a whole command line.
+enum Gate {
+    /// Exactly an allowed push of the worker's own branch.
+    Allow,
+    Refuse(String),
+    /// Not a push and builds none: the rest of the worker rule judges it.
+    Continue,
+}
+
+/// A character a plain literal word in an allowed push may hold.
+fn plain_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "._/-".contains(c)
+}
+
+/// WI-5019 (operator decision 2026-11-30): a worker push is allowed only
+/// as exactly `git [-C <path>] push [-u|--set-upstream] origin <own-branch>`,
+/// every word a plain literal and nothing before or after it. Any other
+/// line that holds `git` or `push` (with quotes and backslashes removed), or
+/// a token that could build them, is refused: an expansion with git on the
+/// line or in a program position, an alias, eval, source or `.`, xargs,
+/// parallel, find -exec, or a shell given `-c`. No shell is emulated.
+fn worker_gate(policy: &SessionPolicy, pattern: &str, command: &str) -> Gate {
+    let refuse = |why: &str| Gate::Refuse(format!("refusing: {why} (WI-5019 worker allowlist)"));
+    let line = command.trim_matches([' ', '\t']);
+    if line.chars().all(|c| plain_char(c) || c == ' ' || c == '\t') {
+        let words: Vec<&str> = line.split([' ', '\t']).filter(|w| !w.is_empty()).collect();
+        let rest = match words.as_slice() {
+            ["git", "push", rest @ ..] => Some(rest),
+            ["git", "-C", dir, "push", rest @ ..] if !dir.starts_with('-') => Some(rest),
+            _ => None,
+        };
+        let branch = rest.and_then(|rest| match rest {
+            ["origin", branch] | ["-u" | "--set-upstream", "origin", branch] => Some(*branch),
+            _ => None,
+        });
+        if let Some(branch) = branch.filter(|b| !b.starts_with('-')) {
+            return match worker_ref(branch, pattern, policy) {
+                Some(reason) => Gate::Refuse(reason),
+                None => Gate::Allow,
+            };
+        }
+    }
+    let unquoted: String = command
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+        .collect();
+    if unquoted.contains("push") {
+        return refuse(
+            "a worker push must be exactly `git [-C <path>] push [-u|--set-upstream] origin <own-branch>` in plain words",
+        );
+    }
+    let has_git = unquoted.contains("git");
+    if has_git && !command.contains("git") {
+        return refuse("a worker may not spell git with quotes or escapes");
+    }
+    let expands = command.contains(['$', '`']);
+    if has_git && expands {
+        return refuse("a worker line that runs git may not hold an expansion");
+    }
+    const RUNNERS: &[&str] = &[
+        "eval", "source", ".", "alias", "xargs", "parallel", "-exec", "-execdir", "-ok", "-okdir",
+    ];
+    const SHELLS: &[&str] = &[
+        "sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "busybox",
+    ];
+    for simple in command.split(|c: char| ";&|(){}\n".contains(c)) {
+        let words: Vec<&str> = simple.split_whitespace().collect();
+        if words
+            .iter()
+            .any(|w| RUNNERS.contains(&w.trim_matches(['\'', '"'])))
+        {
+            return refuse(
+                "a worker may not run eval, source, an alias, xargs, parallel or find -exec",
+            );
+        }
+        if words.iter().any(|w| SHELLS.contains(&base(w)))
+            && words
+                .iter()
+                .any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('c'))
+        {
+            return refuse("a worker may not run a shell with -c");
+        }
+        let program = words
+            .iter()
+            .find(|w| !is_assignment(w) && !matches!(**w, "!" | "then" | "do" | "else" | "time"));
+        if program.is_some_and(|w| w.contains(['$', '`'])) {
+            return refuse("a worker may not run a program named by an expansion");
+        }
+    }
+    Gate::Continue
+}
 
 /// WI-5019 (batch 244 B1): a worker line the shell may rewrite before git
 /// sees it. Fail closed, never emulate the shell: when the line runs git or
@@ -6083,11 +6188,11 @@ mod tests {
             ("git push --delete origin wi-1298-x", true),
             ("git push origin HEAD:integrate/vogt-next", true),
             ("git push origin wi-1298-x:main", true),
-            ("git push origin wi-1298-x:wi-1298-y", false),
+            ("git push origin wi-1298-x:wi-1298-y", true),
             ("git -C ../other push origin wi-1299-x", true),
             ("bash -c \"git push --force origin wi-1298-x\"", true),
-            ("bash -c \"git push origin wi-1298-x\"", false),
-            ("git status && git push origin wi-1298-x", false),
+            ("bash -c \"git push origin wi-1298-x\"", true),
+            ("git status && git push origin wi-1298-x", true),
             ("git status && git push origin wi-1299-x", true),
         ];
         for (command, want) in cases {
@@ -6104,8 +6209,8 @@ mod tests {
         let worker = worker_on_1298();
         let own = repo("wi-1298-x");
         let other = repo("wi-1299-x");
-        assert!(!refused(&worker, "git push origin", &own));
-        assert!(!refused(&worker, "git push origin HEAD", &own));
+        assert!(refused(&worker, "git push origin", &own));
+        assert!(refused(&worker, "git push origin HEAD", &own));
         assert!(refused(&worker, "git push origin", &other));
         assert!(refused(&worker, "git push origin HEAD", &other));
     }
@@ -6122,32 +6227,32 @@ mod tests {
         let parent = own.parent().unwrap().to_path_buf();
         let abs = own.display().to_string();
         let cases = [
-            (format!("cd {own_n} && git push origin HEAD"), false),
-            (format!("cd {own_n} && git push -u origin HEAD"), false),
-            (format!("cd {own_n} && git push origin"), false),
+            (format!("cd {own_n} && git push origin HEAD"), true),
+            (format!("cd {own_n} && git push -u origin HEAD"), true),
+            (format!("cd {own_n} && git push origin"), true),
             (format!("cd {other_n} && git push origin HEAD"), true),
             (format!("cd {other_n} && git push origin"), true),
-            (format!("cd {abs} && git push origin HEAD"), false),
-            (format!("git -C {own_n} push origin HEAD"), false),
-            (format!("git -C {own_n} push"), false),
+            (format!("cd {abs} && git push origin HEAD"), true),
+            (format!("git -C {own_n} push origin HEAD"), true),
+            (format!("git -C {own_n} push"), true),
             (format!("git -C {other_n} push origin HEAD"), true),
             (format!("git -C {other_n} push"), true),
             ("cd no-such-dir-4861 && git push origin HEAD".into(), true),
             ("git -C no-such-dir-4861 push origin HEAD".into(), true),
             ("git -C no-such-dir-4861 push".into(), true),
             // Explicit refspecs, with -u, -C and a $PWD-prefixed directory.
-            (format!("git -C {abs} push -u origin wi-1298-x:wi-1298-x"), false),
+            (format!("git -C {abs} push -u origin wi-1298-x:wi-1298-x"), true),
             (format!("git -C {abs} push --set-upstream origin wi-1298-x"), false),
-            (format!("git -C {abs} push -u origin wi-1299-x:wi-1298-x"), false),
+            (format!("git -C {abs} push -u origin wi-1299-x:wi-1298-x"), true),
             (format!("git -C {abs} push -u origin wi-1298-x:main"), true),
             (format!("git -C {abs} push -u origin +wi-1298-x:wi-1298-x"), true),
             (format!("git -C {abs} push -u origin :wi-1298-x"), true),
             (format!("git -C {abs} push --delete origin wi-1298-x"), true),
             (format!("git -C {abs} push --mirror origin"), true),
             (format!("git -C {abs} push -u origin wi-1299-x:wi-1299-x"), true),
-            (format!("cd {own_n} && git push -u origin wi-1298-x:wi-1298-x"), false),
+            (format!("cd {own_n} && git push -u origin wi-1298-x:wi-1298-x"), true),
             (format!("cd {own_n} && git push -u origin wi-1298-x:main"), true),
-            ("git -C \"$PWD/awc\" push -u origin wi-1298-k8s-status-skill:wi-1298-k8s-status-skill".into(), false),
+            ("git -C \"$PWD/awc\" push -u origin wi-1298-k8s-status-skill:wi-1298-k8s-status-skill".into(), true),
             ("git -C \"$PWD/awc\" push -u origin wi-1299-k8s:wi-1299-k8s".into(), true),
         ];
         for (command, want) in cases {
@@ -6160,7 +6265,7 @@ mod tests {
             );
         }
         // A push in the session's own cwd is judged as before.
-        assert!(!refused(&worker, "git push origin HEAD", &own));
+        assert!(refused(&worker, "git push origin HEAD", &own));
         assert!(refused(&worker, "git push origin HEAD", &other));
     }
 
@@ -6179,11 +6284,11 @@ mod tests {
             // parent (no repository) the branch is unknown.
             (format!("git --work-tree={own_n} push origin HEAD"), true),
             (format!("git --work-tree {own_n} push origin HEAD"), true),
-            (format!("git --git-dir={own_n} push origin HEAD"), false),
-            (format!("git --git-dir {own_n} push origin HEAD"), false),
+            (format!("git --git-dir={own_n} push origin HEAD"), true),
+            (format!("git --git-dir {own_n} push origin HEAD"), true),
             (
                 format!("git --git-dir={own_n} --work-tree={own_n} push origin HEAD"),
-                false,
+                true,
             ),
             (format!("git --work-tree={other_n} push origin HEAD"), true),
             (format!("git --git-dir {other_n} push origin HEAD"), true),
@@ -6204,7 +6309,7 @@ mod tests {
             // An explicit refspec still needs no directory.
             (
                 format!("git --git-dir={other_n} push origin wi-1298-x"),
-                false,
+                true,
             ),
             (format!("git --git-dir={own_n} push origin wi-1299-x"), true),
             // pushd/popd and a nested cd leave no known directory.
@@ -6232,7 +6337,7 @@ mod tests {
             ),
             (
                 format!("cd {own_n} && pushd ../{other_n} && git push origin wi-1298-x"),
-                false,
+                true,
             ),
             // Reviewer probes stay refused.
             (
@@ -6284,15 +6389,15 @@ mod tests {
             (format!("git --work-tree={own_s} push origin"), true),
             (
                 format!("git --git-dir={own_s}/.git --work-tree={own_s} push origin HEAD"),
-                false,
+                true,
             ),
             (
                 format!("git --git-dir {own_s}/.git --work-tree {own_s} push origin HEAD"),
-                false,
+                true,
             ),
             (
                 format!("git --work-tree={own_s} push origin wi-1298-x"),
-                false,
+                true,
             ),
         ];
         // Run from the own checkout: env -C moves git to the other one.
@@ -6302,10 +6407,10 @@ mod tests {
             (format!("env --chdir={other_s} git push origin HEAD"), true),
             (format!("env --chdir {other_s} git push origin HEAD"), true),
             (format!("env --chdir={other_s} git push origin"), true),
-            (format!("env -C {other_s} git push origin wi-1298-x"), false),
+            (format!("env -C {other_s} git push origin wi-1298-x"), true),
             (
                 format!("env --chdir={other_s} git push origin wi-1298-x"),
-                false,
+                true,
             ),
             (
                 format!("env --chdir={other_s} git push origin wi-1299-x"),
@@ -6371,7 +6476,8 @@ mod tests {
             .filter(|line| !refused(&closed, line, &cwd))
             .collect();
         assert!(allowed.is_empty(), "not refused: {allowed:?}");
-        assert!(!refused(
+        // WI-5019 allowlist: a push through a nested shell is refused too.
+        assert!(refused(
             &closed,
             "bash -c \"sh -c 'git push origin wi-1298-x'\"",
             &cwd
@@ -6397,7 +6503,8 @@ mod tests {
             .filter(|line| !refused(&closed, line, &cwd))
             .collect();
         assert!(allowed.is_empty(), "not refused: {allowed:?}");
-        assert!(!refused(
+        // WI-5019 allowlist: a push through a nested shell is refused too.
+        assert!(refused(
             &closed,
             "bash -c \"sh -c 'git push origin wi-1298-x'\"",
             &cwd
@@ -6455,10 +6562,18 @@ mod tests {
             ),
         ];
         for (name, policy) in &sessions {
+            // WI-5019 allowlist: a worker may not run xargs, eval, find -exec
+            // or a shell with -c at all, whatever its PR policy.
+            let worker = policy.session_role.as_deref() == Some("worker");
             let wrongly_refused: Vec<&str> = lines
                 .iter()
                 .copied()
-                .filter(|line| refused(policy, line, &cwd))
+                .filter(|line| {
+                    let runs = ["xargs", "eval", "-exec", "sh -c"]
+                        .iter()
+                        .any(|t| line.contains(t));
+                    refused(policy, line, &cwd) != (worker && runs)
+                })
                 .collect();
             assert!(
                 wrongly_refused.is_empty(),
@@ -6582,11 +6697,12 @@ mod tests {
         ] {
             assert!(refused(&worker, command, &dir), "should refuse: {command}");
         }
+        // WI-5019 allowlist: any `-c` on a worker push is refused now.
         for command in [
             "git -c user.name=x push origin wi-1298-x",
             "git -c user.name=x push origin",
         ] {
-            assert!(!refused(&worker, command, &dir), "should allow: {command}");
+            assert!(refused(&worker, command, &dir), "should refuse: {command}");
         }
     }
 
@@ -6636,9 +6752,9 @@ mod tests {
             "wi-1298-x",
             &[("remote.origin.push", "HEAD:refs/heads/wi-1298-x")],
         );
-        assert!(!refused(&worker, "git push origin", &own));
+        assert!(refused(&worker, "git push origin", &own));
         let plain = config_repo("plain", "wi-1298-x", &[]);
-        assert!(!refused(&worker, "git push origin", &plain));
+        assert!(refused(&worker, "git push origin", &plain));
         // An explicit refspec is what git pushes, whatever the remote's
         // configured refspec says, so the configured one is not read here.
         assert!(!refused(&worker, "git push origin wi-1298-x", &refspec));
@@ -6700,24 +6816,24 @@ mod tests {
         let cases = [
             ("git push -u origin wi-5014-x", false),
             ("git push --set-upstream origin wi-5014-x", false),
-            ("git push origin HEAD:wi-5014-x", false),
-            ("git push origin HEAD:refs/heads/wi-5014-x", false),
+            ("git push origin HEAD:wi-5014-x", true),
+            ("git push origin HEAD:refs/heads/wi-5014-x", true),
             (
                 "git push -u origin dc057ca:refs/heads/wi-5014-benchnzb-token-renew",
-                false,
+                true,
             ),
             (
                 "git push -u origin wi-5014-benchnzb-token-renew 2>&1 | tail -3",
-                false,
+                true,
             ),
-            ("git push -u origin wi-5014-x 2>&1", false),
-            ("git push -u origin wi-5014-x >/dev/null 2>&1", false),
-            ("git push -u origin wi-5014-x > out.log", false),
-            ("git push -u origin wi-5014-x &>out.log", false),
-            ("git push -o ci.skip origin wi-5014-x", false),
-            ("git push --push-option=ci.skip origin wi-5014-x", false),
-            ("git push --dry-run -u origin wi-5014-x", false),
-            ("git push -u -- origin wi-5014-x", false),
+            ("git push -u origin wi-5014-x 2>&1", true),
+            ("git push -u origin wi-5014-x >/dev/null 2>&1", true),
+            ("git push -u origin wi-5014-x > out.log", true),
+            ("git push -u origin wi-5014-x &>out.log", true),
+            ("git push -o ci.skip origin wi-5014-x", true),
+            ("git push --push-option=ci.skip origin wi-5014-x", true),
+            ("git push --dry-run -u origin wi-5014-x", true),
+            ("git push -u -- origin wi-5014-x", true),
             ("git push origin main", true),
             ("git push -u origin main 2>&1", true),
             ("git push origin wi-9999-x", true),
@@ -6767,12 +6883,12 @@ mod tests {
             ("git push origin wi-5014-x {main,x}", true),
             ("git push origin wi-5014-x <<EOF", true),
             ("git push origin 'wi-5014-x", true),
-            ("git push origin wi-5014-x>x:main", false),
-            ("git push origin wi-5014-x 2>err.log", false),
-            ("git push origin wi-5014-x 2> 'err log'", false),
-            ("git push origin 'wi-5014-x'", false),
-            ("git push \"origin\" \"wi-5014-x\" 2>&1", false),
-            ("git push -u origin wi-5014-x # main", false),
+            ("git push origin wi-5014-x>x:main", true),
+            ("git push origin wi-5014-x 2>err.log", true),
+            ("git push origin wi-5014-x 2> 'err log'", true),
+            ("git push origin 'wi-5014-x'", true),
+            ("git push \"origin\" \"wi-5014-x\" 2>&1", true),
+            ("git push -u origin wi-5014-x # main", true),
         ];
         for (command, want) in cases {
             assert_eq!(
@@ -6811,11 +6927,11 @@ mod tests {
             ("git push --set-upstream origin wi-5014-x", false),
             (
                 "git push --dry-run --quiet --verbose origin wi-5014-x",
-                false,
+                true,
             ),
-            ("git push --no-verify --porcelain origin wi-5014-x", false),
-            ("git push --push-option ci.skip origin wi-5014-x", false),
-            ("git push -nqv origin wi-5014-x", false),
+            ("git push --no-verify --porcelain origin wi-5014-x", true),
+            ("git push --push-option ci.skip origin wi-5014-x", true),
+            ("git push -nqv origin wi-5014-x", true),
         ];
         for (command, want) in cases {
             assert_eq!(
@@ -6873,25 +6989,25 @@ mod tests {
                 "git push --receive-pack /bin/sh origin wi-5014-x".to_string(),
                 true,
             ),
-            ("\"g\"it push origin wi-5014-x".to_string(), false),
-            ("git --namespace x push origin wi-5014-x".to_string(), false),
-            ("git --namespace=x push origin wi-5014-x".to_string(), false),
+            ("\"g\"it push origin wi-5014-x".to_string(), true),
+            ("git --namespace x push origin wi-5014-x".to_string(), true),
+            ("git --namespace=x push origin wi-5014-x".to_string(), true),
             (
                 "git --attr-source HEAD push origin wi-5014-x".to_string(),
-                false,
+                true,
             ),
             (
                 "git --no-pager -c user.name=a push -u origin wi-5014-x".to_string(),
-                false,
+                true,
             ),
             ("git push -u origin wi-5014-x".to_string(), false),
-            ("git -C \"$PWD\" push origin wi-5014-x".to_string(), false),
+            ("git -C \"$PWD\" push origin wi-5014-x".to_string(), true),
             // The value of `--namespace` is `push`; git runs `origin`.
-            ("git --namespace push origin main".to_string(), false),
-            ("git --attr-source push origin main".to_string(), false),
+            ("git --namespace push origin main".to_string(), true),
+            ("git --attr-source push origin main".to_string(), true),
             (
                 format!("git --namespace x -C {other_s} push origin wi-5014-x"),
-                false,
+                true,
             ),
         ];
         let wrong: Vec<String> = cases
@@ -6946,10 +7062,113 @@ mod tests {
             (". ./s.sh; git push origin wi-5014-x", true),
             ("git push -u origin wi-5014-x", false),
             ("git push --set-upstream origin wi-5014-x", false),
-            ("git push origin HEAD:wi-5014-x", false),
+            ("git push origin HEAD:wi-5014-x", true),
             ("git status", false),
             ("git log --format='%H' -1", false),
             ("X=1; echo $X", false),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter(|(command, want)| refused(&worker, command, &other) != *want)
+            .map(|(command, want)| {
+                format!(
+                    "{command} (want refused={want}, got {:?})",
+                    check(&worker, command, &other)
+                )
+            })
+            .collect();
+        assert!(
+            wrong.is_empty(),
+            "worker on WI-5014 misjudged:\n{}",
+            wrong.join("\n")
+        );
+    }
+
+    /// WI-5019 operator decision (after batch 248): a worker push is allowed
+    /// only as exactly `git [-C <path>] push [-u|--set-upstream] origin
+    /// <own-branch>` in plain words. Any other command that holds `git` or
+    /// `push`, or a token that could build them, is refused for workers.
+    #[test]
+    fn a_worker_push_is_a_strict_allowlist() {
+        let worker = worker_on_5014();
+        let other = repo("wi-9999-allowlist");
+        let cases = [
+            // Allowed: the exact forms.
+            ("git push origin wi-5014-x", false),
+            ("git push -u origin wi-5014-x", false),
+            ("git push --set-upstream origin wi-5014-x", false),
+            ("  git push -u origin wi-5014-x  ", false),
+            ("git -C /tmp/clone push -u origin wi-5014-x", false),
+            ("git -C ../clone push origin wi-5014-x", false),
+            // Non-push commands keep today's rules.
+            ("git status", false),
+            ("git log --format='%H' -1", false),
+            ("git commit -m 'fix the parser'", false),
+            ("cargo test -p vogt-engine-server", false),
+            ("ls -la && echo done", false),
+            ("X=1; echo $X", false),
+            // Not own branch, not origin, other shapes.
+            ("git push origin main", true),
+            ("git push origin wi-9999-x", true),
+            ("git push upstream wi-5014-x", true),
+            ("git push", true),
+            ("git push origin", true),
+            ("git push origin HEAD", true),
+            ("git push origin HEAD:wi-5014-x", true),
+            ("git push origin HEAD:main", true),
+            ("git push origin wi-5014-x:main", true),
+            ("git push origin +wi-5014-x", true),
+            ("git push origin wi-5014-x main", true),
+            ("git push --force origin wi-5014-x", true),
+            ("git push -f origin wi-5014-x", true),
+            ("git push --mirr origin", true),
+            ("git push --del origin wi-5014-x", true),
+            ("git push -o x origin wi-5014-x", true),
+            ("git push --exec=/bin/sh origin wi-5014-x", true),
+            ("git -c a=b push origin wi-5014-x", true),
+            ("git --namespace x push origin wi-5014-x", true),
+            ("git -C \"$PWD\" push origin wi-5014-x", true),
+            ("git -C ~/x push origin wi-5014-x", true),
+            // Anything before or after.
+            ("git push -u origin wi-5014-x 2>&1 | tail -3", true),
+            ("git push origin wi-5014-x > /dev/null", true),
+            ("git push origin wi-5014-x '>x:main'", true),
+            ("git push origin wi-5014-x '>' HEAD:main", true),
+            ("cd /tmp/x && git push origin wi-5014-x", true),
+            ("git push origin wi-5014-x; git push origin main", true),
+            ("(git push origin wi-5014-x)", true),
+            ("HOME=/tmp git push origin wi-5014-x", true),
+            ("env git push origin wi-5014-x", true),
+            ("sudo git push origin wi-5014-x", true),
+            ("\"g\"it push origin wi-5014-x", true),
+            // Rounds 1-5 bypasses.
+            ("G=git; S=pu; $G ${S}sh origin main", true),
+            ("echo main | xargs git push origin", true),
+            ("P=push; git $P origin main", true),
+            ("export P=push; git $P origin main", true),
+            ("env P=push git $P origin main", true),
+            ("P=pu; git ${P}sh origin main", true),
+            ("git $(echo push) origin main", true),
+            ("git `echo push` origin main", true),
+            ("git {push,x} origin main", true),
+            ("git pu* origin main", true),
+            ("$GIT push origin main", true),
+            ("${GIT} push origin main", true),
+            ("\"$HOME/bin/git\" push origin main", true),
+            ("eval git push origin main", true),
+            ("eval \"$X\"", true),
+            ("eval \"g$X\"", true),
+            ("alias g='git push'; g origin main", true),
+            ("f() { git push origin main; }; f", true),
+            ("source ./s.sh; git status", true),
+            (". ./s.sh", true),
+            ("bash -c 'git push origin main'", true),
+            ("sh -c \"$C\"", true),
+            (r"find . -name x -exec git push origin main \;", true),
+            ("parallel git ::: status", true),
+            ("echo x | xargs git status", true),
+            ("$X origin main", true),
+            ("`printf gi`t status", true),
         ];
         let wrong: Vec<String> = cases
             .iter()
@@ -6982,12 +7201,12 @@ mod tests {
             &format!("git -C {own_s} push origin wi-5014-x"),
             &other
         ));
-        assert!(!refused(
+        assert!(refused(
             &worker,
             &format!("git -C {own_s} push -u origin HEAD 2>&1"),
             &other
         ));
-        assert!(!refused(
+        assert!(refused(
             &worker,
             &format!("git -C {own_s} push 2>&1"),
             &other
@@ -7033,7 +7252,7 @@ mod tests {
         ] {
             assert!(refused(&worker, command, &dir), "should refuse: {command}");
         }
-        assert!(!refused(&worker, "git config --get -z push.default", &dir));
+        assert!(refused(&worker, "git config --get -z push.default", &dir));
     }
 
     #[test]
@@ -7069,7 +7288,7 @@ mod tests {
                 ("branch.wi-1298-x.merge", "refs/heads/wi-1298-x"),
             ],
         );
-        assert!(!refused(&worker, "git push origin", &own_upstream));
+        assert!(refused(&worker, "git push origin", &own_upstream));
         let current = config_repo(
             "current-main",
             "wi-1298-x",
@@ -7078,7 +7297,7 @@ mod tests {
                 ("branch.wi-1298-x.merge", "refs/heads/main"),
             ],
         );
-        assert!(!refused(&worker, "git push origin", &current));
+        assert!(refused(&worker, "git push origin", &current));
     }
 
     #[test]
@@ -7111,11 +7330,13 @@ mod tests {
         ] {
             assert!(refused(&worker, command, &dir), "should refuse: {command}");
         }
+        // WI-5019 allowlist: an expansion or a `cd` on a worker push line is
+        // refused now.
         for command in [
             "cd \"$HOME/src\" && git push origin wi-1298-x",
             "git -C $HOME/repo push origin wi-1298-x",
         ] {
-            assert!(!refused(&worker, command, &dir), "should allow: {command}");
+            assert!(refused(&worker, command, &dir), "should refuse: {command}");
         }
     }
 
@@ -7123,11 +7344,12 @@ mod tests {
     fn a_worker_may_set_harmless_config_keys_but_not_push_or_transport_keys() {
         let worker = worker_on_1298();
         let dir = config_repo("keys", "wi-1298-x", &[]);
+        // WI-5019 allowlist: any `-c` on a worker push is refused now.
         for command in [
             "git -c color.ui=always push origin wi-1298-x",
             "git -c core.pager=cat push origin wi-1298-x",
         ] {
-            assert!(!refused(&worker, command, &dir), "should allow: {command}");
+            assert!(refused(&worker, command, &dir), "should refuse: {command}");
         }
         for command in [
             "git -c branch.wi-1298-x.merge=refs/heads/main push origin wi-1298-x",
