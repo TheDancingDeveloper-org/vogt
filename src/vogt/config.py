@@ -649,7 +649,8 @@ class VogtConfig(BaseSettings):
         description=(
             "Where `session.last_reply` and the `last_reply_excerpt` in "
             "`session.list` look for a session's own agent transcript, by "
-            "agent (`claude`, `codex`). Read on request only — the last few "
+            "agent (`claude`, `codex`, and `agy`, agy's `brain` directory, read "
+            "only when set). Read on request only — the last few "
             "assistant messages of the conversation a session runs, redacted "
             "— never indexed. The defaults are the agents' own directories "
             "under the home of the user the core runs as, which in the "
@@ -1016,10 +1017,10 @@ class VogtConfig(BaseSettings):
     @field_validator("session_transcript_roots")
     @classmethod
     def _known_session_agents(cls, roots: dict[str, Path]) -> dict[str, Path]:
-        unknown = sorted(set(roots) - {"claude", "codex"})
+        unknown = sorted(set(roots) - {"claude", "codex", "agy"})
         if unknown:
             msg = (
-                f"session transcript root keys must be 'claude' or 'codex', "
+                f"session transcript root keys must be 'claude', 'codex' or 'agy', "
                 f"not {', '.join(map(repr, unknown))}"
             )
             raise ValueError(msg)

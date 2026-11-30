@@ -435,12 +435,95 @@ def test_without_a_transcript_the_command_line_and_the_ask_answer() -> None:
     )
 
 
+def test_agy_replies_come_from_the_brain_transcript_redacted_and_by_id_only(
+    tmp_path: Path,
+) -> None:
+    brain = tmp_path / "brain"
+    conv = "a1b2c3d4-0000-4000-8000-000000000001"
+    logs = brain / conv / ".system_generated" / "logs"
+    logs.mkdir(parents=True)
+    (logs / "transcript.jsonl").write_text(
+        "\n".join(
+            [
+                json.dumps({"type": "USER_INPUT", "content": "do it"}),
+                json.dumps({"type": "PLANNER_RESPONSE", "content": "first"}),
+                json.dumps(
+                    {
+                        "type": "PLANNER_RESPONSE",
+                        "content": [{"text": "second"}, "third"],
+                    }
+                ),
+                json.dumps({"type": "PLANNER_RESPONSE", "content": "  "}),
+                json.dumps({"type": "PLANNER_RESPONSE", "content": f"key {SECRET}"}),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    found = transcripts.find(
+        {"agy": brain},
+        engine_session_id=ENGINE_ID,
+        command=f"agy -r {conv} --print",
+        template=None,
+        cwd=ROOT,
+        started_at=None,
+        allow_cwd_guess=True,
+    )
+    assert found is not None
+    assert (found.agent, found.basis) == ("agy", "resume-id")
+    replies = transcripts.last_replies(found, 2)
+    assert replies[0].text == "second\nthird"
+    assert replies[1].text.startswith("key ") and SECRET not in replies[1].text
+    assert transcripts.last_reply_excerpt(found) is not None
+    # No id named: no directory guess is made for agy.
+    assert (
+        transcripts.find(
+            {"agy": brain},
+            engine_session_id=ENGINE_ID,
+            command="agy",
+            template=None,
+            cwd=ROOT,
+            started_at=None,
+            allow_cwd_guess=True,
+        )
+        is None
+    )
+    assert transcripts.named_ids("agy -r ../x") == []
+    # `..` is shaped like an id but must not leave the brain directory.
+    escape = tmp_path / ".system_generated" / "logs"
+    escape.mkdir(parents=True)
+    (escape / "transcript.jsonl").write_text(
+        '{"type":"PLANNER_RESPONSE","content":"x"}'
+    )
+    assert (
+        transcripts.find(
+            {"agy": brain},
+            engine_session_id=ENGINE_ID,
+            command="agy -r ..",
+            template=None,
+            cwd=None,
+            started_at=None,
+            allow_cwd_guess=False,
+        )
+        is None
+    )
+
+
+def test_agy_is_a_word_not_a_substring() -> None:
+    assert transcripts.agent_of("pedagogy-tool", None) == ("claude", "codex")
+    assert transcripts.agent_of("vogt-agent-auth run -- agy", None) == ("agy",)
+    assert transcripts.agent_of(None, "antigravity") == ("agy",)
+    assert transcripts.named_ids("claude -r abc-1") == []
+    assert transcripts.named_ids("agy -r abc-1") == [("abc-1", "resume-id")]
+
+
 def test_session_transcript_roots_hold_only_the_agents_that_write_one() -> None:
     from pydantic import ValidationError
 
     from vogt.config import VogtConfig
 
     assert set(VogtConfig().session_transcript_roots) == {"claude", "codex"}
+    assert VogtConfig(session_transcript_roots={"agy": Path("/x")})
     with pytest.raises(ValidationError):
         VogtConfig(session_transcript_roots={"gemini": Path("/x")})
     # The activity index reads only the two formats its collector parses.

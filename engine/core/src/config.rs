@@ -1156,7 +1156,7 @@ fn validate(config: &VogtConfig) -> Result<(), String> {
     let unknown: Vec<_> = config
         .session_transcript_roots
         .keys()
-        .filter(|key| *key != "claude" && *key != "codex")
+        .filter(|key| !matches!(key.as_str(), "claude" | "codex" | "agy"))
         .cloned()
         .collect();
     if !unknown.is_empty() {
@@ -1166,7 +1166,7 @@ fn validate(config: &VogtConfig) -> Result<(), String> {
             .collect::<Vec<_>>()
             .join(", ");
         return Err(format!(
-            "session transcript root keys must be 'claude' or 'codex', not {listed}"
+            "session transcript root keys must be 'claude', 'codex' or 'agy', not {listed}"
         ));
     }
     for (name, pattern) in &config.agent_activity_services {
@@ -1599,7 +1599,7 @@ const FIELD_CATALOGUE: &[FieldDoc] = &[
         type_label: "map of string to path",
         default_label: "`claude = \"~/.claude/projects\"`, `codex = \"~/.codex/sessions\"`",
         policy: DefaultPolicy::Behaviour,
-        description: "Where `session.last_reply` and the `last_reply_excerpt` in `session.list` look for a session's own agent transcript, by agent (`claude`, `codex`). Read on request only — the last few assistant messages of the conversation a session runs, redacted — never indexed. The defaults are the agents' own directories under the home of the user the core runs as, which in the all-in-one stack is the user its sessions run as; a missing directory makes the reply honestly unavailable. An empty table turns both off.",
+        description: "Where `session.last_reply` and the `last_reply_excerpt` in `session.list` look for a session's own agent transcript, by agent (`claude`, `codex`, and `agy`, agy's `brain` directory, read only when set). Read on request only — the last few assistant messages of the conversation a session runs, redacted — never indexed. The defaults are the agents' own directories under the home of the user the core runs as, which in the all-in-one stack is the user its sessions run as; a missing directory makes the reply honestly unavailable. An empty table turns both off.",
         kind: Kind::SessionRoots,
         example: "{ claude = \"~/.claude/projects\", codex = \"~/.codex/sessions\" }",
     },

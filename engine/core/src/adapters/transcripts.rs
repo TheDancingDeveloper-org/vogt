@@ -36,6 +36,12 @@ const EXCERPTS_MAX: usize = 512;
 /// Agents whose transcripts are Claude Code's JSONL.
 const CLAUDE_FORMAT: &[&str] = &["claude"];
 
+/// Google Antigravity CLI. Its root is agy's `brain` directory and a
+/// conversation is `<root>/<id>/.system_generated/logs/transcript.jsonl`
+/// (WI-4966; the engine's `agy_transcript` reads the same file). There is no
+/// working-directory guess: agy's ids come from its own cache, not a listing.
+const AGY: &str = "agy";
+
 /// Where a session's conversation is written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Transcript {
@@ -85,7 +91,9 @@ fn expand_user(path: &Path) -> PathBuf {
 /// Which transcript formats to look in, most likely first.
 pub fn agent_of(command: Option<&str>, template: Option<&str>) -> Vec<&'static str> {
     let hint = format!("{} {}", command.unwrap_or(""), template.unwrap_or("")).to_lowercase();
-    if hint.contains("codex") {
+    if has_word(&hint, "agy") || has_word(&hint, "antigravity") {
+        vec![AGY]
+    } else if hint.contains("codex") {
         vec!["codex"]
     } else if hint.contains("claude") {
         vec!["claude"]
@@ -115,7 +123,44 @@ pub fn named_ids(command: Option<&str>) -> Vec<(String, &'static str)> {
             found.push((value, "resume-id"));
         }
     }
+    let lowered = command.to_lowercase();
+    if has_word(&lowered, "agy") || has_word(&lowered, "antigravity") {
+        for value in agy_resume_values(command) {
+            if is_id(&value) {
+                found.push((value, "resume-id"));
+            }
+        }
+    }
     found
+}
+
+/// Whether `word` appears in `text` bounded by non-identifier characters, so
+/// `pedagogy` is not `agy`.
+fn has_word(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + word.len()..].chars().next();
+        let edge = |ch: Option<char>| !ch.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+        edge(before) && edge(after)
+    })
+}
+
+/// The ids after agy's short `-r` resume flag (the long `--resume` is read
+/// with the other flags).
+fn agy_resume_values(command: &str) -> Vec<String> {
+    let tokens: Vec<&str> = command.split_whitespace().collect();
+    let mut out = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        let value = if *token == "-r" {
+            tokens.get(index + 1).copied()
+        } else {
+            token.strip_prefix("-r=")
+        };
+        if let Some(value) = value {
+            out.push(value.trim_matches('\'').to_string());
+        }
+    }
+    out
 }
 
 /// The directory name Claude Code files a conversation under for `cwd`.
@@ -221,6 +266,8 @@ pub fn last_replies(transcript: &Transcript, n: usize) -> Vec<Reply> {
     let lines = tail_lines(&transcript.path, TAIL_BYTES);
     let messages = if CLAUDE_FORMAT.contains(&transcript.agent.as_str()) {
         claude_messages(&lines)
+    } else if transcript.agent == AGY {
+        agy_messages(&lines)
     } else {
         codex_messages(&lines)
     };
@@ -397,6 +444,19 @@ pub fn excerpt_cache_size() -> usize {
 /// an id that was absent is remembered for `NEGATIVE_TTL_SECONDS` so a miss
 /// does not rescan.
 fn by_id(agent: &str, root: &Path, conversation_id: &str) -> Option<PathBuf> {
+    if agent == AGY {
+        // One known path per id; no index to build. `.` and `..` match the
+        // generic id shape and must not walk out of the brain directory.
+        if conversation_id.trim_matches('.').is_empty() {
+            return None;
+        }
+        let path = root
+            .join(conversation_id)
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript.jsonl");
+        return path.is_file().then_some(path);
+    }
     let key = (
         if CLAUDE_FORMAT.contains(&agent) {
             "claude"
@@ -600,6 +660,9 @@ fn by_cwd(
     cwd: &str,
     started_at: Option<SystemTime>,
 ) -> Option<Transcript> {
+    if agent == AGY {
+        return None;
+    }
     let since = started_at
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .unwrap_or(Duration::ZERO);
@@ -843,6 +906,38 @@ fn codex_messages(lines: &[Vec<u8>]) -> Vec<(String, Option<String>)> {
         }
     }
     found
+}
+
+/// Assistant text of an agy transcript: each `PLANNER_RESPONSE` step with
+/// any `content`, in file order. Same shape as the engine's
+/// `agy_transcript::last_reply_in`.
+fn agy_messages(lines: &[Vec<u8>]) -> Vec<(String, Option<String>)> {
+    parsed(lines)
+        .into_iter()
+        .filter(|step| step.get("type").and_then(Value::as_str) == Some("PLANNER_RESPONSE"))
+        .filter_map(|step| {
+            let text = agy_content_text(step.get("content")?)?;
+            Some((text, when(step.get("timestamp"))))
+        })
+        .collect()
+}
+
+/// A step's `content`: a string, or the `text` parts of an array.
+fn agy_content_text(content: &Value) -> Option<String> {
+    let text = match content {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|p| match p {
+                Value::String(s) => Some(s.as_str()),
+                Value::Object(o) => o.get("text").and_then(Value::as_str),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => return None,
+    };
+    (!text.trim().is_empty()).then_some(text)
 }
 
 fn when(value: Option<&Value>) -> Option<String> {
@@ -1574,6 +1669,100 @@ mod tests {
         // One listing of the root builds the index. A second listing is the
         // freshness stamp, taken once for the whole batch, not once per session.
         assert!(listings_of(&root) <= 2, "{}", listings_of(&root));
+    }
+
+    fn write_agy(root: &Path, id: &str, lines: &[&str]) -> PathBuf {
+        let dir = root.join(id).join(".system_generated").join("logs");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("transcript.jsonl");
+        fs::write(&path, lines.join("\n") + "\n").unwrap();
+        path
+    }
+
+    #[test]
+    fn agy_replies_come_from_the_brain_transcript_redacted_and_by_id_only() {
+        let base = temp();
+        let brain = base.join("brain");
+        let id = "a1b2c3d4-0000-4000-8000-000000000001";
+        let leaked = format!(
+            r#"{{"type":"PLANNER_RESPONSE","content":"key {}"}}"#,
+            secret()
+        );
+        write_agy(
+            &brain,
+            id,
+            &[
+                r#"{"type":"USER_INPUT","content":"do it"}"#,
+                r#"{"type":"PLANNER_RESPONSE","content":"first"}"#,
+                r#"{"type":"PLANNER_RESPONSE","content":[{"text":"second"},"third"]}"#,
+                r#"{"type":"PLANNER_RESPONSE","content":"  "}"#,
+                &leaked,
+            ],
+        );
+        let mut roots = HashMap::new();
+        roots.insert("agy", brain.as_path());
+        let command = format!("agy -r {id} --print");
+        let found = find(
+            &roots,
+            ENGINE_ID,
+            Some(&command),
+            None,
+            Some(ROOT_CWD),
+            None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            (found.agent.as_str(), found.basis.as_str()),
+            ("agy", "resume-id")
+        );
+        let replies = last_replies(&found, 2);
+        assert_eq!(replies[0].text, "second\nthird");
+        assert!(replies[1].text.starts_with("key "));
+        assert!(!replies[1].text.contains(&secret()));
+        assert!(last_reply_excerpt(&found).is_some());
+        // No id named: no directory guess is made for agy.
+        assert!(find(
+            &roots,
+            ENGINE_ID,
+            Some("agy"),
+            None,
+            Some(ROOT_CWD),
+            None,
+            true
+        )
+        .is_none());
+        // A traversal-looking id is not an id.
+        assert!(named_ids(Some("agy -r ../x")).is_empty());
+        // `..` is shaped like an id but must not leave the brain directory.
+        write_agy(
+            &base,
+            "x",
+            &[r#"{"type":"PLANNER_RESPONSE","content":"escaped"}"#],
+        );
+        assert!(find(
+            &roots,
+            ENGINE_ID,
+            Some("agy -r .."),
+            None,
+            None,
+            None,
+            false
+        )
+        .is_none());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn agy_is_a_word_not_a_substring() {
+        assert_eq!(agent_of(Some("pedagogy-tool"), None), ["claude", "codex"]);
+        assert_eq!(agent_of(Some("vogt-agent-auth run -- agy"), None), ["agy"]);
+        assert_eq!(agent_of(None, Some("antigravity")), ["agy"]);
+        assert!(named_ids(Some("claude -r abc-1")).is_empty());
+        assert_eq!(
+            named_ids(Some("agy -r abc-1")),
+            [("abc-1".into(), "resume-id")]
+        );
     }
 
     #[test]
