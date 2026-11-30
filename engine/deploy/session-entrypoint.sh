@@ -500,9 +500,28 @@ fi
 # is never touched. Best effort: agy starts either way.
 if [ "$VOGT_CLI" = agy ]; then
   # The policy hook's agy adapter (WI-4967), in ~/.gemini/config/hooks.json.
+  # WI-4965 (batch 244 B2): the shell posture below (sandbox off, command(*))
+  # is safe only while that hook gates every command, so it fails closed. It is
+  # written only once the hook is confirmed: hooks.json names it, its binary is
+  # executable, and a dry run on an unreadable payload answers "deny" (the
+  # adapter's fail-closed path, which asks the engine nothing). Otherwise agy
+  # keeps its defaults (sandbox on, no shell pre-allow) and a WARNING says why.
+  agy_hook_ok=false agy_hook_why="vogt-policy-hook is not installed in the image"
   if command -v vogt-policy-hook >/dev/null 2>&1; then
-    vogt-policy-hook install-policy-agy || printf 'session-entrypoint: could not add the agy policy hook; continuing\n' >&2
+    agy_hooks="$HOME/.gemini/config/hooks.json"
+    if ! vogt-policy-hook install-policy-agy; then agy_hook_why="install-policy-agy failed"
+    elif ! agy_hook_cmd=$(jq -er '."vogt-policy".PreToolUse[]? | select(.matcher == "*") | .hooks[]? | select(.type == "command") | .command | strings' "$agy_hooks" 2>/dev/null | head -n1) ||
+         [ -z "$agy_hook_cmd" ]; then agy_hook_why="$agy_hooks has no vogt-policy PreToolUse entry"
+    elif [ "${agy_hook_cmd##* }" != agy ] || [ ! -f "${agy_hook_cmd% agy}" ] || [ ! -x "${agy_hook_cmd% agy}" ]; then
+      agy_hook_why="the hook command in $agy_hooks is not an executable agy adapter"
+    elif ! agy_probe=$(printf '{}' | "${agy_hook_cmd% agy}" agy 2>/dev/null) ||
+         [ "$(printf '%s' "$agy_probe" | jq -r '.decision // empty' 2>/dev/null)" != deny ]; then
+      agy_hook_why="the hook's dry run did not deny an unreadable payload"
+    else agy_hook_ok=true agy_hook_why=""
+    fi
+    unset agy_hooks agy_hook_cmd agy_probe
   fi
+  [ "$agy_hook_ok" = true ] || printf 'session-entrypoint: WARNING: agy policy hook not confirmed (%s); agy keeps its terminal sandbox and shell commands are not pre-allowed\n' "$agy_hook_why" >&2
   # The engine's MCP servers (vogt, cadastre and the project's mcp_extra)
   # arrive Claude-shaped, bearers by ${VAR} reference. agy expands no
   # references, so each one is resolved here (from the environment, else the
@@ -579,7 +598,7 @@ if [ "$VOGT_CLI" = agy ]; then
     mkdir -p "$(dirname "$1")" 2>/dev/null || return 1
     if [ -s "$1" ]; then jq -e 'type == "object"' "$1" >/dev/null 2>&1 || return 0; cp "$1" "$tmp_dir/agy.in"
     else printf '{}' >"$tmp_dir/agy.in"; fi
-    jq --arg cwd "$work_dir" --argjson mcp "$agy_mcp_names" "$2" "$tmp_dir/agy.in" >"$1.vogt-new" && chmod 600 "$1.vogt-new" && mv "$1.vogt-new" "$1"
+    jq --arg cwd "$work_dir" --argjson mcp "$agy_mcp_names" --argjson shell "$agy_hook_ok" "$2" "$tmp_dir/agy.in" >"$1.vogt-new" && chmod 600 "$1.vogt-new" && mv "$1.vogt-new" "$1"
   }
   # WI-4965: in auto mode agy still asks "Allow calling this tool?" for every
   # MCP tool, which would stop a driven worker at its first report. Only the
@@ -595,15 +614,23 @@ if [ "$VOGT_CLI" = agy ]; then
   # "deny" is a hard block that no allow rule overrides (agy's hook docs:
   # "deny: Hard block the execution immediately"). Existing deny rules are kept.
   # No file or URL rule is added and --dangerously-skip-permissions is never used.
+  # Both shell keys depend on $agy_hook_ok (the confirmed hook, above): without
+  # it they are taken back out, so a stale off/command(*) from an earlier boot
+  # does not outlive a broken hook.
   # shellcheck disable=SC2016 # $cwd and $mcp are jq's, bound by --arg/--argjson
   if agy_seed "$agy_state/cache/onboarding.json" '.onboardingComplete = true | .consumerOnboardingComplete = true'      && agy_seed "$agy_state/settings.json" '
        (if (.trustedWorkspaces // [] | type) != "array" then . elif (.trustedWorkspaces // [] | index($cwd)) then . else .trustedWorkspaces = ((.trustedWorkspaces // []) + [$cwd]) end)
-       | .enableTerminalSandbox = false
-       | (["command(*)"] + [$mcp[] | "mcp(\(.)/*)"]) as $rules
+       | (if $shell then .enableTerminalSandbox = false else del(.enableTerminalSandbox) end)
+       | ((if $shell then ["command(*)"] else [] end) + [$mcp[] | "mcp(\(.)/*)"]) as $rules
        | if (.permissions // {} | type) != "object" or (.permissions.allow // [] | type) != "array" then .
-         else .permissions.allow = ((.permissions.allow // []) + ($rules - (.permissions.allow // []))) end'; then
+         else .permissions.allow = ((.permissions.allow // []) + ($rules - (.permissions.allow // [])))
+           | if $shell then . else .permissions.allow -= ["command(*)"] end end'; then
     printf 'session-entrypoint: agy posture: first-run dialogs pre-answered for %s\n' "$work_dir" >&2
-    printf 'session-entrypoint: agy posture: terminal sandbox off, shell commands pre-allowed (policy hook still gates)\n' >&2
+    if [ "$agy_hook_ok" = true ]; then
+      printf 'session-entrypoint: agy posture: terminal sandbox off, shell commands pre-allowed (policy hook still gates)\n' >&2
+    else
+      printf 'session-entrypoint: agy posture: terminal sandbox on (default), shell commands not pre-allowed: no confirmed policy hook\n' >&2
+    fi
     [ "$agy_mcp_names" = '[]' ] || printf 'session-entrypoint: agy posture: MCP tools pre-allowed for %s\n' "$(printf '%s' "$agy_mcp_names" | jq -r 'join(",")')" >&2
   else
     printf 'session-entrypoint: could not pre-answer agy first-run dialogs; it may ask\n' >&2
