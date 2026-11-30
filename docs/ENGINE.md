@@ -1533,6 +1533,23 @@ What is refused, and only for an agent session that carries a policy:
   Enforcement that can't be bypassed is at the credential level: worker forge
   credentials without pull-request write (WI-4831).
 
+  Since WI-5019 (operator decision 2026-11-30) a worker's push is a strict
+  allowlist: the whole line must be exactly `git [-C <path>] push
+  [-u|--set-upstream] origin <own-branch>` in plain words. Any other worker
+  line that mentions `push`, spells `git` with quotes or escapes, holds an
+  expansion next to git, or uses `eval`, `source`, `.`, `alias`, `xargs`,
+  `parallel` or `find -exec` is refused. So is any command whose program,
+  by basename or path and also behind a wrapper such as `env` or `sudo`, is
+  a shell (`sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh`, `fish`, `ash`,
+  `busybox`), and any `<(…)` or `>(…)` process substitution. This closes
+  `… | base64 -d | sh`, `bash <(printf …)` and `bash /tmp/x`.
+
+  Residual risk, accepted: an interpreter (`python3 -c`, `perl -e`, `node
+  -e` and the like) can still build and run a push the hook never sees as
+  text. The local hook is defence-in-depth against mistakes, not a
+  boundary. The backstop is server-side branch protection on `main` and
+  every protected branch, which refuses such a push at the forge.
+
 Two more rules read the session's workspace (WI-1326). The engine copies
 the session's workspace block (above) into its policy before the child runs:
 `workspace_kind` from `kind`, `workspace_path` from `path` (the worktree
