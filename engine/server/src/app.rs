@@ -257,11 +257,6 @@ async fn build_state(cfg: Config) -> Arc<AppState> {
         cfg.hibernation.clone(),
         Some(cfg.state_dir.join("hibernation-policy.json")),
     ));
-    // The pod config is shared by every clone of it, so the registry sees
-    // a person's saved placement policy too (WI-5002).
-    cfg.pod
-        .placement
-        .attach_file(cfg.state_dir.join("pod-placement-policy.json"));
     Arc::new(AppState {
         agent_auth: agent_stream::global(),
         config: cfg,
@@ -455,12 +450,6 @@ fn api_routes(state: &Arc<AppState>) -> Router<Arc<AppState>> {
         .route(
             "/api/hibernation/policy",
             get(crate::hibernate_policy::get_policy).put(crate::hibernate_policy::put_policy),
-        )
-        // Where sessions may be placed and what they may ask for (WI-5002).
-        // Anyone with `sessions` reads it; only a person changes it.
-        .route(
-            "/api/pod-placement/policy",
-            get(crate::pod_placement::get_policy).put(crate::pod_placement::put_policy),
         )
         .route("/api/sessions/{id}/wake", post(api::wake_session))
         .route(

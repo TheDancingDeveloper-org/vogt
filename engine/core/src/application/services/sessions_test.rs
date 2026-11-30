@@ -132,7 +132,6 @@ pub(super) fn start_params(
         worktree: None,
         repo_map: None,
         mcp_set: None,
-        pod_placement: None,
         cold_wake_opt_out: false,
         wake_on: Vec::new(),
         explicit_null: Vec::new(),

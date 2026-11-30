@@ -171,8 +171,6 @@ pub struct Session {
     /// Woken without the bypass it showed before hibernating (WI-2252).
     posture_lost_on_resume: AtomicBool,
     account: Mutex<Option<String>>,
-    /// The non-default pod placement it was started with (WI-5002).
-    pod_placement: Mutex<Option<vogt_engine_contract::EffectivePodPlacement>>,
     mcp_set: Mutex<Option<String>>,
     /// The estate-admin tier this session was granted, when it was (WI-4814).
     tier: Mutex<Option<String>>,
@@ -885,7 +883,6 @@ impl Session {
                 })
             });
         SessionSummary {
-            pod_placement: self.pod_placement(),
             id: self.id,
             name: self.name.lock().clone(),
             activity,
@@ -991,17 +988,6 @@ impl Session {
 
     pub fn posture_lost_on_resume(&self) -> bool {
         self.posture_lost_on_resume.load(Ordering::Relaxed)
-    }
-
-    pub fn set_pod_placement(
-        &self,
-        placement: Option<vogt_engine_contract::EffectivePodPlacement>,
-    ) {
-        *self.pod_placement.lock() = placement;
-    }
-
-    pub fn pod_placement(&self) -> Option<vogt_engine_contract::EffectivePodPlacement> {
-        self.pod_placement.lock().clone()
     }
 
     pub fn set_account(&self, account: Option<String>) {
@@ -2130,7 +2116,6 @@ fn assemble_session(
         permission_mode: Mutex::new(None),
         posture_lost_on_resume: AtomicBool::new(false),
         account: Mutex::new(None),
-        pod_placement: Mutex::new(None),
         mcp_set: Mutex::new(None),
         tier: Mutex::new(None),
         stop: Mutex::new(None),

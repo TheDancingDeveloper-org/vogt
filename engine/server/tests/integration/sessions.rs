@@ -1331,10 +1331,6 @@ async fn a_child_never_outranks_the_session_that_started_it() {
     for extra in [
         json!({"started_by": worker, "mcp_set": "full"}),
         json!({"started_by": worker, "role": "oversight"}),
-        // WI-5002: a worker's start may not ask for a node, a size or a capability.
-        json!({"started_by": worker, "pod_placement": {"node": "nodeb"}}),
-        json!({"started_by": worker, "pod_placement": {"resources": {"profile": "large"}}}),
-        json!({"started_by": worker, "pod_placement": {"capabilities": ["gpu"]}}),
         json!({"started_by": uuid::Uuid::new_v4().to_string(), "mcp_set": "full"}),
     ] {
         let res = post(WI1255_STACK, spec(extra.clone())).await;
