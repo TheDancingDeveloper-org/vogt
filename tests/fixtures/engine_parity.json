@@ -14,6 +14,7 @@
     "GET /api/history/{id}/download": "session.log_tail",
     "GET /api/history/{id}/log": "session.log_tail",
     "GET /api/llm-providers": "llm_provider.list",
+    "GET /api/pod-placement/policy": "pod_placement.get",
     "GET /api/session-templates": "session.template_list",
     "GET /api/sessions": "session.list",
     "GET /api/sessions/changes": "session.changes",
@@ -49,7 +50,8 @@
     "POST /api/sessions/{id}/role": "session.set_role",
     "POST /api/sessions/{id}/wake": "session.wake",
     "POST /api/sessions/{id}/work-item": "session.bind_work",
-    "POST /api/workspaces/clean": "workspace.clean"
+    "POST /api/workspaces/clean": "workspace.clean",
+    "PUT /api/pod-placement/policy": "pod_placement.set"
   },
   "engine_only": {
     "ANY /api": "Routing fallbacks: the `/api` namespace's 404 and the embedded PWA's assets. Not operations.",
@@ -170,6 +172,8 @@
     "llm_provider.list",
     "llm_provider.remove",
     "llm_provider.set",
+    "pod_placement.get",
+    "pod_placement.set",
     "session.answer",
     "session.bind_work",
     "session.changes",

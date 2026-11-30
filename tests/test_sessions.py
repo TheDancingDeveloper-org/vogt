@@ -3329,3 +3329,57 @@ def test_oversight_landing_work_is_not_told_not_to_merge(
     assert result.effective_policy is not None
     merged = any("do not merge" in line for line in result.effective_policy.overrides)
     assert merged is overridden
+
+
+def test_only_a_person_sets_the_pod_placement_policy(wired: AppContext) -> None:
+    """WI-5002: an agent is refused before the engine is asked."""
+    from vogt.application.models import SetPodPlacementPolicyParams
+    from vogt.application.services import set_pod_placement_policy
+    from vogt.core.principal import Principal
+    from vogt.errors import PersonRequired
+
+    agent = dataclasses.replace(
+        wired,
+        principal=Principal(
+            identity_ref="agent:worker", kind="agent", display_name="worker"
+        ),
+    )
+    with pytest.raises(PersonRequired):
+        set_pod_placement_policy(
+            agent, SetPodPlacementPolicyParams(policy={"nodes": []}, reason=WHY)
+        )
+
+
+def test_the_pod_placement_policy_read_says_when_there_is_no_engine(
+    wired: AppContext,
+) -> None:
+    from vogt.application.services import get_pod_placement_policy
+
+    result = get_pod_placement_policy(dataclasses.replace(wired, engine=None), None)
+    assert result.policy is None
+    assert result.engine and "VOGT_ENGINE_URL" in result.engine
+
+
+def test_a_start_sends_node_resources_and_capabilities_as_pod_placement(
+    wired: AppContext, engine: StandInEngine
+) -> None:
+    """WI-5002: the start's placement fields reach the engine as one object."""
+    from vogt.application.models import SessionResourcesParams
+
+    start_session(
+        wired,
+        StartSessionParams(
+            project="vogt",
+            reason=WHY,
+            node="nodeb",
+            resources=SessionResourcesParams(profile="large"),
+            capabilities=["docker"],
+        ),
+    )
+    assert engine.last_spec["pod_placement"] == {
+        "node": "nodeb",
+        "resources": {"profile": "large"},
+        "capabilities": ["docker"],
+    }
+    start_session(wired, StartSessionParams(project="vogt", reason=WHY))
+    assert "pod_placement" not in engine.last_spec

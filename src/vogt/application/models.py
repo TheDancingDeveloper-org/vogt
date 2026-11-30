@@ -1126,6 +1126,26 @@ class SessionRuntime(Result):
     )
 
 
+class SessionPodPlacement(Result):
+    """The non-default pod placement a session was started with (WI-5002)."""
+
+    node: str | None = Field(default=None, description="The node it was placed on.")
+    profile: str | None = Field(
+        default=None, description="The resource profile, or `custom`."
+    )
+    cpu: str | None = Field(default=None, description="The CPU limit it was given.")
+    memory: str | None = Field(
+        default=None, description="The memory limit it was given."
+    )
+    tmp: str | None = Field(default=None, description="The session-tmp size.")
+    capabilities: list[str] | None = Field(
+        default=None, description="The capabilities it was given."
+    )
+    host_paths: list[str] | None = Field(
+        default=None, description="Node directories mounted read-only."
+    )
+
+
 class SessionResources(Result):
     """What a session's process tree holds, as the engine last sampled it."""
 
@@ -1535,6 +1555,13 @@ class SessionSummary(Result):
         description=(
             "Live from the engine: the named Claude Code account the session "
             "runs under. Null is the engine's default account."
+        ),
+    )
+    pod_placement: SessionPodPlacement | None = Field(
+        default=None,
+        description=(
+            "Live from the engine: the node, resources and capabilities a pod "
+            "session was started with, when not the default (WI-5002)."
         ),
     )
     running: SessionRuntime | None = Field(
@@ -4419,6 +4446,39 @@ class SessionBudgetParams(Params):
     )
 
 
+class SessionResourcesParams(Params):
+    """The size of a pod-backed session (WI-5002).
+
+    `profile` is one of the operator's profiles (by default `micro`,
+    `small`, `medium` — today's size — and `large`) or `custom`. `custom`
+    takes explicit `cpu`, `memory` and `tmp`, needs an explicit `node`, and
+    `audit` says what the caller checked of that node's free capacity; the
+    engine also checks the node and refuses with the numbers when it does
+    not fit.
+    """
+
+    profile: str | None = Field(
+        default=None,
+        description="micro, small, medium, large (operator-configurable), or custom.",
+    )
+    cpu: str | None = Field(
+        default=None, description="custom only: CPU limit, e.g. `8` or `1500m`."
+    )
+    memory: str | None = Field(
+        default=None, description="custom only: memory limit, e.g. `16Gi`."
+    )
+    tmp: str | None = Field(
+        default=None, description="custom only: session-tmp size, e.g. `40Gi`."
+    )
+    audit: str | None = Field(
+        default=None,
+        description=(
+            "custom only: what the caller checked of the node's free "
+            "capacity. Recorded in the audit row."
+        ),
+    )
+
+
 class StartSessionParams(Params):
     """Open a terminal for a work item, or for a project.
 
@@ -4627,6 +4687,39 @@ class StartSessionParams(Params):
             "started with a `task` as a worker — 120 turns and 90 minutes of "
             "wall clock, no context limit — and no budget otherwise. An empty "
             "object sets no limits, which is how a start declines the default."
+        ),
+    )
+    node: str | None = Field(
+        default=None,
+        description=(
+            "Pod sessions only (WI-5002): the node (kubernetes hostname) to "
+            "run on, from the operator's placement allowlist. Omitted lets "
+            "the cluster place it. Only a person or an oversight session may "
+            "set node, resources or capabilities."
+        ),
+    )
+    resources: SessionResourcesParams | None = Field(
+        default=None,
+        description=(
+            "Pod sessions only (WI-5002): a resource profile (micro, small, "
+            "medium, large) or custom sizes. Omitted is today's default pod."
+        ),
+    )
+    capabilities: list[str] | None = Field(
+        default=None,
+        description=(
+            "Pod sessions only (WI-5002): opt-in capabilities the operator "
+            "approved for the project or template: `gpu` (one GPU on a GPU "
+            "node), `docker` (the operator's rootless remote BuildKit builder "
+            "as BUILDKIT_HOST; never the host socket), `host_path` (mount "
+            "`host_paths` read-only)."
+        ),
+    )
+    host_paths: list[str] | None = Field(
+        default=None,
+        description=(
+            "With the host_path capability: node directories from the "
+            "operator's allowlist, mounted read-only at the same path."
         ),
     )
     worktree: bool | None = Field(
@@ -5632,6 +5725,30 @@ class SessionTemplateRow(Result):
     agent: str | None = None
     placements: list[str] = Field(default_factory=list)
     default_placement: str
+
+
+class PodPlacementPolicyResult(Result):
+    """The engine's pod placement policy (WI-5002)."""
+
+    policy: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "The live policy: nodes, profiles, custom_max, gpu_nodes, "
+            "gpu_resource, docker_builder, host_paths and approvals."
+        ),
+    )
+    engine: str | None = None
+
+
+class SetPodPlacementPolicyParams(Params):
+    policy: dict[str, Any] = Field(
+        description=(
+            "The whole new policy (it replaces the old one): nodes, profiles, "
+            "custom_max, gpu_nodes, gpu_resource, docker_builder, host_paths, "
+            "approvals. Only a person may set it."
+        )
+    )
+    reason: Reason = Field(description="Why this write is being made (audited).")
 
 
 class SessionTemplateListResult(Result):

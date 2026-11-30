@@ -2,7 +2,11 @@
 
 import { fetchWithRetry } from "./transport";
 import { DEADLINE_MS, type OpClass } from "./deadlines";
-import { isDemoMode, runtimeTransport, type RuntimeSocket } from "./runtimeTransport";
+import {
+  isDemoMode,
+  runtimeTransport,
+  type RuntimeSocket,
+} from "./runtimeTransport";
 import { REPLAY_TAIL_MAX_BYTES } from "./terminalReplay";
 import { traceEnabled } from "./terminalTrace";
 import {
@@ -117,6 +121,16 @@ export interface SessionSummary {
   /** The permission posture when not the default: `accept-edits` or
    *  `bypass` (no permission checks) (WI-926). */
   permission_mode?: string | null;
+  /** The non-default pod placement it was started with (WI-5002). */
+  pod_placement?: {
+    node?: string;
+    profile?: string;
+    cpu?: string;
+    memory?: string;
+    tmp?: string;
+    capabilities?: string[];
+    host_paths?: string[];
+  } | null;
   /** Latest of the session's activity, output, person input and
    *  exit/hibernation clocks (WI-1289). The engine sorts the list by it. */
   last_event_at?: string | null;
@@ -162,7 +176,8 @@ export interface AgentConversation {
 /** When and why a session was hibernated (engine `Hibernation`). */
 export interface Hibernation {
   at: string;
-  trigger: "manual" | "idle" | "memory" | "shutdown" | "recovered" | "budget" | "done";
+  trigger:
+    "manual" | "idle" | "memory" | "shutdown" | "recovered" | "budget" | "done";
   reason?: string | null;
   /** False for a shell, which wakes as a fresh process. */
   resumable: boolean;
@@ -232,14 +247,22 @@ export type ServerEvent =
   | { type: "session-created"; id: string; name: string }
   | { type: "session-renamed"; id: string; name: string }
   | { type: "session-killed"; id: string; exit_code: number | null }
-  | { type: "activity"; id: string; state: ActivityState; activity_changed_at?: string }
+  | {
+      type: "activity";
+      id: string;
+      state: ActivityState;
+      activity_changed_at?: string;
+    }
   | { type: "session-blocked"; id: string; blocked?: BlockedReport | null }
   | { type: "session-hibernated"; id: string; trigger: Hibernation["trigger"] }
   | { type: "session-woken"; id: string }
   /** Not a bus event: this connection fell behind and missed `skipped`
    *  events. Whatever was built from the stream may be out of date. */
   | { type: "lagged"; skipped: number }
-  | { type: "session-resources"; samples: { id: string; resources: SessionResources }[] }
+  | {
+      type: "session-resources";
+      samples: { id: string; resources: SessionResources }[];
+    }
   /**
    * Something changed in vogt-core, republished by the front door.
    *
@@ -343,7 +366,11 @@ function publishAuthRejection(rejection: AuthRejection) {
   // deliberate sign-out, throws the cache away.
   if (rejection.status !== 401 || rejection.confirmed === true) invalidate();
   for (const listener of [...authRejectedListeners]) listener(rejection);
-  postAuthMessage({ type: "auth-rejected", source: AUTH_SOURCE_ID, ...rejection });
+  postAuthMessage({
+    type: "auth-rejected",
+    source: AUTH_SOURCE_ID,
+    ...rejection,
+  });
 }
 
 /**
@@ -354,9 +381,17 @@ function publishAuthRejection(rejection: AuthRejection) {
  * Anything that is not a 401 returns without a word — see `AuthRejection` for
  * why that silence is deliberate rather than an omission.
  */
-export function reportAuthResponse(status: number, detail = "", confirmed = false): void {
+export function reportAuthResponse(
+  status: number,
+  detail = "",
+  confirmed = false,
+): void {
   if (status !== 401) return;
-  publishAuthRejection({ status, detail, ...(confirmed ? { confirmed: true } : {}) });
+  publishAuthRejection({
+    status,
+    detail,
+    ...(confirmed ? { confirmed: true } : {}),
+  });
 }
 
 /**
@@ -444,7 +479,11 @@ export function clearStoredAuth() {
 
 export function subscribeAuthState(onChange: () => void): () => void {
   const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key === TOKEN_KEY || event.key === BASE_KEY) {
+    if (
+      event.key === null ||
+      event.key === TOKEN_KEY ||
+      event.key === BASE_KEY
+    ) {
       invalidate();
       onChange();
     }
@@ -455,13 +494,16 @@ export function subscribeAuthState(onChange: () => void): () => void {
   try {
     if (typeof BroadcastChannel !== "undefined") {
       channel = new BroadcastChannel(AUTH_CHANNEL_NAME);
-      channel.addEventListener("message", (event: MessageEvent<AuthStateMessage>) => {
-        const data = event.data;
-        if (data?.type === "auth-state" && data.source !== AUTH_SOURCE_ID) {
-          invalidate();
-          onChange();
-        }
-      });
+      channel.addEventListener(
+        "message",
+        (event: MessageEvent<AuthStateMessage>) => {
+          const data = event.data;
+          if (data?.type === "auth-state" && data.source !== AUTH_SOURCE_ID) {
+            invalidate();
+            onChange();
+          }
+        },
+      );
     }
   } catch {
     channel = null;
@@ -491,19 +533,25 @@ export function subscribeAuthRejected(
   try {
     if (typeof BroadcastChannel !== "undefined") {
       channel = new BroadcastChannel(AUTH_CHANNEL_NAME);
-      channel.addEventListener("message", (event: MessageEvent<AuthMessage>) => {
-        const data = event.data;
-        if (data?.type === "auth-rejected" && data.source !== AUTH_SOURCE_ID) {
-          // Same rule as the local publish: an unconfirmed 401 is not yet
-          // a sign-out, so it must not empty this tab's read cache either.
-          if (data.status !== 401 || data.confirmed === true) invalidate();
-          onRejected({
-            status: data.status,
-            detail: data.detail,
-            ...(data.confirmed ? { confirmed: true } : {}),
-          });
-        }
-      });
+      channel.addEventListener(
+        "message",
+        (event: MessageEvent<AuthMessage>) => {
+          const data = event.data;
+          if (
+            data?.type === "auth-rejected" &&
+            data.source !== AUTH_SOURCE_ID
+          ) {
+            // Same rule as the local publish: an unconfirmed 401 is not yet
+            // a sign-out, so it must not empty this tab's read cache either.
+            if (data.status !== 401 || data.confirmed === true) invalidate();
+            onRejected({
+              status: data.status,
+              detail: data.detail,
+              ...(data.confirmed ? { confirmed: true } : {}),
+            });
+          }
+        },
+      );
     }
   } catch {
     channel = null;
@@ -515,7 +563,9 @@ export function subscribeAuthRejected(
   };
 }
 
-function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+function authHeaders(
+  extra: Record<string, string> = {},
+): Record<string, string> {
   const tok = getToken();
   return tok ? { Authorization: `Bearer ${tok}`, ...extra } : extra;
 }
@@ -527,7 +577,10 @@ export function fileBase(sessionId?: string | null): string {
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, public body: string) {
+  constructor(
+    public status: number,
+    public body: string,
+  ) {
     super(`HTTP ${status}: ${body}`);
   }
 }
@@ -537,7 +590,10 @@ export class ApiError extends Error {
 export function isSessionHibernatedError(error: unknown): boolean {
   if (!(error instanceof ApiError) || error.status !== 409) return false;
   try {
-    return (JSON.parse(error.body) as { code?: unknown }).code === "session_hibernated";
+    return (
+      (JSON.parse(error.body) as { code?: unknown }).code ===
+      "session_hibernated"
+    );
   } catch {
     return false;
   }
@@ -553,7 +609,8 @@ export const WORKSPACE_READ_FORBIDDEN =
  *  read): a 403 is the credential lacking the capability, said plainly rather
  *  than as an HTTP error; anything else keeps its own message. */
 export function workspaceReadError(error: unknown): string {
-  if (error instanceof ApiError && error.status === 403) return WORKSPACE_READ_FORBIDDEN;
+  if (error instanceof ApiError && error.status === 403)
+    return WORKSPACE_READ_FORBIDDEN;
   return error instanceof Error ? error.message : String(error);
 }
 
@@ -575,14 +632,18 @@ async function req<T>(
   signal?: AbortSignal,
   opClass: OpClass = method === "GET" ? "list" : "detail",
 ): Promise<T> {
-  const res = await fetchWithRetry(`${getBase()}${path}`, {
-    method,
-    headers: authHeaders(
-      body !== undefined ? { "Content-Type": "application/json" } : {},
-    ),
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-    signal,
-  }, { deadlineMs: DEADLINE_MS[opClass] });
+  const res = await fetchWithRetry(
+    `${getBase()}${path}`,
+    {
+      method,
+      headers: authHeaders(
+        body !== undefined ? { "Content-Type": "application/json" } : {},
+      ),
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal,
+    },
+    { deadlineMs: DEADLINE_MS[opClass] },
+  );
   const text = await res.text();
   if (!res.ok) throw refused(res.status, text);
   if (method !== "GET") invalidate();
@@ -609,24 +670,37 @@ export async function validateCredentials(
       Accept: "application/json",
     },
   };
-  const res = await fetchWithRetry(`${candidateBase}/api/auth/check`, candidateInit, {
-    deadlineMs: DEADLINE_MS.auth,
-    retries: 1,
-  });
+  const res = await fetchWithRetry(
+    `${candidateBase}/api/auth/check`,
+    candidateInit,
+    {
+      deadlineMs: DEADLINE_MS.auth,
+      retries: 1,
+    },
+  );
   const text = await res.text();
   // Deliberately not `refused()`: this asks about a *candidate* credential
   // the reader has just typed, so a 401 here is that form's answer and not a
   // statement about the session. Reporting it would sign the reader out of a
   // working session for mistyping a token into Settings.
   if (res.status === 404) {
-    const fallback = await fetchWithRetry(`${candidateBase}/api/status`, candidateInit, {
-      deadlineMs: DEADLINE_MS.auth,
-      retries: 1,
-    });
+    const fallback = await fetchWithRetry(
+      `${candidateBase}/api/status`,
+      candidateInit,
+      {
+        deadlineMs: DEADLINE_MS.auth,
+        retries: 1,
+      },
+    );
     const fallbackText = await fallback.text();
     if (!fallback.ok) throw new ApiError(fallback.status, fallbackText);
     const status = JSON.parse(fallbackText) as OperationalStatus;
-    return { ok: true, version: status.version, product_version: status.product_version, storage: status.storage };
+    return {
+      ok: true,
+      version: status.version,
+      product_version: status.product_version,
+      storage: status.storage,
+    };
   }
   if (!res.ok) throw new ApiError(res.status, text);
   return JSON.parse(text) as AuthCheck;
@@ -787,9 +861,17 @@ export type AgentTaskTrigger = { enabled: boolean } & (
       label?: string | null;
       work_item?: string | null;
     }
-  | { kind: "observation-new"; observation_kind: string; project?: string | null }
+  | {
+      kind: "observation-new";
+      observation_kind: string;
+      project?: string | null;
+    }
   | { kind: "drift-proposed"; project?: string | null }
-  | { kind: "forge-pr-checks"; status?: ForgeCheckStatus; work_item?: string | null }
+  | {
+      kind: "forge-pr-checks";
+      status?: ForgeCheckStatus;
+      work_item?: string | null;
+    }
   | { kind: "api" }
 );
 
@@ -849,11 +931,7 @@ export interface AgentTaskGate {
 
 /** The typed verdict of a finished run (engine `AgentTaskRunOutcome`). */
 export type AgentTaskRunOutcome =
-  | "succeeded"
-  | "failed"
-  | "partially-succeeded"
-  | "skipped"
-  | "blocked";
+  "succeeded" | "failed" | "partially-succeeded" | "skipped" | "blocked";
 
 /** Files/insertions/deletions a run left on its bound branch. */
 export interface AgentTaskDiffStat {
@@ -980,10 +1058,20 @@ export interface AgentTaskUpsertRequest {
 }
 
 export const api = {
-  listSessions: async (signal?: AbortSignal, includeHidden = false): Promise<SessionList> => {
+  listSessions: async (
+    signal?: AbortSignal,
+    includeHidden = false,
+  ): Promise<SessionList> => {
     // The rail's slim view (WI-2692): no command, economics or conversation.
-    const path = includeHidden ? "/api/sessions?view=rail&include=hidden" : "/api/sessions?view=rail";
-    const body = await req<SessionList | SessionSummary[]>("GET", path, undefined, signal);
+    const path = includeHidden
+      ? "/api/sessions?view=rail&include=hidden"
+      : "/api/sessions?view=rail";
+    const body = await req<SessionList | SessionSummary[]>(
+      "GET",
+      path,
+      undefined,
+      signal,
+    );
     if (Array.isArray(body)) return { sessions: body, hidden_count: 0 };
     const count = body.hidden_count;
     return {
@@ -1013,15 +1101,31 @@ export const api = {
    *  prefers vogt-core's audited operations and falls back to these only
    *  when there is no core. */
   hibernateSession: (id: string, reason?: string) =>
-    req<SessionSummary>("POST", `/api/sessions/${id}/hibernate`, { reason }, undefined, "long"),
+    req<SessionSummary>(
+      "POST",
+      `/api/sessions/${id}/hibernate`,
+      { reason },
+      undefined,
+      "long",
+    ),
   wakeSession: (id: string) =>
-    req<SessionSummary>("POST", `/api/sessions/${id}/wake`, {}, undefined, "long"),
+    req<SessionSummary>(
+      "POST",
+      `/api/sessions/${id}/wake`,
+      {},
+      undefined,
+      "long",
+    ),
   keepSessionAwake: (id: string, keepAwake: boolean) =>
-    req<SessionSummary>("POST", `/api/sessions/${id}/keep-awake`, { keep_awake: keepAwake }),
+    req<SessionSummary>("POST", `/api/sessions/${id}/keep-awake`, {
+      keep_awake: keepAwake,
+    }),
   setSessionRole: (id: string, role: SessionRole) =>
     req<SessionSummary>("POST", `/api/sessions/${id}/role`, { role }),
   setSessionWorkItem: (id: string, workItem: string | null) =>
-    req<SessionSummary>("POST", `/api/sessions/${id}/work-item`, { work_item: workItem }),
+    req<SessionSummary>("POST", `/api/sessions/${id}/work-item`, {
+      work_item: workItem,
+    }),
   deleteSession: (id: string) =>
     req<OkResponse>("DELETE", `/api/sessions/${id}`),
   health: (signal?: AbortSignal) =>
@@ -1030,8 +1134,19 @@ export const api = {
     req<AuthCheck>("GET", "/api/auth/check", undefined, signal, "auth"),
 
   listDir: (path = "", signal?: AbortSignal) =>
-    req<FileEntry[]>("GET", `/api/dir?path=${encodeURIComponent(path)}`, undefined, signal, "list"),
-  tree: (path = "", depth = 1, signal?: AbortSignal, sessionId?: string | null) =>
+    req<FileEntry[]>(
+      "GET",
+      `/api/dir?path=${encodeURIComponent(path)}`,
+      undefined,
+      signal,
+      "list",
+    ),
+  tree: (
+    path = "",
+    depth = 1,
+    signal?: AbortSignal,
+    sessionId?: string | null,
+  ) =>
     req<TreeNode[]>(
       "GET",
       `${fileBase(sessionId)}/tree?path=${encodeURIComponent(path)}&depth=${depth}`,
@@ -1093,7 +1208,10 @@ export const api = {
   },
   fileOp: (request: FileOpRequest, sessionId?: string | null) =>
     req<FileOpResponse>("POST", `${fileBase(sessionId)}/files/op`, request),
-  downloadFile: async (path: string, sessionId?: string | null): Promise<void> => {
+  downloadFile: async (
+    path: string,
+    sessionId?: string | null,
+  ): Promise<void> => {
     const url = `${getBase()}${fileBase(sessionId)}/files/download?path=${encodeURIComponent(path)}`;
     const tok = getToken();
     const res = await runtimeTransport().request(url, {
@@ -1147,7 +1265,12 @@ export const api = {
   /** Queue a steer for a task's in-flight run. */
   steerAgentTask: (
     id: string,
-    body: { text: string; interrupt?: boolean; actor?: string; reason?: string },
+    body: {
+      text: string;
+      interrupt?: boolean;
+      actor?: string;
+      reason?: string;
+    },
   ) => req<OkResponse>("POST", `/api/agent-tasks/${id}/steer`, body),
   /** Answer an open approval gate on a task's in-flight run. */
   answerAgentTaskGate: (
@@ -1192,8 +1315,18 @@ export const api = {
       "long",
     ),
   getHistorySession: (id: string, signal?: AbortSignal) =>
-    req<HistorySessionMetadata>("GET", `/api/history/${id}`, undefined, signal, "detail"),
-  getHistorySessionLog: (id: string, tailBytes = 64 * 1024, signal?: AbortSignal) =>
+    req<HistorySessionMetadata>(
+      "GET",
+      `/api/history/${id}`,
+      undefined,
+      signal,
+      "detail",
+    ),
+  getHistorySessionLog: (
+    id: string,
+    tailBytes = 64 * 1024,
+    signal?: AbortSignal,
+  ) =>
     req<HistoryLogPreview>(
       "GET",
       `/api/history/${id}/log?tail_bytes=${tailBytes}`,
@@ -1231,7 +1364,10 @@ export const api = {
   },
 
   gitStatus: (repo = "") =>
-    req<GitStatusResp>("GET", `/api/git/status?repo=${encodeURIComponent(repo)}`),
+    req<GitStatusResp>(
+      "GET",
+      `/api/git/status?repo=${encodeURIComponent(repo)}`,
+    ),
   gitLog: (repo = "", n = 50) =>
     req<GitLogEntry[]>(
       "GET",
@@ -1252,9 +1388,13 @@ export const api = {
     cachedRead(
       cacheKey(cacheIdentity(getBase(), getToken()), "api.config"),
       (requestSignal) =>
-        fetchWithRetry(`${getBase()}/api/config`, { signal: requestSignal }, {
-          deadlineMs: DEADLINE_MS.metadata,
-        }).then((r) => r.json() as Promise<PublicConfig>),
+        fetchWithRetry(
+          `${getBase()}/api/config`,
+          { signal: requestSignal },
+          {
+            deadlineMs: DEADLINE_MS.metadata,
+          },
+        ).then((r) => r.json() as Promise<PublicConfig>),
       PUBLIC_CONFIG_POLICY,
       signal,
     ),
@@ -1294,15 +1434,24 @@ export const api = {
       clear_label?: boolean;
       prefs?: PushPreferences;
     },
-  ) => req<{ ok: boolean; id: string; label: string | null; prefs: PushPreferences }>(
-    "POST",
-    "/api/push/update",
-    { id, ...update },
-  ),
+  ) =>
+    req<{
+      ok: boolean;
+      id: string;
+      label: string | null;
+      prefs: PushPreferences;
+    }>("POST", "/api/push/update", { id, ...update }),
   pushTest: (title = "Vogt test", body = "Push notifications are working.") =>
-    req<{ ok: number; fail: number; queued: number }>("POST", "/api/push/test", { title, body }),
+    req<{ ok: number; fail: number; queued: number }>(
+      "POST",
+      "/api/push/test",
+      { title, body },
+    ),
   flushPushDigests: () =>
-    req<{ ok: number; fail: number; queued: number }>("POST", "/api/push/flush-digests"),
+    req<{ ok: number; fail: number; queued: number }>(
+      "POST",
+      "/api/push/flush-digests",
+    ),
 
   // `profile` names which configured backend runs this turn. Omitted
   // means the deployment's default, which is what every caller sent before
@@ -1310,7 +1459,12 @@ export const api = {
   // `signal` lets the composer cancel a slow turn (the Stop button): aborting
   // the fetch tears the request down cleanly, and the engine treats the
   // dropped connection as a benign cancellation rather than a failure.
-  assistantMessage: (text: string, profile?: string, signal?: AbortSignal, utterance?: string) =>
+  assistantMessage: (
+    text: string,
+    profile?: string,
+    signal?: AbortSignal,
+    utterance?: string,
+  ) =>
     req<AssistantReply>(
       "POST",
       "/api/assistant/message",
@@ -1324,8 +1478,11 @@ export const api = {
   assistantAction: (id: string, approve: boolean) =>
     req<AssistantReply>("POST", `/api/assistant/actions/${id}`, { approve }),
   assistantReplaceReason: (id: string, reason: string) =>
-    req<AssistantReasonPreview>("PATCH", `/api/assistant/actions/${id}`, { reason }),
-  assistantHistory: () => req<AssistantHistory>("GET", "/api/assistant/history"),
+    req<AssistantReasonPreview>("PATCH", `/api/assistant/actions/${id}`, {
+      reason,
+    }),
+  assistantHistory: () =>
+    req<AssistantHistory>("GET", "/api/assistant/history"),
   assistantReset: () => req<OkResponse>("POST", "/api/assistant/reset"),
   /**
    * Server-side STT: upload captured audio, get text back. Used by a
@@ -1346,12 +1503,15 @@ export const api = {
     // has never heard — forwarded to the backend as `prompt`. Omitted when
     // empty so the request is byte-for-byte the old one.
     if (prompt && prompt.trim()) form.append("prompt", prompt.trim());
-    const res = await runtimeTransport().request(`${getBase()}/api/assistant/stt`, {
-      method: "POST",
-      headers: authHeaders(),
-      body: form,
-      signal,
-    });
+    const res = await runtimeTransport().request(
+      `${getBase()}/api/assistant/stt`,
+      {
+        method: "POST",
+        headers: authHeaders(),
+        body: form,
+        signal,
+      },
+    );
     const text = await res.text();
     if (!res.ok) throw refused(res.status, text);
     return text ? (JSON.parse(text) as { text: string }) : { text: "" };
@@ -1362,12 +1522,15 @@ export const api = {
    * `status: 404` when unconfigured, so the caller falls back.
    */
   assistantTts: async (text: string, signal?: AbortSignal): Promise<Blob> => {
-    const res = await runtimeTransport().request(`${getBase()}/api/assistant/tts`, {
-      method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ text }),
-      signal,
-    });
+    const res = await runtimeTransport().request(
+      `${getBase()}/api/assistant/tts`,
+      {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ text }),
+        signal,
+      },
+    );
     if (!res.ok) throw refused(res.status, await res.text());
     return res.blob();
   },
@@ -1381,12 +1544,15 @@ export const api = {
   clientLog: async (
     events: { t: number; event: string; fields: Record<string, unknown> }[],
   ): Promise<void> => {
-    const res = await runtimeTransport().request(`${getBase()}/api/client-log`, {
-      method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ events }),
-      keepalive: true,
-    });
+    const res = await runtimeTransport().request(
+      `${getBase()}/api/client-log`,
+      {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ events }),
+        keepalive: true,
+      },
+    );
     if (!res.ok) throw refused(res.status, await res.text());
   },
 
@@ -1395,11 +1561,14 @@ export const api = {
    * sizes and timings only, stored per session on the engine and capped.
    */
   clientDiag: async (upload: unknown): Promise<void> => {
-    const res = await runtimeTransport().request(`${getBase()}/api/client-diag`, {
-      method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify(upload),
-    });
+    const res = await runtimeTransport().request(
+      `${getBase()}/api/client-diag`,
+      {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(upload),
+      },
+    );
     if (!res.ok) throw refused(res.status, await res.text());
   },
 
@@ -1536,8 +1705,7 @@ export type AssistantReasonPreview = AssistantVogtWriteAction;
  * thing.
  */
 export type AssistantPendingAction =
-  | AssistantSendInputAction
-  | AssistantVogtWriteAction;
+  AssistantSendInputAction | AssistantVogtWriteAction;
 
 export interface AssistantReply {
   reply: string | null;
@@ -1633,12 +1801,7 @@ export interface GuiProc {
 }
 
 export type GitStatusKind =
-  | "untracked"
-  | "modified"
-  | "staged"
-  | "conflicted"
-  | "renamed"
-  | "deleted";
+  "untracked" | "modified" | "staged" | "conflicted" | "renamed" | "deleted";
 
 export interface GitStatusEntry {
   path: string;
@@ -1732,13 +1895,16 @@ export function subscribeEvents(
         if (res.status === 401) {
           // Re-check, and publish only if that check also returns 401.
           // Publishing the stream's own status would sign out immediately.
-          void import("./authRecheck").then(async ({ resolveAuthRejection }) => {
-            const confirmed = await resolveAuthRejection(
-              { status: 401, detail: "the event stream was refused" },
-              { fromStream: true },
-            );
-            if (confirmed) reportAuthResponse(confirmed.status, confirmed.detail, true);
-          });
+          void import("./authRecheck").then(
+            async ({ resolveAuthRejection }) => {
+              const confirmed = await resolveAuthRejection(
+                { status: 401, detail: "the event stream was refused" },
+                { fromStream: true },
+              );
+              if (confirmed)
+                reportAuthResponse(confirmed.status, confirmed.detail, true);
+            },
+          );
         } else if (!res.ok) {
           reportAuthResponse(res.status, "the event stream was refused");
         }
@@ -1801,34 +1967,37 @@ export function subscribeEvents(
 export function openAttach(id: string, resumeFrom?: number): RuntimeSocket {
   const base = getBase() || `${location.protocol}//${location.host}`;
   const wsBase = base.replace(/^http/, "ws");
-  const ws = runtimeTransport().openSocket(`${wsBase}/api/sessions/${id}/attach`);
+  const ws = runtimeTransport().openSocket(
+    `${wsBase}/api/sessions/${id}/attach`,
+  );
   ws.binaryType = "arraybuffer";
   const tok = getToken();
   ws.addEventListener(
     "open",
     () => {
-      ws.send(JSON.stringify({
-        type: "auth",
-        token: tok,
-        // The tail budget is sent on EVERY attach, warm or cold (F1). It bounds
-        // the server's reply on all three paths: a cold snapshot, a warm delta
-        // whose cursor aged out of the ring, and a warm delta that is simply
-        // larger than the budget — all capped to a ground-state tail the same
-        // size the cache-restore path enforces, so no attach ever ships and
-        // replays the whole scrollback ring. A warm delta that fits the budget
-        // is still returned byte-exact (reset:false).
-        snapshot_tail_bytes: REPLAY_TAIL_MAX_BYTES,
-        ...(resumeFrom === undefined ? {} : { resume_from: resumeFrom }),
-        // WI-4950: with the perf trace on, ask for the engine send time of each
-        // output frame so the trace can split network from client delay.
-        ...(traceEnabled() ? { stamps: true } : {}),
-      }));
+      ws.send(
+        JSON.stringify({
+          type: "auth",
+          token: tok,
+          // The tail budget is sent on EVERY attach, warm or cold (F1). It bounds
+          // the server's reply on all three paths: a cold snapshot, a warm delta
+          // whose cursor aged out of the ring, and a warm delta that is simply
+          // larger than the budget — all capped to a ground-state tail the same
+          // size the cache-restore path enforces, so no attach ever ships and
+          // replays the whole scrollback ring. A warm delta that fits the budget
+          // is still returned byte-exact (reset:false).
+          snapshot_tail_bytes: REPLAY_TAIL_MAX_BYTES,
+          ...(resumeFrom === undefined ? {} : { resume_from: resumeFrom }),
+          // WI-4950: with the perf trace on, ask for the engine send time of each
+          // output frame so the trace can split network from client delay.
+          ...(traceEnabled() ? { stamps: true } : {}),
+        }),
+      );
     },
     { once: true },
   );
   return ws;
 }
-
 
 // ── Quick chats (WI-1097) ───────────────────────────────────────────────────
 
@@ -1913,17 +2082,30 @@ export type ChatEvent =
 const chatPath = (id: string) => `/api/chats/${encodeURIComponent(id)}`;
 
 export const chatApi = {
-  list: (opts: { q?: string; archived?: "true" | "false" | "all" } = {}, signal?: AbortSignal) => {
+  list: (
+    opts: { q?: string; archived?: "true" | "false" | "all" } = {},
+    signal?: AbortSignal,
+  ) => {
     const query = new URLSearchParams({ archived: opts.archived ?? "false" });
     if (opts.q?.trim()) query.set("q", opts.q.trim());
     return req<ChatSummary[]>("GET", `/api/chats?${query}`, undefined, signal);
   },
   get: (id: string, signal?: AbortSignal) =>
     req<ChatDetail>("GET", chatPath(id), undefined, signal, "detail"),
-  create: (body: { model?: string | null; message?: string; title?: string; work_item?: string }) =>
-    req<ChatSendResult>("POST", "/api/chats", body, undefined, "long"),
+  create: (body: {
+    model?: string | null;
+    message?: string;
+    title?: string;
+    work_item?: string;
+  }) => req<ChatSendResult>("POST", "/api/chats", body, undefined, "long"),
   send: (id: string, text: string) =>
-    req<ChatSendResult>("POST", `${chatPath(id)}/messages`, { text }, undefined, "long"),
+    req<ChatSendResult>(
+      "POST",
+      `${chatPath(id)}/messages`,
+      { text },
+      undefined,
+      "long",
+    ),
   decide: (id: string, approvalId: string, allow: boolean, message?: string) =>
     req<ChatApproval>(
       "POST",
@@ -1932,7 +2114,8 @@ export const chatApi = {
     ),
   setModel: (id: string, model: string) =>
     req<ChatSummary>("POST", `${chatPath(id)}/model`, { model }),
-  interrupt: (id: string) => req<ChatSummary>("POST", `${chatPath(id)}/interrupt`, {}),
+  interrupt: (id: string) =>
+    req<ChatSummary>("POST", `${chatPath(id)}/interrupt`, {}),
   archive: (id: string, archived: boolean) =>
     req<ChatSummary>("POST", `${chatPath(id)}/archive`, { archived }),
   promote: (id: string, body: { cwd?: string; name?: string } = {}) =>
@@ -1960,12 +2143,16 @@ export function subscribeChat(
   const controller = new AbortController();
   (async () => {
     try {
-      const res = await runtimeTransport().request(`${getBase()}${chatPath(id)}/events`, {
-        headers: authHeaders({ Accept: "text/event-stream" }),
-        signal: controller.signal,
-      });
+      const res = await runtimeTransport().request(
+        `${getBase()}${chatPath(id)}/events`,
+        {
+          headers: authHeaders({ Accept: "text/event-stream" }),
+          signal: controller.signal,
+        },
+      );
       if (!res.ok || !res.body) {
-        if (!res.ok) reportAuthResponse(res.status, "the chat stream was refused");
+        if (!res.ok)
+          reportAuthResponse(res.status, "the chat stream was refused");
         throw new Error(`chat stream failed: ${res.status}`);
       }
       const reader = res.body.getReader();
