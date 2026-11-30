@@ -7,7 +7,7 @@ use crate::{
     session_tailnet::{self, HttpTailnetMinter, TailnetKey, TailnetMinter},
 };
 use k8s_openapi::api::core::v1::{
-    Affinity, Capabilities, ConfigMapEnvSource, ConfigMapVolumeSource, Container,
+    Affinity, AppArmorProfile, Capabilities, ConfigMapEnvSource, ConfigMapVolumeSource, Container,
     EmptyDirVolumeSource, EnvFromSource, EnvVar, EnvVarSource, HostPathVolumeSource, NodeAffinity,
     NodeSelector, NodeSelectorRequirement, NodeSelectorTerm, PersistentVolumeClaimVolumeSource,
     Pod, PodSecurityContext, PodSpec, PreferredSchedulingTerm, ResourceRequirements,
@@ -1738,6 +1738,29 @@ pub fn agent_seccomp_profile(template: &SessionTemplate) -> Option<SeccompProfil
         })
 }
 
+/// The node-local AppArmor profile agy's agent container runs under
+/// (WI-4980). Ops loads it on every node: it is the cri-containerd default
+/// profile plus the `userns,` rule, which Ubuntu's
+/// `kernel.apparmor_restrict_unprivileged_userns=1` otherwise denies, so
+/// agy's sandbox can write `uid_map`. A pod naming it fails to start on a
+/// node where it is not loaded.
+pub const AGY_APPARMOR_PROFILE: &str = "vogt-agy-userns";
+
+/// The agent container's own AppArmor profile: [`AGY_APPARMOR_PROFILE`] for
+/// a template tagged `agy`, otherwise `None`, which leaves the runtime
+/// default in force. Only the agent container is relaxed; the pod level,
+/// init and sidecar containers are unchanged.
+pub fn agent_apparmor_profile(template: &SessionTemplate) -> Option<AppArmorProfile> {
+    template
+        .tags
+        .iter()
+        .any(|tag| tag == "agy")
+        .then(|| AppArmorProfile {
+            type_: "Localhost".into(),
+            localhost_profile: Some(AGY_APPARMOR_PROFILE.into()),
+        })
+}
+
 /// The key names inside a tier pod's per-session identity Secret.
 const TIER_SECRET_CLIENT_ID_KEY: &str = "client-id";
 const TIER_SECRET_CLIENT_SECRET_KEY: &str = "client-secret";
@@ -2610,6 +2633,7 @@ pub fn pod_template(
                         ..Default::default()
                     }),
                     seccomp_profile: agent_seccomp_profile(template),
+                    app_armor_profile: agent_apparmor_profile(template),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -4254,6 +4278,17 @@ mod tests {
         );
         assert_eq!(agent.capabilities.as_ref().unwrap().add, None);
         assert_eq!(agent.privileged, None);
+        let apparmor = agent.app_armor_profile.as_ref().unwrap();
+        assert_eq!(apparmor.type_, "Localhost");
+        assert_eq!(
+            apparmor.localhost_profile.as_deref(),
+            Some(AGY_APPARMOR_PROFILE)
+        );
+        // The pod level carries no AppArmor profile.
+        assert_eq!(
+            spec.security_context.as_ref().unwrap().app_armor_profile,
+            None
+        );
         for c in spec
             .containers
             .iter()
@@ -4269,6 +4304,21 @@ mod tests {
                 c.name
             );
         }
+        for c in spec
+            .containers
+            .iter()
+            .skip(1)
+            .chain(spec.init_containers.iter().flatten())
+        {
+            assert!(
+                c.security_context
+                    .as_ref()
+                    .and_then(|s| s.app_armor_profile.as_ref())
+                    .is_none(),
+                "{} must not get the agy AppArmor profile",
+                c.name
+            );
+        }
 
         template.tags = vec!["agent".into(), "claude".into()];
         let other = build(&template);
@@ -4277,6 +4327,7 @@ mod tests {
             .as_ref()
             .unwrap();
         assert!(other.seccomp_profile.is_none());
+        assert!(other.app_armor_profile.is_none());
     }
 
     #[test]
@@ -4371,6 +4422,7 @@ mod tests {
         assert_eq!(security.allow_privilege_escalation, Some(false));
         // Not an agy template: the pod-level RuntimeDefault applies.
         assert_eq!(security.seccomp_profile, None);
+        assert_eq!(security.app_armor_profile, None);
         assert_eq!(
             security
                 .capabilities
