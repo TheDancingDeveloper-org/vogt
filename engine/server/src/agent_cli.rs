@@ -488,18 +488,13 @@ pub fn launch_with_codex(
     Ok(Launch { command, env })
 }
 
-/// The environment every agy session starts with (WI-4933 spike, WI-4965).
-/// The updater must be off with `"true"`: `"1"` still spawned it. The token
-/// lives in a file in the profile, not a keyring the pod does not have.
-pub const AGY_ENV: &[(&str, &str)] = &[
-    ("AGY_CLI_DISABLE_AUTO_UPDATE", "true"),
-    ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1"),
-];
+/// The environment every agy session starts with; one definition, shared
+/// with the pod's launch (WI-4981).
+pub use vogt_session_agent::AGY_ENV;
 
-/// agy's arguments after the binary (WI-4965): `--model`, `--effort`, the
-/// posture as `--mode`, and the first prompt as `-i` (interactive with an
-/// initial prompt). `bypass` is refused: agy's
-/// `--dangerously-skip-permissions` is never passed by the engine.
+/// agy's arguments after the binary (WI-4965), from the builder the pod's
+/// session agent also uses (WI-4981). `bypass` is refused: the engine never
+/// passes agy `--dangerously-skip-permissions`.
 pub fn agy_args(
     model: Option<&str>,
     effort: Option<&str>,
@@ -507,40 +502,8 @@ pub fn agy_args(
     resume: Option<&str>,
     prompt: Option<String>,
 ) -> Result<Vec<String>> {
-    let mut args = Vec::new();
-    // `-r <id>` resumes the conversation: agy mints its own id, so resume is
-    // the only way one is named at launch (WI-4966).
-    if let Some(id) = resume {
-        args.extend(["-r".to_string(), id.to_string()]);
-    }
-    if let Some(model) = model {
-        args.extend(["--model".to_string(), model.to_string()]);
-    }
-    if let Some(effort) = effort {
-        args.extend(["--effort".to_string(), effort.to_string()]);
-    }
-    match permission_mode.map(str::trim).filter(|m| !m.is_empty()) {
-        None | Some("default") => {}
-        Some("accept-edits") | Some("accept_edits") => {
-            args.extend(["--mode".to_string(), "accept-edits".to_string()]);
-        }
-        Some("bypass") => {
-            return Err(ApiError::BadRequest(
-                "agy sessions do not take the bypass posture: the engine never \
-                 passes agy --dangerously-skip-permissions"
-                    .into(),
-            ));
-        }
-        Some(other) => {
-            return Err(ApiError::BadRequest(format!(
-                "permission_mode {other:?} is not one of default, accept-edits, bypass"
-            )));
-        }
-    }
-    if let Some(prompt) = prompt {
-        args.extend(["-i".to_string(), prompt]);
-    }
-    Ok(args)
+    vogt_session_agent::agy_args(model, effort, permission_mode, resume, prompt)
+        .map_err(ApiError::BadRequest)
 }
 
 /// The agent CLI a command runs (`claude`, `codex`, `opencode`, `agy`), when it is

@@ -365,6 +365,24 @@ out=$(run_case "$tmp/no-creds-oc" VOGT_CLI=opencode BUNDLE_JSON='{}' 2>&1) || fa
 grep -q 'no opencode login' <<<"$out" || fail "opencode signed-out warning missing: $out"
 grep -q 'agent:' <<<"$out" || fail "opencode agent did not start without credentials"
 
+# WI-4981: agy is admitted, an unknown CLI is still refused, and an agy pod's
+# HOME is seeded past agy's first-run dialogs; other keys are kept and a
+# second boot adds no duplicate trust entry.
+out=$(run_case "$tmp/agy" VOGT_CLI=agy BUNDLE_JSON='{}' 2>&1) || fail "agy pod: $out"
+grep -q 'agent:' <<<"$out" || fail "agy agent did not start: $out"
+grep -q 'agy posture: first-run dialogs pre-answered' <<<"$out" || fail "agy posture missing: $out"
+grep -qx 'install-policy-agy' "$tmp/agy/vogt-policy-hook.calls" || fail "agy policy hook not installed"
+agy_state="$tmp/agy/home/.gemini/antigravity-cli"
+jq -e '.onboardingComplete == true and .consumerOnboardingComplete == true' "$agy_state/cache/onboarding.json" >/dev/null || fail "agy onboarding not seeded"
+jq -e --arg w "$tmp/agy/work" '.trustedWorkspaces == [$w]' "$agy_state/settings.json" >/dev/null || fail "agy cwd not trusted"
+[[ $(stat -c %a "$agy_state/settings.json") == 600 ]] || fail "agy settings mode"
+printf '{"theme":"dark","trustedWorkspaces":["/other"]}' >"$agy_state/settings.json"
+run_case "$tmp/agy" VOGT_CLI=agy BUNDLE_JSON='{}' >/dev/null 2>&1 || fail "agy second boot"
+run_case "$tmp/agy" VOGT_CLI=agy BUNDLE_JSON='{}' >/dev/null 2>&1 || fail "agy third boot"
+jq -e --arg w "$tmp/agy/work" '.theme == "dark" and .trustedWorkspaces == ["/other", $w]' "$agy_state/settings.json" >/dev/null || fail "agy settings not merged: $(cat "$agy_state/settings.json")"
+if out=$(run_case "$tmp/badcli" VOGT_CLI=gemini 2>&1); then fail "unknown CLI accepted"; fi
+grep -q 'VOGT_CLI must be claude, codex, opencode or agy' <<<"$out" || fail "unknown CLI reason: $out"
+
 # Force-tracked files can be ignored by the checkout's .gitignore. The git
 # view must still include them in both the parent and tip commits.
 run_case "$tmp/ignored" DIFF_IGNORED=1 >/dev/null 2>&1 || fail "ignored-file path"
