@@ -379,7 +379,7 @@ grep -q 'agy posture: first-run dialogs pre-answered' <<<"$out" || fail "agy pos
 grep -qx 'install-policy-agy' "$tmp/agy/vogt-policy-hook.calls" || fail "agy policy hook not installed"
 agy_state="$tmp/agy/home/.gemini/antigravity-cli"
 jq -e '.onboardingComplete == true and .consumerOnboardingComplete == true' "$agy_state/cache/onboarding.json" >/dev/null || fail "agy onboarding not seeded"
-jq -e --arg w "$tmp/agy/work" '.trustedWorkspaces == [$w]' "$agy_state/settings.json" >/dev/null || fail "agy cwd not trusted"
+jq -e --arg w "$tmp/agy/work" '.trustedWorkspaces == [$w] and has("permissions") == false' "$agy_state/settings.json" >/dev/null || fail "agy cwd not trusted, or rules without MCP servers"
 [[ $(stat -c %a "$agy_state/settings.json") == 600 ]] || fail "agy settings mode"
 printf '{"theme":"dark","trustedWorkspaces":["/other"]}' >"$agy_state/settings.json"
 run_case "$tmp/agy" VOGT_CLI=agy BUNDLE_JSON='{}' >/dev/null 2>&1 || fail "agy second boot"
@@ -413,6 +413,16 @@ grep -q 'agy MCP servers left out (no bearer): nokey' <<<"$out" || fail "agy dro
 ! grep -q 'secret-val' <<<"$out" || fail "a token reached the log"
 ! grep -q 'secret-val' "$tmp/agymcp/argv.log" "$tmp/agymcp/agent-auth.calls" || fail "a token reached argv"
 grep -qx 'fetch CADASTRE_TOKEN' "$tmp/agymcp/agent-auth.calls" || fail "cadastre bearer not fetched"
+# WI-4965: only the engine's servers written above are pre-allowed, one
+# mcp(<server>/*) rule each; the user's own server, a dropped one and any
+# command/file rule are not, and existing rules are kept without duplicates.
+ast="$tmp/agymcp/home/.gemini/antigravity-cli/settings.json"
+jq -e '.permissions.allow == ["mcp(cadastre/*)", "mcp(extra/*)", "mcp(vogt/*)"]' "$ast" >/dev/null || fail "agy mcp allow: $(jq -c . "$ast")"
+grep -q 'agy posture: MCP tools pre-allowed for cadastre,extra,vogt' <<<"$out" || fail "agy allow posture: $out"
+jq '.permissions = {allow: ["command(git status)", "mcp(vogt/*)"], deny: ["mcp(extra/x)"]}' "$ast" >"$ast.t" && mv "$ast.t" "$ast"
+run_case "$tmp/agymcp" VOGT_CLI=agy BUNDLE_JSON='{}' MCP_CONFIG="$AGY_MCP" VOGT_HTTP_TOKEN=vogt-secret-val \
+  PATH="$tmp/agymcp/shim:$tmp/agymcp/bin:/usr/bin:/bin" >/dev/null 2>&1 || fail "agy mcp second boot"
+jq -e '.permissions == {allow: ["command(git status)", "mcp(vogt/*)", "mcp(cadastre/*)", "mcp(extra/*)"], deny: ["mcp(extra/x)"]}' "$ast" >/dev/null || fail "agy allow merge: $(jq -c . "$ast")"
 ! grep -q 'fetch VOGT_HTTP_TOKEN' "$tmp/agymcp/agent-auth.calls" || fail "a held bearer was fetched again"
 
 if out=$(run_case "$tmp/badcli" VOGT_CLI=gemini 2>&1); then fail "unknown CLI accepted"; fi

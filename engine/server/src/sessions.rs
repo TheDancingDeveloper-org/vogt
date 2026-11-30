@@ -3273,7 +3273,13 @@ impl SessionRegistry {
                 .cwd
                 .clone()
                 .unwrap_or_else(|| self.cfg.default_cwd.to_string_lossy().into_owned());
-            crate::agy_config::prepare(spec.env.as_deref().unwrap_or_default(), &cwd);
+            // The engine's MCP servers (vogt, cadastre and the project's
+            // mcp_extra) are pre-allowed where agy registers them.
+            crate::agy_config::prepare(
+                spec.env.as_deref().unwrap_or_default(),
+                &cwd,
+                &crate::mcp_set::worker_names(&mcp_extra),
+            );
         }
         // agy mints its own conversation id, so a fresh agy session is found
         // in agy's `cache/last_conversations.json` once it has started
