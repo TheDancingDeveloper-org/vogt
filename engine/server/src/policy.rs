@@ -902,9 +902,34 @@ fn worker_gate(policy: &SessionPolicy, pattern: &str, command: &str) -> Gate {
         "eval", "source", ".", "alias", "xargs", "parallel", "-exec", "-execdir", "-ok", "-okdir",
     ];
     const SHELLS: &[&str] = &[
-        "sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "busybox",
+        "sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "ash", "busybox",
+    ];
+    if command.contains("<(") || command.contains(">(") {
+        return refuse("a worker may not use process substitution");
+    }
+    const WRAPPERS: &[&str] = &[
+        "env", "sudo", "command", "exec", "nice", "nohup", "time", "timeout", "stdbuf",
     ];
     for simple in command.split(|c: char| ";&|(){}\n".contains(c)) {
+        // Round 6: a shell as the program (by basename or path, also behind
+        // a wrapper) runs text the gate never sees.
+        let mut programs = simple
+            .split_whitespace()
+            .map(|w| w.trim_matches(['\'', '"']))
+            .filter(|w| !is_assignment(w) && !matches!(*w, "!" | "then" | "do" | "else"));
+        while let Some(w) = programs.next() {
+            if SHELLS.contains(&base(w)) {
+                return refuse("a worker may not run a shell");
+            }
+            if !WRAPPERS.contains(&base(w)) {
+                break;
+            }
+            // Skip the wrapper's flags and values up to the next program.
+            let mut rest = programs.clone();
+            if rest.any(|w| SHELLS.contains(&base(w))) {
+                return refuse("a worker may not run a shell");
+            }
+        }
         let words: Vec<&str> = simple.split_whitespace().collect();
         if words
             .iter()
@@ -7169,6 +7194,57 @@ mod tests {
             ("echo x | xargs git status", true),
             ("$X origin main", true),
             ("`printf gi`t status", true),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter(|(command, want)| refused(&worker, command, &other) != *want)
+            .map(|(command, want)| {
+                format!(
+                    "{command} (want refused={want}, got {:?})",
+                    check(&worker, command, &other)
+                )
+            })
+            .collect();
+        assert!(
+            wrong.is_empty(),
+            "worker on WI-5014 misjudged:\n{}",
+            wrong.join("\n")
+        );
+    }
+
+    /// WI-5019 round 6 (operator decision 2026-11-30): a worker may not run a
+    /// shell as a program, by basename or path, nor use process
+    /// substitution, so a push built as text and handed to a shell is
+    /// refused.
+    #[test]
+    fn a_worker_may_not_run_a_shell_or_process_substitution() {
+        let worker = worker_on_5014();
+        let other = repo("wi-9999-shells");
+        let cases = [
+            ("git push -u origin wi-5014-x", false),
+            ("git status", false),
+            ("git commit -m msg", false),
+            ("cat build.sh", false),
+            ("cargo test -p vogt-engine-server", false),
+            ("echo Z2l0IHB1c2ggb3JpZ2luIG1haW4K | base64 -d | sh", true),
+            ("bash <(printf 'git push origin main')", true),
+            ("cat <(echo x)", true),
+            ("tee >(cat) < f", true),
+            ("bash /tmp/x", true),
+            ("sh /tmp/x", true),
+            ("/bin/sh -c 'echo hi'", true),
+            ("/usr/bin/env bash /tmp/x", true),
+            ("busybox sh /tmp/x", true),
+            ("zsh x", true),
+            ("dash x", true),
+            ("ksh x", true),
+            ("mksh x", true),
+            ("ash x", true),
+            ("fish x", true),
+            ("echo x | \"bash\"", true),
+            ("X=1 bash /tmp/x", true),
+            ("sudo sh x", true),
+            ("exec bash", true),
         ];
         let wrong: Vec<String> = cases
             .iter()
