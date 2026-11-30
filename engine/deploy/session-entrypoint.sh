@@ -502,9 +502,10 @@ if [ "$VOGT_CLI" = agy ]; then
   # The policy hook's agy adapter (WI-4967), in ~/.gemini/config/hooks.json.
   # WI-4965 (batch 244 B2): the shell posture below (sandbox off, command(*))
   # is safe only while that hook gates every command, so it fails closed. It is
-  # written only once the hook is confirmed: hooks.json names it, its binary is
-  # executable, and a dry run on an unreadable payload answers "deny" (the
-  # adapter's fail-closed path, which asks the engine nothing). Otherwise agy
+  # written only once the hook is confirmed: hooks.json names it, and actually
+  # running it on an unreadable payload answers "deny" (the adapter's
+  # fail-closed path, which asks the engine nothing). The run is the check, not
+  # `-x`: as root `-x` is true for any execute bit, so it proves nothing. Otherwise agy
   # keeps its defaults (sandbox on, no shell pre-allow) and a WARNING says why.
   agy_hook_ok=false agy_hook_why="vogt-policy-hook is not installed in the image"
   if command -v vogt-policy-hook >/dev/null 2>&1; then
@@ -512,8 +513,8 @@ if [ "$VOGT_CLI" = agy ]; then
     if ! vogt-policy-hook install-policy-agy; then agy_hook_why="install-policy-agy failed"
     elif ! agy_hook_cmd=$(jq -er '."vogt-policy".PreToolUse[]? | select(.matcher == "*") | .hooks[]? | select(.type == "command") | .command | strings' "$agy_hooks" 2>/dev/null | head -n1) ||
          [ -z "$agy_hook_cmd" ]; then agy_hook_why="$agy_hooks has no vogt-policy PreToolUse entry"
-    elif [ "${agy_hook_cmd##* }" != agy ] || [ ! -f "${agy_hook_cmd% agy}" ] || [ ! -x "${agy_hook_cmd% agy}" ]; then
-      agy_hook_why="the hook command in $agy_hooks is not an executable agy adapter"
+    elif [ "${agy_hook_cmd##* }" != agy ] || [ ! -f "${agy_hook_cmd% agy}" ]; then
+      agy_hook_why="the hook command in $agy_hooks is not an agy adapter file"
     elif ! agy_probe=$(printf '{}' | "${agy_hook_cmd% agy}" agy 2>/dev/null) ||
          [ "$(printf '%s' "$agy_probe" | jq -r '.decision // empty' 2>/dev/null)" != deny ]; then
       agy_hook_why="the hook's dry run did not deny an unreadable payload"
