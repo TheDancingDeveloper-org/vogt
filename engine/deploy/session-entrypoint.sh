@@ -510,6 +510,7 @@ if [ "$VOGT_CLI" = agy ]; then
   # ~/.gemini/config/mcp_config.json, never into argv or the log. A server
   # whose bearer can't be had is left out; servers the engine does not own
   # are kept.
+  agy_mcp_names='[]'
   if jq -e '.mcp_config.mcpServers | type == "object"' "$response" >/dev/null 2>&1; then
     agy_cfg="$HOME/.gemini/config"; mkdir -p "$agy_cfg"; chmod 700 "$agy_cfg"
     jq '.mcp_config' "$response" >"$tmp_dir/agy-mcp.in"
@@ -538,6 +539,7 @@ if [ "$VOGT_CLI" = agy ]; then
     if [ -n "$agy_mcp" ] && printf '%s' "$agy_mcp" | jq '.config' >"$agy_cfg/mcp_config.json.vogt-new" &&
        chmod 600 "$agy_cfg/mcp_config.json.vogt-new" && mv "$agy_cfg/mcp_config.json.vogt-new" "$agy_cfg/mcp_config.json"; then
       printf 'session-entrypoint: agy posture: mcp-config %s\n' "$(printf '%s' "$agy_mcp" | jq -r '.names | join(",")')" >&2
+      agy_mcp_names=$(printf '%s' "$agy_mcp" | jq -c '.names') || agy_mcp_names='[]'
       dropped=$(printf '%s' "$agy_mcp" | jq -r '.dropped | join(",")')
       [ -z "$dropped" ] || printf 'session-entrypoint: agy MCP servers left out (no bearer): %s\n' "$dropped" >&2
     else
@@ -577,11 +579,22 @@ if [ "$VOGT_CLI" = agy ]; then
     mkdir -p "$(dirname "$1")" 2>/dev/null || return 1
     if [ -s "$1" ]; then jq -e 'type == "object"' "$1" >/dev/null 2>&1 || return 0; cp "$1" "$tmp_dir/agy.in"
     else printf '{}' >"$tmp_dir/agy.in"; fi
-    jq --arg cwd "$work_dir" "$2" "$tmp_dir/agy.in" >"$1.vogt-new" && chmod 600 "$1.vogt-new" && mv "$1.vogt-new" "$1"
+    jq --arg cwd "$work_dir" --argjson mcp "$agy_mcp_names" "$2" "$tmp_dir/agy.in" >"$1.vogt-new" && chmod 600 "$1.vogt-new" && mv "$1.vogt-new" "$1"
   }
-  # shellcheck disable=SC2016 # $cwd is jq's, bound by --arg
-  if agy_seed "$agy_state/cache/onboarding.json" '.onboardingComplete = true | .consumerOnboardingComplete = true'      && agy_seed "$agy_state/settings.json" 'if (.trustedWorkspaces // [] | type) != "array" then . elif (.trustedWorkspaces // [] | index($cwd)) then . else .trustedWorkspaces = ((.trustedWorkspaces // []) + [$cwd]) end'; then
+  # WI-4965: in auto mode agy still asks "Allow calling this tool?" for every
+  # MCP tool, which would stop a driven worker at its first report. Only the
+  # engine's own servers written above (vogt, cadastre, mcp_extra) are
+  # pre-allowed, one `mcp(<server>/*)` rule each in settings.json's
+  # permissions.allow (agy's own rule syntax; it ships mcp(chrome-devtools/*)).
+  # No command, file or URL rule is added and permissions are never skipped.
+  # shellcheck disable=SC2016 # $cwd and $mcp are jq's, bound by --arg/--argjson
+  if agy_seed "$agy_state/cache/onboarding.json" '.onboardingComplete = true | .consumerOnboardingComplete = true'      && agy_seed "$agy_state/settings.json" '
+       (if (.trustedWorkspaces // [] | type) != "array" then . elif (.trustedWorkspaces // [] | index($cwd)) then . else .trustedWorkspaces = ((.trustedWorkspaces // []) + [$cwd]) end)
+       | ([$mcp[] | "mcp(\(.)/*)"]) as $rules
+       | if ($rules | length) == 0 or (.permissions // {} | type) != "object" or (.permissions.allow // [] | type) != "array" then .
+         else .permissions.allow = ((.permissions.allow // []) + ($rules - (.permissions.allow // []))) end'; then
     printf 'session-entrypoint: agy posture: first-run dialogs pre-answered for %s\n' "$work_dir" >&2
+    [ "$agy_mcp_names" = '[]' ] || printf 'session-entrypoint: agy posture: MCP tools pre-allowed for %s\n' "$(printf '%s' "$agy_mcp_names" | jq -r 'join(",")')" >&2
   else
     printf 'session-entrypoint: could not pre-answer agy first-run dialogs; it may ask\n' >&2
   fi
