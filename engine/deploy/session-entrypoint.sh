@@ -12,7 +12,7 @@ say() { printf 'session-entrypoint: step %s\n' "$1" >&2; }
 need() { eval "value=\${$1:-}"; [ -n "$value" ] || fail "required environment variable $1 is not set"; }
 need VOGT_ENGINE_URL; need VOGT_SESSION_ID; need VOGT_BOOTSTRAP_TOKEN_FILE
 need VOGT_SOURCE_JSON; need VOGT_CLI
-case "$VOGT_CLI" in claude|codex|opencode) ;; *) fail 'VOGT_CLI must be claude, codex or opencode' ;; esac
+case "$VOGT_CLI" in claude|codex|opencode|agy) ;; *) fail 'VOGT_CLI must be claude, codex, opencode or agy' ;; esac
 # /cache is a per-pod emptyDir (WI-3242), so the directories the image creates
 # there are shadowed by it. Recreate the tool caches best-effort; each tool
 # would create its own anyway.
@@ -482,6 +482,31 @@ if jq -e '(.agent_env | type) == "object"' "$response" >/dev/null 2>&1; then
     [ -z "$already" ] || continue
     export "$name=$value"
   done <"$tmp_dir/agent-env.tsv"
+fi
+# WI-4981: agy asks, on a fresh profile, for its onboarding pages and then
+# whether to trust the folder; a driven pod would sit at those modals. Answer
+# them in the pod's own HOME as agy_config::prepare does for a host session:
+# onboarding complete, the session cwd in trustedWorkspaces. Every other key
+# is kept, a file that is not a JSON object is left alone, and the login token
+# is never touched. Best effort: agy starts either way.
+if [ "$VOGT_CLI" = agy ]; then
+  # The policy hook's agy adapter (WI-4967), in ~/.gemini/config/hooks.json.
+  if command -v vogt-policy-hook >/dev/null 2>&1; then
+    vogt-policy-hook install-policy-agy || printf 'session-entrypoint: could not add the agy policy hook; continuing\n' >&2
+  fi
+  agy_state="$HOME/.gemini/antigravity-cli"
+  agy_seed() { # file jq-filter
+    mkdir -p "$(dirname "$1")" 2>/dev/null || return 1
+    if [ -s "$1" ]; then jq -e 'type == "object"' "$1" >/dev/null 2>&1 || return 0; cp "$1" "$tmp_dir/agy.in"
+    else printf '{}' >"$tmp_dir/agy.in"; fi
+    jq --arg cwd "$work_dir" "$2" "$tmp_dir/agy.in" >"$1.vogt-new" && chmod 600 "$1.vogt-new" && mv "$1.vogt-new" "$1"
+  }
+  # shellcheck disable=SC2016 # $cwd is jq's, bound by --arg
+  if agy_seed "$agy_state/cache/onboarding.json" '.onboardingComplete = true | .consumerOnboardingComplete = true'      && agy_seed "$agy_state/settings.json" 'if (.trustedWorkspaces // [] | type) != "array" then . elif (.trustedWorkspaces // [] | index($cwd)) then . else .trustedWorkspaces = ((.trustedWorkspaces // []) + [$cwd]) end'; then
+    printf 'session-entrypoint: agy posture: first-run dialogs pre-answered for %s\n' "$work_dir" >&2
+  else
+    printf 'session-entrypoint: could not pre-answer agy first-run dialogs; it may ask\n' >&2
+  fi
 fi
 step=handoff; say handoff
 elapsed=$(( $(date +%s) - started_at )); printf 'session-entrypoint: boot completed in %ss\n' "$elapsed" >&2; printf 'vogt_session_boot_seconds %s\n' "$elapsed" >&2

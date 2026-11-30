@@ -2214,10 +2214,91 @@ pub fn command_line(config: &Config) -> Result<String, AgentError> {
             }
             Ok(line)
         }
+        "agy" => {
+            // The same builder the host launcher uses (WI-4981); the updater
+            // and token-storage settings come from `launch_env`. A resume
+            // names agy's own conversation id with `-r`; agy cannot be pinned.
+            let prompt = config
+                .claude
+                .brief
+                .as_deref()
+                .filter(|_| !config.resume)
+                .map(brief_instruction);
+            let args = agy_args(
+                config.model.as_deref(),
+                config.effort.as_deref(),
+                config.permission_mode.as_deref(),
+                conversation.filter(|_| config.resume),
+                prompt,
+            )
+            .map_err(AgentError::Pty)?;
+            let mut line = String::from("agy");
+            for arg in args {
+                line.push(' ');
+                line.push_str(&sh_quote(Path::new(&arg)));
+            }
+            Ok(line)
+        }
         _ => Err(AgentError::Pty(
-            "VOGT_CLI must be claude, codex or opencode".into(),
+            "VOGT_CLI must be claude, codex, opencode or agy".into(),
         )),
     }
+}
+
+/// The environment every agy session starts with (WI-4933 spike, WI-4965).
+/// The updater must be off with `"true"`: `"1"` still spawned it. The token
+/// lives in a file in the profile, not a keyring the pod does not have.
+pub const AGY_ENV: &[(&str, &str)] = &[
+    ("AGY_CLI_DISABLE_AUTO_UPDATE", "true"),
+    ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1"),
+];
+
+/// agy's arguments after the binary (WI-4965): `--model`, `--effort`, the
+/// posture as `--mode`, and the first prompt as `-i` (interactive with an
+/// initial prompt). `bypass` is refused: agy's
+/// `--dangerously-skip-permissions` is never passed. The host launcher
+/// (`agent_cli::launch`) and the pod's `command_line` both call this.
+pub fn agy_args(
+    model: Option<&str>,
+    effort: Option<&str>,
+    permission_mode: Option<&str>,
+    resume: Option<&str>,
+    prompt: Option<String>,
+) -> Result<Vec<String>, String> {
+    let mut args = Vec::new();
+    // `-r <id>` resumes the conversation: agy mints its own id, so resume is
+    // the only way one is named at launch (WI-4966).
+    if let Some(id) = resume {
+        args.extend(["-r".to_string(), id.to_string()]);
+    }
+    if let Some(model) = model {
+        args.extend(["--model".to_string(), model.to_string()]);
+    }
+    if let Some(effort) = effort {
+        args.extend(["--effort".to_string(), effort.to_string()]);
+    }
+    match permission_mode.map(str::trim).filter(|m| !m.is_empty()) {
+        None | Some("default") => {}
+        Some("accept-edits") | Some("accept_edits") => {
+            args.extend(["--mode".to_string(), "accept-edits".to_string()]);
+        }
+        Some("bypass") => {
+            return Err(
+                "agy sessions do not take the bypass posture: the engine never \
+                 passes agy --dangerously-skip-permissions"
+                    .into(),
+            );
+        }
+        Some(other) => {
+            return Err(format!(
+                "permission_mode {other:?} is not one of default, accept-edits, bypass"
+            ));
+        }
+    }
+    if let Some(prompt) = prompt {
+        args.extend(["-i".to_string(), prompt]);
+    }
+    Ok(args)
 }
 
 /// Read bearer environment references from an engine-owned JSON MCP config.
@@ -2292,6 +2373,7 @@ fn read_opencode_provider_envs(path: &Path) -> Vec<String> {
 pub fn launch_env(config: &Config) -> Vec<(&'static str, &'static str)> {
     match (config.command.as_ref(), config.cli.as_str()) {
         (None, "claude") => vec![("DISABLE_AUTOUPDATER", "1")],
+        (None, "agy") => AGY_ENV.to_vec(),
         _ => Vec::new(),
     }
 }
@@ -4325,6 +4407,41 @@ mod tests {
             ]
         );
         config.cli = "nope".into();
+        assert!(command_line(&config).is_err());
+    }
+
+    /// WI-4981: an agy pod launches with the host's agy arguments, its
+    /// updater off and file token storage, and never the bypass flag.
+    #[test]
+    fn agy_launches_in_a_pod_with_the_host_args_and_never_bypasses() {
+        let mut config = claude_config(ClaudeLaunch::default(), false);
+        config.cli = "agy".into();
+        config.claude.brief = None;
+        config.conversation_id = None;
+        assert_eq!(command_line(&config).unwrap(), "agy");
+        assert_eq!(
+            launch_env(&config),
+            [
+                ("AGY_CLI_DISABLE_AUTO_UPDATE", "true"),
+                ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1"),
+            ]
+        );
+        config.model = Some("gemini-3-pro".into());
+        config.permission_mode = Some("accept-edits".into());
+        config.claude.brief = Some(PathBuf::from("/work/.vogt/brief.md"));
+        let argv = argv_of_cli("agy", &command_line(&config).unwrap());
+        assert_eq!(
+            argv[..4],
+            ["--model", "gemini-3-pro", "--mode", "accept-edits"]
+        );
+        assert_eq!(argv[4], "-i");
+        assert!(argv[5].contains("/work/.vogt/brief.md"), "{argv:?}");
+        config.resume = true;
+        config.conversation_id = Some("abc-123".into());
+        let argv = argv_of_cli("agy", &command_line(&config).unwrap());
+        assert_eq!(argv[..2], ["-r", "abc-123"]);
+        assert!(!argv.iter().any(|a| a == "-i"), "{argv:?}");
+        config.permission_mode = Some("bypass".into());
         assert!(command_line(&config).is_err());
     }
 
