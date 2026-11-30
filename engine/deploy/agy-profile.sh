@@ -26,8 +26,10 @@
 # Login: `agy-profile login <name>` starts agy in the profile. agy prints a
 # PKCE OAuth URL; open it in a browser, sign in, and paste the code it shows
 # back at the prompt. This script never runs agy except for that command, never
-# reads the token and never copies it. Moving the token into a secrets store is
-# separate work (WI-4972).
+# reads the token and never copies it. A pod session gets its login from the
+# secrets store instead: session-entrypoint.sh fetches AGY_TOKEN_<ACCOUNT>
+# through the broker into this token path, and stores a rotated one back when
+# the session ends (WI-5001).
 #
 # Credentials are never copied between profiles: a refresh token rotates on
 # use, so two copies of one login fight. Each profile logs in once, itself.
