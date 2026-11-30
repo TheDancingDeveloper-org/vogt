@@ -108,3 +108,34 @@ def test_session_image_installs_pinned_go_toolchain_and_safe_defaults() -> None:
     assert dockerfile.index("COPY agent-versions.env") < dockerfile.index(
         'go_version="$VOGT_GO_VERSION"'
     ), "agent-versions.env must be copied before Go is installed"
+
+
+def test_session_image_pins_graft_with_grep_subcommand() -> None:
+    """WI-5045: session pods carry graft >= 0.1.3 (which includes `g grep`, WI-4982),
+    checksummed per architecture, extracting only the binary and proving `g grep`
+    at image build time.
+    """
+    dockerfile = (ENGINE / "Dockerfile.pod").read_text()
+    graft_version = next(
+        (
+            line.split("=", 1)[1].strip()
+            for line in dockerfile.splitlines()
+            if line.startswith("ARG GRAFT_VERSION=")
+        ),
+        "",
+    )
+    assert tuple(int(p) for p in graft_version.split(".")) >= (0, 1, 3), graft_version
+    for expected in (
+        "ARG GRAFT_X64_SHA256=",
+        "ARG GRAFT_ARM64_SHA256=",
+        'echo "${graft_sha}  /tmp/graft.tar.gz" | sha256sum -c -',
+        "tar -xzf /tmp/graft.tar.gz -C /tmp/graft ./graft",
+        "install -m 0755 /tmp/graft/graft /usr/local/bin/graft",
+        "ln -sfn /usr/local/bin/graft /usr/local/bin/g",
+        '/usr/local/bin/g version | grep -qF "graft ${GRAFT_VERSION}"',
+        "/usr/local/bin/g grep --help >/dev/null",
+    ):
+        assert expected in dockerfile, expected
+    pod_test = (ENGINE / "deploy" / "tests" / "pod-image-rust.sh").read_text()
+    assert "g version" in pod_test
+    assert "g grep --help >/dev/null" in pod_test
