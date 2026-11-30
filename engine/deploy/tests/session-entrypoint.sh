@@ -402,6 +402,15 @@ agy_state="$tmp/agy/home/.gemini/antigravity-cli"
 jq -e '.onboardingComplete == true and .consumerOnboardingComplete == true' "$agy_state/cache/onboarding.json" >/dev/null || fail "agy onboarding not seeded"
 jq -e --arg w "$tmp/agy/work" '.trustedWorkspaces == [$w] and .permissions.allow == ["command(*)"] and .enableTerminalSandbox == false' "$agy_state/settings.json" >/dev/null || fail "agy cwd not trusted, sandbox on, or shell not pre-allowed: $(cat "$agy_state/settings.json")"
 grep -q 'agy posture: terminal sandbox off, shell commands pre-allowed' <<<"$out" || fail "agy sandbox posture: $out"
+# WI-4965 (batch 247): what agy itself reads. agy rewrites settings.json on
+# start, dropping false/"" keys (its Go fields are omitempty), and its
+# sandbox is on when agentMode is unset or "auto" (the v1.5.7+ default) or
+# enableTerminalSandbox is true. Assert on that rewritten file, so a
+# posture that only sets enableTerminalSandbox=false can't pass again.
+agy_reads() { jq 'with_entries(select(.value != false and .value != ""))' "$1"; }
+agy_sandbox_q='((.agentMode // "auto") == "auto") or (.enableTerminalSandbox == true)'
+agy_reads "$agy_state/settings.json" | jq -e "($agy_sandbox_q) | not" >/dev/null || fail "agy would still sandbox: $(agy_reads "$agy_state/settings.json" | jq -c .)"
+agy_reads "$agy_state/settings.json" | jq -e '.agentMode == "accept-edits" and (.permissions.allow | index("command(*)"))' >/dev/null || fail "agy mode/allow after rewrite: $(cat "$agy_state/settings.json")"
 [[ $(stat -c %a "$agy_state/settings.json") == 600 ]] || fail "agy settings mode"
 printf '{"theme":"dark","trustedWorkspaces":["/other"],"enableTerminalSandbox":true}' >"$agy_state/settings.json"
 run_case "$tmp/agy" VOGT_CLI=agy BUNDLE_JSON='{}' >/dev/null 2>&1 || fail "agy second boot"
@@ -413,7 +422,7 @@ jq -e --arg w "$tmp/agy/work" '.theme == "dark" and .trustedWorkspaces == ["/oth
 grep -q 'WARNING: agy policy hook' <<<"$out" && fail "confirmed hook warned: $out"
 for mode in absent noentry broken nonexec; do
   d="$tmp/agyhook-$mode"; mkdir -p "$d/home/.gemini/antigravity-cli"
-  printf '{"enableTerminalSandbox":false,"permissions":{"allow":["command(*)","command(ls)"]}}' >"$d/home/.gemini/antigravity-cli/settings.json"
+  printf '{"enableTerminalSandbox":false,"agentMode":"accept-edits","permissions":{"allow":["command(*)","command(ls)"]}}' >"$d/home/.gemini/antigravity-cli/settings.json"
   out=$(AGY_HOOK=$mode run_case "$d" VOGT_CLI=agy BUNDLE_JSON='{}' 2>&1) || fail "agy hook $mode: $out"
   grep -q 'agent:' <<<"$out" || fail "agy hook $mode: agent did not start: $out"
   grep -q 'WARNING: agy policy hook not confirmed' <<<"$out" || fail "agy hook $mode: no warning: $out"
@@ -421,6 +430,7 @@ for mode in absent noentry broken nonexec; do
   grep -q 'agy posture: terminal sandbox on (default)' <<<"$out" || fail "agy hook $mode: posture line: $out"
   jq -e --arg w "$d/work" 'has("enableTerminalSandbox") | not' "$d/home/.gemini/antigravity-cli/settings.json" >/dev/null || fail "agy hook $mode: sandbox still off: $(cat "$d/home/.gemini/antigravity-cli/settings.json")"
   jq -e '.permissions.allow == ["command(ls)"]' "$d/home/.gemini/antigravity-cli/settings.json" >/dev/null || fail "agy hook $mode: shell pre-allow kept: $(cat "$d/home/.gemini/antigravity-cli/settings.json")"
+  agy_reads "$d/home/.gemini/antigravity-cli/settings.json" | jq -e "$agy_sandbox_q" >/dev/null || fail "agy hook $mode: agy would run unsandboxed: $(cat "$d/home/.gemini/antigravity-cli/settings.json")"
 done
 grep -q 'no vogt-policy PreToolUse entry' <<<"$(AGY_HOOK=noentry run_case "$tmp/agyhook-why" VOGT_CLI=agy BUNDLE_JSON='{}' 2>&1)" || fail "noentry reason"
 # Other CLIs never see the agy posture or its warning.

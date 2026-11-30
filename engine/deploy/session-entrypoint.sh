@@ -615,13 +615,22 @@ if [ "$VOGT_CLI" = agy ]; then
   # "deny" is a hard block that no allow rule overrides (agy's hook docs:
   # "deny: Hard block the execution immediately"). Existing deny rules are kept.
   # No file or URL rule is added and --dangerously-skip-permissions is never used.
+  # enableTerminalSandbox=false alone does not turn the sandbox off: false is
+  # agy's default (its Go field is `enableTerminalSandbox,omitempty`, so agy
+  # drops the key when it rewrites settings.json), and agentMode, unset, is
+  # "auto" (agy v1.5.7+), which turns the terminal sandbox on whatever
+  # enableTerminalSandbox says (agy docs, sandbox.md). So agentMode is pinned
+  # to "accept-edits": edits auto-accepted (less than auto), commands outside
+  # the sandbox, run through command(*) and the policy hook. The engine's
+  # --mode accept-edits (agy_args) is the same mode. WI-4965 (batch 247).
   # Both shell keys depend on $agy_hook_ok (the confirmed hook, above): without
   # it they are taken back out, so a stale off/command(*) from an earlier boot
   # does not outlive a broken hook.
   # shellcheck disable=SC2016 # $cwd and $mcp are jq's, bound by --arg/--argjson
   if agy_seed "$agy_state/cache/onboarding.json" '.onboardingComplete = true | .consumerOnboardingComplete = true'      && agy_seed "$agy_state/settings.json" '
        (if (.trustedWorkspaces // [] | type) != "array" then . elif (.trustedWorkspaces // [] | index($cwd)) then . else .trustedWorkspaces = ((.trustedWorkspaces // []) + [$cwd]) end)
-       | (if $shell then .enableTerminalSandbox = false else del(.enableTerminalSandbox) end)
+       | (if $shell then .enableTerminalSandbox = false | .agentMode = "accept-edits"
+          else del(.enableTerminalSandbox) | (if .agentMode == "accept-edits" then del(.agentMode) else . end) end)
        | ((if $shell then ["command(*)"] else [] end) + [$mcp[] | "mcp(\(.)/*)"]) as $rules
        | if (.permissions // {} | type) != "object" or (.permissions.allow // [] | type) != "array" then .
          else .permissions.allow = ((.permissions.allow // []) + ($rules - (.permissions.allow // [])))
