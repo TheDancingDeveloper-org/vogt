@@ -83,13 +83,18 @@ SH
   cat >"$dir/bin/vogt-session-agent" <<'SH'
 #!/bin/sh
 env >"$CASE_DIR/agent.env"
+# WI-5001: a fake agy that rotates its login, or another pod storing first.
+[ -z "${AGENT_ROTATE:-}" ] || printf '%s' "$AGENT_ROTATE" >"$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+[ -z "${OTHER_POD_STORES:-}" ] || printf '%s' "$OTHER_POD_STORES" >"$CASE_DIR/secrets/$OTHER_POD_VAR"
 printf 'agent:%s:%s\n' "$VOGT_SESSION_CWD" "$(cat "$VOGT_SESSION_BRIEF_FILE")"
+exit "${AGENT_EXIT:-0}"
 SH
   # The broker helper (WI-4517): answers `fetch NAME` from $CASE_DIR/secrets,
   # refuses like the engine for a name it has none for, and records each call.
   cat >"$dir/bin/vogt-agent-auth" <<'SH'
 #!/bin/sh
 printf '%s\n' "$*" >>"$CASE_DIR/agent-auth.calls"
+if [ "$1" = store ]; then cat >"$CASE_DIR/secrets/$2"; : >"$CASE_DIR/stored.$2"; exit 0; fi
 [ "$1" = fetch ] || exit 2
 [ -r "$VOGT_SESSION_TOKEN_FILE" ] || { echo "vogt-agent-auth: no broker credential" >&2; exit 1; }
 [ -r "$CASE_DIR/secrets/$2" ] || { echo "vogt-agent-auth: secret broker refused $2 (HTTP 403): not in the manifest" >&2; exit 1; }
@@ -546,6 +551,48 @@ ran=$(env -i PATH="$tmp/shellpod/cli:$tmp/shellpod/bin:/usr/bin:/bin" CASE_DIR="
   bash -c '. "$1"; codex; claude; echo "shell:${DS_KEY:-}"' _ "$rc" 2>&1) || fail "shell agents: $ran"
 [[ $ran == $'codex:ds-secret:cad-secret:held\nclaude:ds-secret:cad-secret:held\nshell:' ]] || fail "hand-typed CLIs: $ran"
 ! grep -q 'fetch VOGT_HTTP_TOKEN' "$tmp/shellpod/agent-auth.calls" || fail "a held key was fetched again"
+# WI-5001: an agy pod fetches its account's login into agy's 0600 token file,
+# keeps it out of argv, env and logs, and stores a rotated one back at the end.
+TOK1='{"token":{"access_token":"at-dummy-1","refresh_token":"rt-dummy-1"}}'
+TOK2='{"token":{"access_token":"at-dummy-2","refresh_token":"rt-dummy-2"}}'
+TOK1B='{"token":{"access_token":"at-dummy-1b","refresh_token":"rt-dummy-1"}}'
+agytok() { mkdir -p "$1/secrets"; printf '%s' "$2" >"$1/secrets/$3"; }
+agytf=home/.gemini/antigravity-cli/antigravity-oauth-token
+agytok "$tmp/agytok" "$TOK1" AGY_TOKEN_WORKSPACE
+out=$(run_case "$tmp/agytok" VOGT_CLI=agy BUNDLE_JSON='{}' 2>&1) || fail "agy token pod: $out"
+[[ $(cat "$tmp/agytok/$agytf") == "$TOK1" ]] || fail "agy token not written"
+[[ $(stat -c %a "$tmp/agytok/$agytf") == 600 ]] || fail "agy token mode"
+[[ $(stat -c %a "$tmp/agytok/home/.gemini/antigravity-cli") == 700 ]] || fail "agy state dir mode"
+grep -q 'agy posture: signed in from AGY_TOKEN_WORKSPACE (account workspace)' <<<"$out" || fail "agy sign-in posture: $out"
+grep -q 'agy login unchanged; nothing stored back' <<<"$out" || fail "unchanged login: $out"
+grep -qx 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1' "$tmp/agytok/agent.env" || fail "file token storage not set"
+! grep -q 'store' "$tmp/agytok/agent-auth.calls" || fail "an unchanged login was stored"
+! grep -q 'dummy' - "$tmp/agytok/agent.env" "$tmp/agytok/agent-auth.calls" <<<"$out" || fail "the agy token leaked to output, env or argv"
+# Only the access token changed: not a rotation, nothing stored.
+agytok "$tmp/agyat" "$TOK1" AGY_TOKEN_WORKSPACE
+out=$(run_case "$tmp/agyat" VOGT_CLI=agy BUNDLE_JSON='{}' AGENT_ROTATE="$TOK1B" 2>&1) || fail "agy access refresh: $out"
+[ ! -e "$tmp/agyat/stored.AGY_TOKEN_WORKSPACE" ] || fail "an access-token refresh was stored"
+# The session's account names the secret; a rotated refresh token is stored back on stdin.
+agytok "$tmp/agyrot" "$TOK1" AGY_TOKEN_TEAM_B
+out=$(run_case "$tmp/agyrot" VOGT_CLI=agy BUNDLE_JSON='{}' VOGT_SESSION_ACCOUNT=team-b AGENT_ROTATE="$TOK2" 2>&1) || fail "agy rotate: $out"
+grep -q 'stored the rotated agy login back to AGY_TOKEN_TEAM_B' <<<"$out" || fail "rotation not stored: $out"
+[[ $(cat "$tmp/agyrot/secrets/AGY_TOKEN_TEAM_B") == "$TOK2" ]] || fail "stored value is not the rotated login"
+grep -qx 'store AGY_TOKEN_TEAM_B' "$tmp/agyrot/agent-auth.calls" || fail "store call shape"
+! grep -q 'dummy' - "$tmp/agyrot/agent-auth.calls" <<<"$out" || fail "the rotated token leaked"
+# Another pod on the same account stored first: its login wins.
+agytok "$tmp/agyrace" "$TOK1" AGY_TOKEN_WORKSPACE
+out=$(run_case "$tmp/agyrace" VOGT_CLI=agy BUNDLE_JSON='{}' AGENT_ROTATE="$TOK2" OTHER_POD_STORES="$TOK1B-other" OTHER_POD_VAR=AGY_TOKEN_WORKSPACE 2>&1) || fail "agy race: $out"
+grep -q 'AGY_TOKEN_WORKSPACE was stored by another pod since boot' <<<"$out" || fail "race not detected: $out"
+[ ! -e "$tmp/agyrace/stored.AGY_TOKEN_WORKSPACE" ] || fail "overwrote another pod's login"
+# No stored login: agy starts at its login screen, with a line saying why.
+out=$(run_case "$tmp/agynotok" VOGT_CLI=agy BUNDLE_JSON='{}' 2>&1) || fail "agy without token: $out"
+grep -q 'agent:' <<<"$out" || fail "agy without token did not start: $out"
+grep -q 'could not fetch AGY_TOKEN_WORKSPACE; agy will show its login screen: .*HTTP 403' <<<"$out" || fail "missing-token line: $out"
+[ ! -e "$tmp/agynotok/$agytf" ] && [ ! -e "$tmp/agynotok/$agytf.vogt-new" ] || fail "a partial token file was left"
+# The agent's exit status still comes through the store-back path.
+agytok "$tmp/agyrc" "$TOK1" AGY_TOKEN_WORKSPACE
+rc=0; run_case "$tmp/agyrc" VOGT_CLI=agy BUNDLE_JSON='{}' AGENT_EXIT=5 >/dev/null 2>&1 || rc=$?
+[[ $rc == 5 ]] || fail "agy agent exit status lost: $rc"
 for output in "$tmp/missing.out" "$tmp/401.out" "$tmp/clone.out" "$tmp/skip.out" "$tmp/unavail.out"; do
   ! grep -Eq "$BOOT|$SESSION|graft-secret-value|default-graft-token-value" "$output" || fail "secret appeared in output"
 done

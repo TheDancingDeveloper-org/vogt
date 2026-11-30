@@ -9,6 +9,15 @@ cleanup() { find "$tmp_dir" -type f ! -name session-token -delete 2>/dev/null ||
 trap cleanup EXIT HUP INT TERM
 fail() { printf 'session-entrypoint: %s failed: %s\n' "$step" "$1" >&2; exit 1; }
 say() { printf 'session-entrypoint: step %s\n' "$1" >&2; }
+# WI-5001: what identifies an agy login, to tell a rotated one from the one
+# fetched: the refresh token when the file is JSON that has one, else the
+# whole file. Only a digest is kept, never the value.
+agy_token_digest() {
+  tmp_in=$(cat; printf x); tmp_in=${tmp_in%x}
+  rt=$(printf '%s' "$tmp_in" | jq -r '[.. | objects | .refresh_token? // empty | strings] | first // empty' 2>/dev/null) || rt=""
+  if [ -n "$rt" ]; then printf '%s' "$rt"; else printf '%s' "$tmp_in"; fi | sha256sum | cut -d' ' -f1
+  unset tmp_in rt
+}
 need() { eval "value=\${$1:-}"; [ -n "$value" ] || fail "required environment variable $1 is not set"; }
 need VOGT_ENGINE_URL; need VOGT_SESSION_ID; need VOGT_BOOTSTRAP_TOKEN_FILE
 need VOGT_SOURCE_JSON; need VOGT_CLI
@@ -540,6 +549,30 @@ if [ "$VOGT_CLI" = agy ]; then
     printf 'session-entrypoint: the bootstrap response carries no mcp_config\n' >&2
   fi
   agy_state="$HOME/.gemini/antigravity-cli"
+  # WI-5001: the account's stored login. The token is AGY_TOKEN_<ACCOUNT>
+  # (the session's account, else VOGT_AGY_ACCOUNT, else "workspace"), fetched
+  # through the engine broker straight into agy's 0600 token file, the path
+  # file token storage reads. It is never in argv, the environment or a log.
+  # A failed fetch leaves agy at its own login screen, with a line saying why.
+  agy_account=${VOGT_SESSION_ACCOUNT:-${VOGT_AGY_ACCOUNT:-workspace}}
+  agy_token_var=AGY_TOKEN_$(printf '%s' "$agy_account" | tr 'a-z-' 'A-Z_')
+  agy_token_file="$agy_state/antigravity-oauth-token"
+  agy_token_sum=""
+  export AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
+  case "$agy_token_var" in
+    AGY_TOKEN_|*[!A-Z0-9_]*) printf 'session-entrypoint: agy account name %s is not usable; agy will ask to sign in\n' "$agy_account" >&2 ;;
+    *)
+      if mkdir -p "$agy_state" && chmod 700 "$HOME/.gemini" "$agy_state" &&
+         vogt-agent-auth fetch "$agy_token_var" >"$agy_token_file.vogt-new" 2>"$tmp_dir/agy-token.err" &&
+         [ -s "$agy_token_file.vogt-new" ] && chmod 600 "$agy_token_file.vogt-new" && mv "$agy_token_file.vogt-new" "$agy_token_file"; then
+        agy_token_sum=$(agy_token_digest <"$agy_token_file")
+        printf 'session-entrypoint: agy posture: signed in from %s (account %s)\n' "$agy_token_var" "$agy_account" >&2
+      else
+        rm -f "$agy_token_file.vogt-new"
+        printf 'session-entrypoint: could not fetch %s; agy will show its login screen: %s\n' "$agy_token_var" "$(tail -n1 "$tmp_dir/agy-token.err" 2>/dev/null | cut -c1-200)" >&2
+      fi ;;
+  esac
+  rm -f "$tmp_dir/agy-token.err"
   agy_seed() { # file jq-filter
     mkdir -p "$(dirname "$1")" 2>/dev/null || return 1
     if [ -s "$1" ]; then jq -e 'type == "object"' "$1" >/dev/null 2>&1 || return 0; cp "$1" "$tmp_dir/agy.in"
@@ -557,4 +590,36 @@ step=handoff; say handoff
 elapsed=$(( $(date +%s) - started_at )); printf 'session-entrypoint: boot completed in %ss\n' "$elapsed" >&2; printf 'vogt_session_boot_seconds %s\n' "$elapsed" >&2
 trap - EXIT HUP INT TERM; cleanup
 command -v vogt-session-agent >/dev/null 2>&1 || { printf 'session-entrypoint: handoff failed: vogt-session-agent not found\n' >&2; exit 1; }
-exec vogt-session-agent
+[ "$VOGT_CLI" = agy ] && [ -n "${agy_token_sum:-}" ] || exec vogt-session-agent
+# WI-5001: agy may rotate its refresh token. The agent runs as a child so that,
+# when it ends (session end, or the pod's TERM on hibernate), a rotated login
+# is stored back for the next pod. Two pods on one account: compare-and-store.
+# The broker's current value is read first, and a rotated token is stored only
+# if the stored one is still the one this pod booted with; if another pod has
+# stored since, its login wins and this one is dropped (logged). The window
+# between that read and the store is not atomic; last writer wins there.
+agy_store_back() {
+  [ -s "$agy_token_file" ] || { printf 'session-entrypoint: agy token file is gone; nothing stored back\n' >&2; return 0; }
+  [ "$(agy_token_digest <"$agy_token_file")" != "$agy_token_sum" ] || { printf 'session-entrypoint: agy login unchanged; nothing stored back\n' >&2; return 0; }
+  current=$(vogt-agent-auth fetch "$agy_token_var" 2>/dev/null | agy_token_digest)
+  if [ "$current" != "$agy_token_sum" ]; then
+    printf 'session-entrypoint: %s was stored by another pod since boot; keeping that one, this rotated login is not stored\n' "$agy_token_var" >&2
+  elif vogt-agent-auth store "$agy_token_var" <"$agy_token_file" >/dev/null 2>&1; then
+    printf 'session-entrypoint: stored the rotated agy login back to %s\n' "$agy_token_var" >&2
+  else
+    printf 'session-entrypoint: could not store the rotated agy login to %s; the next pod may need to sign in\n' "$agy_token_var" >&2
+  fi
+}
+exec 3<&0
+vogt-session-agent 0<&3 3<&- &
+agent_pid=$!
+exec 3<&-
+trap 'kill -TERM "$agent_pid" 2>/dev/null || true' TERM INT HUP
+rc=0
+while :; do
+  rc=0; wait "$agent_pid" || rc=$?
+  kill -0 "$agent_pid" 2>/dev/null || break
+done
+trap - TERM INT HUP
+agy_store_back
+exit "$rc"
