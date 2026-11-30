@@ -334,6 +334,7 @@ def start_session(ctx: AppContext, params: StartSessionParams) -> SessionResult:
             name=params.name or subject.default_name,
             template=params.template,
             placement=params.placement,
+            pod_placement=_pod_placement(params),
             cwd=subject.cwd,
             env=_session_env(
                 ctx, session_id, credential.secret, work_item=subject.work_item_ref
@@ -5040,12 +5041,30 @@ def _autopilot(params: StartSessionParams) -> bool:
     return bool(params.template and params.task and params.task.strip())
 
 
+def _pod_placement(params: StartSessionParams) -> dict[str, Any] | None:
+    """The engine's `pod_placement` from a start's node, resources and
+    capabilities (WI-5002); `None` when the start asks for the default pod."""
+    out: dict[str, Any] = {}
+    if params.node:
+        out["node"] = params.node
+    if params.resources is not None:
+        resources = params.resources.model_dump(exclude_none=True)
+        if resources:
+            out["resources"] = resources
+    if params.capabilities:
+        out["capabilities"] = list(params.capabilities)
+    if params.host_paths:
+        out["host_paths"] = list(params.host_paths)
+    return out or None
+
+
 def _start_on_engine(
     engine: EngineClient,
     *,
     name: str,
     template: str | None,
     placement: str | None = None,
+    pod_placement: dict[str, Any] | None = None,
     cwd: str,
     env: dict[str, str],
     brief: str,
@@ -5080,6 +5099,7 @@ def _start_on_engine(
         # an unwrapped binary.
         template=template,
         placement=placement,
+        pod_placement=pod_placement,
         cwd=cwd,
         env=env,
         # Passed through for the same reason: *how* a model id

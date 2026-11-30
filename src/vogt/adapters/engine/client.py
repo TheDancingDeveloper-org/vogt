@@ -817,6 +817,7 @@ class EngineClient:
         command: list[str] | None = None,
         template: str | None = None,
         placement: str | None = None,
+        pod_placement: dict[str, Any] | None = None,
         cwd: str,
         env: dict[str, str] | None = None,
         prompt: str | None = None,
@@ -854,6 +855,10 @@ class EngineClient:
             spec["template"] = template
         if placement:
             spec["placement"] = placement
+        if pod_placement:
+            # WI-5002: node, resources and capabilities; the engine checks
+            # them against the operator's policy and the caller's standing.
+            spec["pod_placement"] = pod_placement
         if prompt:
             # The engine writes this to a file on its own state directory and
             # tells the child where it is. Vogt sends the text rather

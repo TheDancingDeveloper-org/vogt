@@ -126,6 +126,9 @@ impl EngineClient {
                 Value::Array(spec.wake_on.iter().cloned().map(Value::String).collect()),
             );
         }
+        if let Some(pod_placement) = &spec.pod_placement {
+            body.insert("pod_placement".to_string(), pod_placement.clone());
+        }
         if let Some(placement) = &spec.placement {
             body.insert("placement".to_string(), Value::String(placement.clone()));
         }
@@ -1338,6 +1341,9 @@ pub struct CreateSession {
     pub command: Option<Vec<String>>,
     pub template: Option<String>,
     pub placement: Option<String>,
+    /// Node, resources and capabilities for a pod session (WI-5002), as the
+    /// engine's `pod_placement` object.
+    pub pod_placement: Option<Value>,
     pub env: Option<Vec<(String, String)>>,
     pub prompt: Option<String>,
     pub model: Option<String>,
@@ -1386,6 +1392,7 @@ impl CreateSession {
             command: None,
             template: None,
             placement: None,
+            pod_placement: None,
             env: None,
             prompt: None,
             model: None,

@@ -4419,6 +4419,39 @@ class SessionBudgetParams(Params):
     )
 
 
+class SessionResourcesParams(Params):
+    """The size of a pod-backed session (WI-5002).
+
+    `profile` is one of the operator's profiles (by default `micro`,
+    `small`, `medium` — today's size — and `large`) or `custom`. `custom`
+    takes explicit `cpu`, `memory` and `tmp`, needs an explicit `node`, and
+    `audit` says what the caller checked of that node's free capacity; the
+    engine also checks the node and refuses with the numbers when it does
+    not fit.
+    """
+
+    profile: str | None = Field(
+        default=None,
+        description="micro, small, medium, large (operator-configurable), or custom.",
+    )
+    cpu: str | None = Field(
+        default=None, description="custom only: CPU limit, e.g. `8` or `1500m`."
+    )
+    memory: str | None = Field(
+        default=None, description="custom only: memory limit, e.g. `16Gi`."
+    )
+    tmp: str | None = Field(
+        default=None, description="custom only: session-tmp size, e.g. `40Gi`."
+    )
+    audit: str | None = Field(
+        default=None,
+        description=(
+            "custom only: what the caller checked of the node's free "
+            "capacity. Recorded in the audit row."
+        ),
+    )
+
+
 class StartSessionParams(Params):
     """Open a terminal for a work item, or for a project.
 
@@ -4627,6 +4660,39 @@ class StartSessionParams(Params):
             "started with a `task` as a worker — 120 turns and 90 minutes of "
             "wall clock, no context limit — and no budget otherwise. An empty "
             "object sets no limits, which is how a start declines the default."
+        ),
+    )
+    node: str | None = Field(
+        default=None,
+        description=(
+            "Pod sessions only (WI-5002): the node (kubernetes hostname) to "
+            "run on, from the operator's placement allowlist. Omitted lets "
+            "the cluster place it. Only a person or an oversight session may "
+            "set node, resources or capabilities."
+        ),
+    )
+    resources: SessionResourcesParams | None = Field(
+        default=None,
+        description=(
+            "Pod sessions only (WI-5002): a resource profile (micro, small, "
+            "medium, large) or custom sizes. Omitted is today's default pod."
+        ),
+    )
+    capabilities: list[str] | None = Field(
+        default=None,
+        description=(
+            "Pod sessions only (WI-5002): opt-in capabilities the operator "
+            "approved for the project or template: `gpu` (one GPU on a GPU "
+            "node), `docker` (the operator's rootless remote BuildKit builder "
+            "as BUILDKIT_HOST; never the host socket), `host_path` (mount "
+            "`host_paths` read-only)."
+        ),
+    )
+    host_paths: list[str] | None = Field(
+        default=None,
+        description=(
+            "With the host_path capability: node directories from the "
+            "operator's allowlist, mounted read-only at the same path."
         ),
     )
     worktree: bool | None = Field(
