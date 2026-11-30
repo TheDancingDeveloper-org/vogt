@@ -204,11 +204,20 @@ through the wrapper still does not copy the binary out from under the pin.
 Every Vogt-launched Codex also carries `-c features.daemon_auto_start=false`
 on its argv (WI-3882), so a launch that does not read that config says the
 same thing.
-The image also carries a Go toolchain (WI-951), unconditionally: the release
+The image also carries a Go toolchain (WI-951, WI-5046), unconditionally, in both `engine/Dockerfile` and `engine/Dockerfile.pod`: the release
 `engine/agent-versions.env` pins as `VOGT_GO_VERSION`, checked against the
 sha256s recorded beside it, unpacked to `/usr/local/go` and linked as
 `/usr/local/bin/go` and `gofmt`, with `GOTOOLCHAIN=local` so a `go.mod` asking
-for a newer toolchain fails by name rather than fetching one. It is a row of
+for a newer toolchain fails by name rather than fetching one. `engine/Dockerfile.pod`
+also installs a pinned, sha256-verified `golangci-lint` binary into
+`/usr/local/bin/golangci-lint`, points `GOPATH`, `GOMODCACHE`, `GOCACHE` and
+`GOLANGCI_LINT_CACHE` at the per-pod `/cache` volume, and sets `GOMAXPROCS=2`
+as a safe baseline for 6 GiB pods. The engine's pod builder further derives
+`GOMAXPROCS` (1 per 3 GiB, capped at the CPU limit) and `GOMEMLIMIT` (60% of
+the pod memory limit split across `GOMAXPROCS`; on a 6 GiB pod `GOMAXPROCS=2`
+and `GOMEMLIMIT=1843MiB`) so `go build ./...`, `go test` and `golangci-lint`
+stay below the 80% pod memory warning; for especially heavy test suites on
+6 GiB pods, also pass `-p 2 -parallel 2` to `go test`. Go is a row of
 the same runtime-pin table (kind `go-dist`), so `VOGT_GO_VERSION` in the
 environment moves it at the next start without a rebuild, checked against
 the Go mirror's own release index. `GO_VERSION` as a build argument must

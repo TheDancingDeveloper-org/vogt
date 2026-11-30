@@ -20,7 +20,6 @@ def test_session_image_uses_the_stack_codex_policy_and_pins() -> None:
     )
     assert "fork-${VOGT_CODEX_SHA}/${asset}" in dockerfile
     assert 'echo "$codex_sum  /tmp/${target}/codex" | sha256sum -c -' in dockerfile
-    assert "go_sum" not in dockerfile
     assert "deploy/codex-full-access.sh /usr/local/bin/codex" in dockerfile
     assert (
         "deploy/driven-session-codex-requirements.toml /etc/codex/requirements.toml"
@@ -69,3 +68,43 @@ def test_session_image_codex_wires_the_shared_policy_hook() -> None:
     assert matcher in requirements
     dockerfile = (ENGINE / "Dockerfile.pod").read_text()
     assert "deploy/policy-hook.sh /usr/local/bin/vogt-policy-hook" in dockerfile
+
+
+def test_session_image_installs_pinned_go_toolchain_and_safe_defaults() -> None:
+    """WI-5046: session pods carry Go (pinned via agent-versions.env),
+    golangci-lint, private /cache paths, GOTOOLCHAIN=local and GOMAXPROCS=2.
+    """
+    dockerfile = (ENGINE / "Dockerfile.pod").read_text()
+    versions = (ENGINE / "agent-versions.env").read_text()
+    go_version = next(
+        (
+            line.split("=", 1)[1].strip()
+            for line in versions.splitlines()
+            if line.startswith("VOGT_GO_VERSION=")
+        ),
+        "",
+    )
+    assert tuple(int(p) for p in go_version.split(".")) >= (1, 27, 4), go_version
+    assert "VOGT_GO_SHA256_LINUX_AMD64=" in versions
+    assert "VOGT_GO_SHA256_LINUX_ARM64=" in versions
+    for expected in (
+        "GOPATH=/cache/go",
+        "GOMODCACHE=/cache/go/pkg/mod",
+        "GOCACHE=/cache/go-build",
+        "GOLANGCI_LINT_CACHE=/cache/golangci-lint",
+        "GOTOOLCHAIN=local",
+        "GOMAXPROCS=2",
+        'go_version="$VOGT_GO_VERSION"',
+        'echo "$go_sum  /tmp/go.tar.gz" | sha256sum -c -',
+        "ln -sfn /usr/local/go/bin/go /usr/local/bin/go",
+        "ln -sfn /usr/local/go/bin/gofmt /usr/local/bin/gofmt",
+        'go version | grep -qF "go${go_version} "',
+        "ARG GOLANGCI_LINT_VERSION=",
+        'echo "$gl_sum  /tmp/golangci-lint.tar.gz" | sha256sum -c -',
+        'install -m 0755 "/tmp/${gl_dir}/golangci-lint" /usr/local/bin/golangci-lint',
+        'golangci-lint --version | grep -qF "${GOLANGCI_LINT_VERSION}"',
+    ):
+        assert expected in dockerfile, expected
+    assert dockerfile.index("COPY agent-versions.env") < dockerfile.index(
+        'go_version="$VOGT_GO_VERSION"'
+    ), "agent-versions.env must be copied before Go is installed"

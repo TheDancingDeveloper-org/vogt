@@ -10,7 +10,7 @@ this subtree are in [`AGENTS.md`](AGENTS.md).
 ## Project-keyed session images
 
 `engine/Dockerfile.pod` defines three additive session layers: `base` for
-Python/Node coding sessions, `rust` for Rust projects, and `mobile` for Flutter
+Python/Node/Go coding sessions, `rust` for Rust projects, and `mobile` for Flutter
 and Android projects. `.github/session-images-bake.hcl` exposes all three
 BuildKit targets without publishing them. Estate CI supplies the version tag
 and registry output; no credentials or image-push workflow is stored here.
