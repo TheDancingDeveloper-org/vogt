@@ -263,3 +263,114 @@ fn no_engine_means_the_path_cannot_be_checked() {
         "no session engine is configured",
     );
 }
+
+thread_local! {
+    static LOCAL_ORIGIN: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The real cloner, pointed at a local bare repository instead of the forge.
+fn clone_from_local(
+    request: &crate::adapters::git::CloneRequest,
+) -> Result<crate::adapters::git::CloneOutcome, VogtError> {
+    let origin = LOCAL_ORIGIN.with(|origin| origin.borrow().clone()).unwrap();
+    crate::adapters::git::clone_repository(&crate::adapters::git::CloneRequest {
+        remote: origin.display().to_string(),
+        destination: request.destination.clone(),
+        token: None,
+        helper_dir: request.helper_dir.clone(),
+    })
+}
+
+/// A bare origin with one commit on `main`.
+fn bare_origin(tmp: &Path) -> PathBuf {
+    let seed = tmp.join("seed");
+    std::fs::create_dir_all(&seed).unwrap();
+    git(&seed, &["init", "-q", "-b", "main"]);
+    git(&seed, &["config", "user.email", "seed@vogt.invalid"]);
+    git(&seed, &["config", "user.name", "seed"]);
+    std::fs::write(seed.join("README"), "r").unwrap();
+    git(&seed, &["add", "README"]);
+    git(&seed, &["commit", "-qm", "init"]);
+    git(tmp, &["clone", "-q", "--bare", "seed", "origin.git"]);
+    tmp.join("origin.git")
+}
+
+fn importing_world() -> (Built, PathBuf) {
+    let tmp = scratch("import");
+    let ws = tmp.join("Active");
+    std::fs::create_dir_all(&ws).unwrap();
+    LOCAL_ORIGIN.with(|origin| *origin.borrow_mut() = Some(bare_origin(&tmp)));
+    let data_dir = tmp.join("data");
+    let mut clock = Some(StepClock::new(moment()));
+    let mut ids = Some(SequentialIds::new(Some(tmp.join("ids.json"))).unwrap());
+    crate::application::instance::init(&data_dir, &mut clock, &mut ids).unwrap();
+    let Built::StepSequential(mut ctx) = open(&data_dir, &ws, person(), Some(engine(&ws))) else {
+        panic!("expected a step clock");
+    };
+    ctx.cloner = clone_from_local;
+    (Built::StepSequential(ctx), ws)
+}
+
+#[test]
+fn an_import_clones_under_the_engines_workspace_root() {
+    let (built, ws) = importing_world();
+    let out = projects::import_op(
+        &built,
+        json!({"repo": "acme/widget", "consolidate": false, "reason": "import"}),
+    )
+    .unwrap();
+    let expected = ws.join("widget");
+    assert_eq!(out["root_path"], expected.display().to_string());
+    assert_eq!(out["project"]["root_path"], expected.display().to_string());
+    assert!(expected.join(".git").exists());
+    assert!(expected.join("README").exists());
+    // The cwd check session_start applies accepts it.
+    vogt_engine_contract::workspace_path::resolve_existing_allow_absolute(
+        &ws,
+        &expected.display().to_string(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn an_import_never_writes_into_an_occupied_directory() {
+    let (built, ws) = importing_world();
+    let occupied = ws.join("gadget");
+    std::fs::create_dir_all(&occupied).unwrap();
+    std::fs::write(occupied.join("notes.txt"), "mine").unwrap();
+    let error = projects::import_op(
+        &built,
+        json!({"repo": "acme/gadget", "consolidate": false, "reason": "import"}),
+    )
+    .unwrap_err();
+    assert!(matches!(error, VogtError::Conflict(_)), "{error:?}");
+    assert_eq!(
+        std::fs::read_to_string(occupied.join("notes.txt")).unwrap(),
+        "mine"
+    );
+    assert!(!occupied.join(".git").exists());
+}
+
+#[test]
+fn with_no_engine_an_import_uses_the_import_root() {
+    let tmp = scratch("noengine");
+    let data_dir = tmp.join("data");
+    let mut clock = Some(StepClock::new(moment()));
+    let mut ids = Some(SequentialIds::new(Some(tmp.join("ids.json"))).unwrap());
+    crate::application::instance::init(&data_dir, &mut clock, &mut ids).unwrap();
+    LOCAL_ORIGIN.with(|origin| *origin.borrow_mut() = Some(bare_origin(&tmp)));
+    let Built::StepSequential(mut ctx) = open(&data_dir, &tmp, person(), None) else {
+        panic!("expected a step clock");
+    };
+    ctx.cloner = clone_from_local;
+    let built = Built::StepSequential(ctx);
+    let out = projects::import_op(
+        &built,
+        json!({"repo": "acme/widget", "consolidate": false, "reason": "import"}),
+    )
+    .unwrap();
+    assert_eq!(
+        out["root_path"],
+        data_dir.join("repos").join("widget").display().to_string()
+    );
+}

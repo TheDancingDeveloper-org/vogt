@@ -1690,3 +1690,102 @@ async fn the_workspaces_route_lists_each_session_tree_with_its_size() {
             .await;
     }
 }
+
+/// WI-5008: `project.import` now clones into `<workspace_root>/<slug>`. A
+/// clone of a local bare origin laid out there starts sessions both in place
+/// and in a cut worktree, while the old import default outside the workspace
+/// (`/var/lib/vogt/core/repos/<slug>`) is refused as before.
+#[tokio::test]
+async fn an_import_under_the_workspace_root_starts_sessions_with_and_without_a_worktree() {
+    let tmp = tempfile::tempdir().unwrap();
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?} failed");
+    };
+    let seed = tmp.path().join("seed");
+    std::fs::create_dir(&seed).unwrap();
+    git(&seed, &["init", "-q", "-b", "main"]);
+    git(&seed, &["config", "user.email", "seed@vogt.invalid"]);
+    git(&seed, &["config", "user.name", "seed"]);
+    std::fs::write(seed.join("README"), "r").unwrap();
+    git(&seed, &["add", "README"]);
+    git(&seed, &["commit", "-qm", "init"]);
+    let origin = tmp.path().join("origin.git");
+    git(
+        tmp.path(),
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            seed.to_str().unwrap(),
+            origin.to_str().unwrap(),
+        ],
+    );
+
+    let workspace = tmp.path().join("Active");
+    std::fs::create_dir(&workspace).unwrap();
+    let imported = workspace.join("ether");
+    let old_default = tmp.path().join("repos").join("ether");
+    for dest in [&imported, &old_default] {
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        git(
+            tmp.path(),
+            &[
+                "clone",
+                "-q",
+                "--origin",
+                "origin",
+                origin.to_str().unwrap(),
+                dest.to_str().unwrap(),
+            ],
+        );
+    }
+
+    let mut cfg = test_config();
+    cfg.default_cwd = workspace.clone();
+    cfg.workspace_root = workspace.canonicalize().unwrap();
+    cfg.state_dir = tmp.path().join("state");
+    let (base, _h) = boot_with_config(cfg).await;
+    let client = reqwest::Client::builder()
+        .default_headers(auth())
+        .build()
+        .unwrap();
+    let start = |body: Value| {
+        let client = client.clone();
+        let base = base.clone();
+        async move {
+            let res = client
+                .post(format!("{base}/api/sessions"))
+                .json(&body)
+                .send()
+                .await
+                .unwrap();
+            let status = res.status();
+            (status, res.text().await.unwrap())
+        }
+    };
+
+    let (status, text) = start(json!({
+        "name": "in-place", "command": ["/bin/cat"], "cwd": imported.to_string_lossy(),
+    }))
+    .await;
+    assert!(status.is_success(), "worktree=false: {status} {text}");
+
+    let (status, text) = start(json!({
+        "name": "cut", "command": ["/bin/cat"], "cwd": imported.to_string_lossy(),
+        "worktree": { "branch": "wi-5008-check", "base_ref": "main" },
+    }))
+    .await;
+    assert!(status.is_success(), "worktree=true: {status} {text}");
+    assert!(has_branch(&imported, "wi-5008-check"));
+
+    let (status, text) = start(json!({
+        "name": "old", "command": ["/bin/cat"], "cwd": old_default.to_string_lossy(),
+    }))
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+}

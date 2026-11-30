@@ -525,6 +525,41 @@ pub(crate) struct ImportRequest<'a> {
     pub event_kind: &'static str,
 }
 
+/// Where an import with no `root_path` clones to (WI-5008). With a session
+/// engine that reports its `workspace_root`, that is `<workspace_root>/<slug>`,
+/// so the new project's sessions start without a later move. With no engine,
+/// or one that cannot say, it is the configured import root, as before. The
+/// cloner refuses an existing directory that is not a clone of the same
+/// remote, so nothing is overwritten.
+fn default_import_destination<C: Clock + 'static, I: IdFactory + 'static>(
+    ctx: &AppContext<C, I>,
+    slug: &str,
+) -> Result<PathBuf, VogtError> {
+    let reported = ctx
+        .engine
+        .as_ref()
+        .and_then(|engine| engine.operational_status().ok())
+        .and_then(|status| {
+            status
+                .get("storage")
+                .and_then(|storage| storage.get("workspace_root"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|root| !root.is_empty())
+                .map(PathBuf::from)
+        });
+    let Some(workspace_root) = reported else {
+        return Ok(ctx.config.resolved_import_root().join(slug));
+    };
+    let workspace_root = workspace_root.canonicalize().map_err(|error| {
+        VogtError::InvalidRequest(format!(
+            "the engine's workspace_root {} cannot be resolved here, so import has nowhere sessions can start: {error}",
+            workspace_root.display()
+        ))
+    })?;
+    Ok(workspace_root.join(slug))
+}
+
 /// Clone the repository, register it, and consolidate it when asked. Ports
 /// `imports.py`'s `import_from_ref`, which both `project.import` and
 /// `forge.import` share. The caller resolves `provider`: the instance file token
@@ -587,7 +622,7 @@ pub(crate) fn import_repository<C: Clock + 'static, I: IdFactory + 'static>(
 
     let destination = match &request.root_path {
         Some(root) => expand_user(Path::new(root)),
-        None => config.resolved_import_root().join(&slug),
+        None => default_import_destination(ctx, &slug)?,
     };
     let outcome = (ctx.cloner)(&CloneRequest {
         remote: remote.clone(),
