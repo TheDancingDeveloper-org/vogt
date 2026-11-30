@@ -494,6 +494,51 @@ if [ "$VOGT_CLI" = agy ]; then
   if command -v vogt-policy-hook >/dev/null 2>&1; then
     vogt-policy-hook install-policy-agy || printf 'session-entrypoint: could not add the agy policy hook; continuing\n' >&2
   fi
+  # The engine's MCP servers (vogt, cadastre and the project's mcp_extra)
+  # arrive Claude-shaped, bearers by ${VAR} reference. agy expands no
+  # references, so each one is resolved here (from the environment, else the
+  # broker) inside a subshell and written only into the 0600
+  # ~/.gemini/config/mcp_config.json, never into argv or the log. A server
+  # whose bearer can't be had is left out; servers the engine does not own
+  # are kept.
+  if jq -e '.mcp_config.mcpServers | type == "object"' "$response" >/dev/null 2>&1; then
+    agy_cfg="$HOME/.gemini/config"; mkdir -p "$agy_cfg"; chmod 700 "$agy_cfg"
+    jq '.mcp_config' "$response" >"$tmp_dir/agy-mcp.in"
+    agy_mcp=$(
+      for k in $(grep -o '[$][{][A-Za-z_][A-Za-z0-9_]*[}]' "$tmp_dir/agy-mcp.in" | tr -d '{}$' | sort -u); do
+        eval "have=\${$k:+x}"
+        if [ -z "$have" ] && command -v vogt-agent-auth >/dev/null 2>&1 && v=$(vogt-agent-auth fetch "$k" 2>/dev/null) && [ -n "$v" ]; then
+          export "$k=$v"
+        fi
+        export "${k?}"
+      done
+      [ -s "$agy_cfg/mcp_config.json" ] && jq -e 'type == "object"' "$agy_cfg/mcp_config.json" >/dev/null 2>&1 &&
+        cp "$agy_cfg/mcp_config.json" "$tmp_dir/agy-mcp.old" || printf '{}' >"$tmp_dir/agy-mcp.old"
+      # shellcheck disable=SC2016,SC2046 # jq's own variables; one positional per server name
+      jq --slurpfile old "$tmp_dir/agy-mcp.old" '
+        def resolve: gsub("\\$\\{(?<k>[A-Za-z_][A-Za-z0-9_]*)\\}"; (($ENV[.k] // "") | if . == "" then "\u0000" else . end));
+        (.mcpServers | to_entries | map(
+          {key, value: ({serverUrl: .value.url}
+            + (if .value.headers then {headers: (.value.headers | map_values(resolve))} else {} end))}
+          | select([.value.headers // {} | .[] | contains("\u0000")] | any | not)) | from_entries) as $new
+        | ($old[0] | if (.mcpServers | type) == "object" then . else . + {mcpServers: {}} end)
+        | .mcpServers = (.mcpServers + $new)
+        | {config: ., names: ($new | keys), dropped: ([$ARGS.positional[]] - ($new | keys))}
+      ' "$tmp_dir/agy-mcp.in" --args $(jq -r '.mcpServers | keys[]' "$tmp_dir/agy-mcp.in") </dev/null
+    ) || agy_mcp=
+    if [ -n "$agy_mcp" ] && printf '%s' "$agy_mcp" | jq '.config' >"$agy_cfg/mcp_config.json.vogt-new" &&
+       chmod 600 "$agy_cfg/mcp_config.json.vogt-new" && mv "$agy_cfg/mcp_config.json.vogt-new" "$agy_cfg/mcp_config.json"; then
+      printf 'session-entrypoint: agy posture: mcp-config %s\n' "$(printf '%s' "$agy_mcp" | jq -r '.names | join(",")')" >&2
+      dropped=$(printf '%s' "$agy_mcp" | jq -r '.dropped | join(",")')
+      [ -z "$dropped" ] || printf 'session-entrypoint: agy MCP servers left out (no bearer): %s\n' "$dropped" >&2
+    else
+      rm -f "$agy_cfg/mcp_config.json.vogt-new"; printf 'session-entrypoint: could not write the agy MCP config; continuing\n' >&2
+    fi
+    unset agy_mcp dropped
+    rm -f "$tmp_dir/agy-mcp.in" "$tmp_dir/agy-mcp.old"
+  else
+    printf 'session-entrypoint: the bootstrap response carries no mcp_config\n' >&2
+  fi
   agy_state="$HOME/.gemini/antigravity-cli"
   agy_seed() { # file jq-filter
     mkdir -p "$(dirname "$1")" 2>/dev/null || return 1
