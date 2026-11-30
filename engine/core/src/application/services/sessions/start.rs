@@ -1368,6 +1368,9 @@ where
         "role=oversight"
     } else if params.mcp_set.as_deref() == Some("full") {
         "mcp_set=full"
+    } else if params.pod_placement.is_some() {
+        // WI-5002: a node, a resource profile or a capability.
+        "a non-default pod placement (node, resources or capabilities)"
     } else {
         return Ok(());
     };
@@ -1415,6 +1418,7 @@ where
     spec.source = subject.source.clone();
     spec.autopilot = autopilot;
     spec.mcp_set = params.mcp_set.clone();
+    spec.pod_placement = params.pod_placement.clone();
     spec.prompt = Some(brief_with_task(
         &subject.brief.text,
         params.task.as_deref(),

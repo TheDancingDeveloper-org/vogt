@@ -79,6 +79,7 @@ where
         permission_mode: None,
         posture_lost_on_resume: false,
         account: None,
+        pod_placement: None,
         budget: None,
         running: None,
         resources: None,
@@ -113,6 +114,7 @@ fn apply_live(summary: &mut SessionSummary, live: &EngineSession) {
     summary.autopilot_nudges = Some(live.autopilot_nudges);
     summary.role = Some(live.role.clone());
     summary.account = live.account.clone();
+    summary.pod_placement = live.pod_placement.clone();
     summary.budget = budget_of_engine(live.budget.as_ref());
     summary.conversation_id = live.conversation_id.clone();
     summary.resources = live.resources.as_ref().map(resources_of);
@@ -356,6 +358,7 @@ pub(super) fn unlinked_summary(
         permission_mode: None,
         posture_lost_on_resume: false,
         account: None,
+        pod_placement: None,
         budget: None,
         running: None,
         resources: None,

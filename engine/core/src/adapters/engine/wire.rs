@@ -371,6 +371,7 @@ fn session_from(summary: c::SessionSummary, kept: Kept) -> EngineSession {
         stopped_by: clean(stopped_by),
         stop_reason: clean(stop_reason),
         account: clean(summary.account),
+        pod_placement: summary.pod_placement,
         done_at: clean(summary.done_at),
         economics,
         budget,

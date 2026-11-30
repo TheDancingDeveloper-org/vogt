@@ -190,6 +190,7 @@ from vogt.application.models import (
     OnboardResult,
     PlaceMetricsParams,
     PlaceMetricsResult,
+    PodPlacementPolicyResult,
     PreferenceGetParams,
     PreferenceGetResult,
     PreferenceSetParams,
@@ -250,6 +251,7 @@ from vogt.application.models import (
     SessionWaitParams,
     SessionWaitResult,
     SetPasswordParams,
+    SetPodPlacementPolicyParams,
     SetSessionRoleParams,
     SetWriteBackParams,
     StartSessionParams,
@@ -1114,6 +1116,34 @@ def build_operations() -> list[Operation[Any, Any]]:
             handler=services.list_session_templates,
             route=HttpRoute("GET", "/sessions/templates"),
             cli=CliBinding(("session", "template-list")),
+        ),
+        Operation(
+            name="pod_placement.get",
+            summary=(
+                "Read the engine's pod placement policy (WI-5002): the node "
+                "allowlist, resource profiles, caps and capability approvals."
+            ),
+            scope="read",
+            mutating=False,
+            params_model=StatusParams,
+            result_model=PodPlacementPolicyResult,
+            handler=services.get_pod_placement_policy,
+            route=HttpRoute("GET", "/pod-placement/policy"),
+            cli=CliBinding(("pod-placement", "get")),
+        ),
+        Operation(
+            name="pod_placement.set",
+            summary=(
+                "Replace the engine's pod placement policy (WI-5002). Only a "
+                "person may set it."
+            ),
+            scope="work.write",
+            mutating=True,
+            params_model=SetPodPlacementPolicyParams,
+            result_model=PodPlacementPolicyResult,
+            handler=services.set_pod_placement_policy,
+            route=HttpRoute("POST", "/pod-placement/policy"),
+            cli=CliBinding(("pod-placement", "set")),
         ),
         Operation(
             name="session.stop",

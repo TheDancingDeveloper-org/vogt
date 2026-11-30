@@ -112,6 +112,8 @@ pub const DERIVED: &[&str] = &[
     "session.start",
     "session.list",
     "session.template_list",
+    "pod_placement.get",
+    "pod_placement.set",
     "session.stop",
     "session.input",
     "session.sweep",
@@ -674,6 +676,16 @@ pub fn derived_schemas() -> Vec<(&'static str, serde_json::Value, serde_json::Va
             "session.template_list",
             schema_of::<system::StatusParams>(),
             schema_of::<session_ops::SessionTemplateListResult>(),
+        ),
+        (
+            "pod_placement.get",
+            schema_of::<system::StatusParams>(),
+            schema_of::<session_ops::PodPlacementPolicyResult>(),
+        ),
+        (
+            "pod_placement.set",
+            schema_of::<session_ops::SetPodPlacementPolicyParams>(),
+            schema_of::<session_ops::PodPlacementPolicyResult>(),
         ),
         (
             "session.stop",

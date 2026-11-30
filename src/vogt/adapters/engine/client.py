@@ -212,6 +212,8 @@ class EngineSession:
     posture_lost_on_resume: bool = False
     #: The Claude Code account it runs under, when one was named.
     account: str | None = None
+    #: The non-default pod placement it was started with (WI-5002).
+    pod_placement: dict[str, Any] | None = None
     #: Who asked the session to stop, and why (WI-913).
     stopped_by: str | None = None
     stop_reason: str | None = None
@@ -261,6 +263,9 @@ class EngineSession:
             permission_mode=_optional_str(payload.get("permission_mode")),
             posture_lost_on_resume=payload.get("posture_lost_on_resume") is True,
             account=_optional_str(payload.get("account")),
+            pod_placement=payload.get("pod_placement")
+            if isinstance(payload.get("pod_placement"), dict)
+            else None,
             stopped_by=_optional_str((payload.get("stop") or {}).get("by"))
             if isinstance(payload.get("stop"), dict)
             else None,
@@ -817,6 +822,7 @@ class EngineClient:
         command: list[str] | None = None,
         template: str | None = None,
         placement: str | None = None,
+        pod_placement: dict[str, Any] | None = None,
         cwd: str,
         env: dict[str, str] | None = None,
         prompt: str | None = None,
@@ -854,6 +860,10 @@ class EngineClient:
             spec["template"] = template
         if placement:
             spec["placement"] = placement
+        if pod_placement:
+            # WI-5002: node, resources and capabilities; the engine checks
+            # them against the operator's policy and the caller's standing.
+            spec["pod_placement"] = pod_placement
         if prompt:
             # The engine writes this to a file on its own state directory and
             # tells the child where it is. Vogt sends the text rather
@@ -955,6 +965,22 @@ class EngineClient:
             [EngineSession.from_payload(row) for row in rows if isinstance(row, dict)],
             count,
         )
+
+    def get_pod_placement_policy(self) -> dict[str, Any]:
+        """The engine's live pod placement policy (WI-5002)."""
+        payload = self._call("/api/pod-placement/policy")
+        return payload if isinstance(payload, dict) else {}
+
+    def set_pod_placement_policy(
+        self, policy: dict[str, Any], *, person: bool
+    ) -> dict[str, Any]:
+        """Replace the policy; the engine honours `person` from this core."""
+        payload = self._call(
+            "/api/pod-placement/policy",
+            method="PUT",
+            payload={"policy": policy, "person": person},
+        )
+        return payload if isinstance(payload, dict) else {}
 
     def list_session_templates(self) -> list[dict[str, Any]]:
         payload = self._call("/api/session-templates")
