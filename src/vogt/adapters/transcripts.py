@@ -63,11 +63,19 @@ _UUID_TAIL = re.compile(
     r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", re.I
 )
 _CODEX_RESUME = re.compile(r"\bcodex\s+resume\s+'?([A-Za-z0-9_.-]+)")
+_AGY_WORD = re.compile(r"\b(?:agy|antigravity)\b")
+_AGY_RESUME = re.compile(r"(?:^|\s)-r[= ]\s*'?([A-Za-z0-9_.-]+)'?(?=\s|$)")
 
 
 #: Agents whose transcripts are Claude Code's JSONL, filed per directory as
 #: `<root>/<claude_key(cwd)>/<conversation>.jsonl`.
 CLAUDE_FORMAT = frozenset({"claude"})
+
+#: Google Antigravity CLI (WI-4966). Its root is agy's `brain` directory and a
+#: conversation is `<root>/<id>/.system_generated/logs/transcript.jsonl`, the
+#: file the engine's `agy_transcript` reads. No working-directory guess: agy's
+#: ids come from its own cache, not a listing.
+AGY = "agy"
 
 
 @dataclass(frozen=True)
@@ -93,6 +101,8 @@ class Reply:
 def agent_of(command: str | None, template: str | None) -> tuple[str, ...]:
     """Which transcript formats to look in, most likely first."""
     hint = f"{command or ''} {template or ''}".lower()
+    if _AGY_WORD.search(hint):
+        return (AGY,)
     if "codex" in hint:
         return ("codex",)
     if "claude" in hint:
@@ -111,6 +121,9 @@ def named_ids(command: str | None) -> list[tuple[str, str]]:
         found.append((match.group(1), basis))
     for match in _CODEX_RESUME.finditer(command):
         found.append((match.group(1), "resume-id"))
+    if _AGY_WORD.search(command.lower()):
+        for match in _AGY_RESUME.finditer(command):
+            found.append((match.group(1), "resume-id"))
     return [(i, b) for i, b in found if _ID.match(i)]
 
 
@@ -161,12 +174,23 @@ def _by_id(agent: str, root: Path, conversation_id: str) -> Path | None:
     it; an id that was absent is remembered for `NEGATIVE_TTL_SECONDS` so a
     miss does not rescan.
     """
+    if agent == AGY:
+        # One known path per id; no index to build. `.` and `..` match the
+        # generic id shape and must not walk out of the brain directory.
+        if not conversation_id.strip("."):
+            return None
+        path = (
+            root / conversation_id / ".system_generated" / "logs" / "transcript.jsonl"
+        )
+        return path if path.is_file() else None
     return _index_for(agent, root).lookup(conversation_id)
 
 
 def _by_cwd(
     agent: str, root: Path, cwd: str, started_at: datetime | None
 ) -> Transcript | None:
+    if agent == AGY:
+        return None
     since = started_at.timestamp() if started_at is not None else 0.0
     if agent in CLAUDE_FORMAT:
         directory = root / claude_key(cwd)
@@ -374,6 +398,8 @@ def last_replies(transcript: Transcript, n: int) -> list[Reply]:
     lines = _tail_lines(transcript.path, TAIL_BYTES)
     if transcript.agent in CLAUDE_FORMAT:
         messages = _claude_messages(lines)
+    elif transcript.agent == AGY:
+        messages = _agy_messages(lines)
     else:
         messages = _codex_messages(lines)
     picked = messages[-n:] if n > 0 else []
@@ -459,6 +485,38 @@ def _codex_messages(lines: list[bytes]) -> list[tuple[str, datetime | None]]:
         if text:
             found.append((text, _when(entry.get("timestamp"))))
     return found
+
+
+def _agy_messages(lines: list[bytes]) -> list[tuple[str, datetime | None]]:
+    """Each `PLANNER_RESPONSE` step with any `content`, in file order.
+
+    The same shape as the engine's `agy_transcript::last_reply_in`.
+    """
+    found: list[tuple[str, datetime | None]] = []
+    for entry in _parsed(lines):
+        if entry.get("type") != "PLANNER_RESPONSE":
+            continue
+        text = _agy_content_text(entry.get("content"))
+        if text is not None:
+            found.append((text, _when(entry.get("timestamp"))))
+    return found
+
+
+def _agy_content_text(content: object) -> str | None:
+    """A step's `content`: a string, or the `text` parts of an array."""
+    if isinstance(content, str):
+        text = content
+    elif isinstance(content, list):
+        parts: list[str] = []
+        for part in content:
+            if isinstance(part, str):
+                parts.append(part)
+            elif isinstance(part, dict) and isinstance(part.get("text"), str):
+                parts.append(part["text"])
+        text = "\n".join(parts)
+    else:
+        return None
+    return text if text.strip() else None
 
 
 def _when(value: object) -> datetime | None:
