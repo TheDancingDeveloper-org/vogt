@@ -586,14 +586,24 @@ if [ "$VOGT_CLI" = agy ]; then
   # engine's own servers written above (vogt, cadastre, mcp_extra) are
   # pre-allowed, one `mcp(<server>/*)` rule each in settings.json's
   # permissions.allow (agy's own rule syntax; it ships mcp(chrome-devtools/*)).
-  # No command, file or URL rule is added and permissions are never skipped.
+  # Operator decision on WI-4965 (dec_01M8NGA6GT6SGBNKGFSHAWQKF0): agy's own
+  # terminal sandbox is off in pods (enableTerminalSandbox=false), because
+  # the pod is the boundary (seccomp, AppArmor, egress policy, admission guard,
+  # the vogt policy hook). Without the sandbox agy leaves auto mode and asks
+  # before every command, so shell commands are pre-allowed too: command(*).
+  # The vogt PreToolUse hook (hooks.json above) still runs first, and its
+  # "deny" is a hard block that no allow rule overrides (agy's hook docs:
+  # "deny: Hard block the execution immediately"). Existing deny rules are kept.
+  # No file or URL rule is added and --dangerously-skip-permissions is never used.
   # shellcheck disable=SC2016 # $cwd and $mcp are jq's, bound by --arg/--argjson
   if agy_seed "$agy_state/cache/onboarding.json" '.onboardingComplete = true | .consumerOnboardingComplete = true'      && agy_seed "$agy_state/settings.json" '
        (if (.trustedWorkspaces // [] | type) != "array" then . elif (.trustedWorkspaces // [] | index($cwd)) then . else .trustedWorkspaces = ((.trustedWorkspaces // []) + [$cwd]) end)
-       | ([$mcp[] | "mcp(\(.)/*)"]) as $rules
-       | if ($rules | length) == 0 or (.permissions // {} | type) != "object" or (.permissions.allow // [] | type) != "array" then .
+       | .enableTerminalSandbox = false
+       | (["command(*)"] + [$mcp[] | "mcp(\(.)/*)"]) as $rules
+       | if (.permissions // {} | type) != "object" or (.permissions.allow // [] | type) != "array" then .
          else .permissions.allow = ((.permissions.allow // []) + ($rules - (.permissions.allow // []))) end'; then
     printf 'session-entrypoint: agy posture: first-run dialogs pre-answered for %s\n' "$work_dir" >&2
+    printf 'session-entrypoint: agy posture: terminal sandbox off, shell commands pre-allowed (policy hook still gates)\n' >&2
     [ "$agy_mcp_names" = '[]' ] || printf 'session-entrypoint: agy posture: MCP tools pre-allowed for %s\n' "$(printf '%s' "$agy_mcp_names" | jq -r 'join(",")')" >&2
   else
     printf 'session-entrypoint: could not pre-answer agy first-run dialogs; it may ask\n' >&2
