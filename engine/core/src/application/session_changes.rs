@@ -133,7 +133,7 @@ fn session_wait_any<C: Clock, I: IdFactory>(
 
 /// Whether the caller is an oversight-role session. Anyone the engine cannot
 /// place (a person, a token with no session) is not.
-fn caller_is_oversight<C: Clock, I: IdFactory>(ctx: &AppContext<C, I>) -> bool {
+pub(crate) fn caller_is_oversight<C: Clock, I: IdFactory>(ctx: &AppContext<C, I>) -> bool {
     let Ok(Some(own)) = crate::application::grants::own_engine_session(ctx) else {
         return false;
     };

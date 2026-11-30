@@ -262,6 +262,9 @@ pub struct UpdateProjectParams {
     /// Replaces the project's agent policy entirely. Leave unset to keep it. `forbidden_text` entries are regexes and must compile, and so must `landing.branch_pattern` once `{n}` stands for a number; `landing.merge_mode` is `fast_forward` or `rebase` — `merge` is refused. A pattern that does not compile is refused rather than stored.
     #[serde(default)]
     pub agent_policy: Option<AgentPolicy>,
+    /// Move the project's checkout (WI-5008). A person or an oversight session only; a worker is refused. The path must be absolute, exist, sit inside the session engine's workspace_root after symlinks are followed (the check session_start applies), and be a git checkout whose origin is the project's repo_url. The old and new paths are audited. Leave unset to keep it.
+    #[serde(default)]
+    pub root_path: Option<String>,
     /// Why this write is being made (audited).
     #[schemars(length(min = 1))]
     pub reason: String,

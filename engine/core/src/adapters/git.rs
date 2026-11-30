@@ -344,8 +344,13 @@ pub fn remote_default_branch(
     parse_symref_head(&out)
 }
 
+/// The `origin` URL of the checkout at `root`, or `None` when it has none.
+pub fn origin_url(root: &Path) -> Result<Option<String>, VogtError> {
+    read(root, &["remote", "get-url", "origin"])
+}
+
 /// Compare two remotes ignoring the ways git spells the same one.
-fn same_remote(left: &str, right: &str) -> bool {
+pub fn same_remote(left: &str, right: &str) -> bool {
     normalise(left) == normalise(right)
 }
 
