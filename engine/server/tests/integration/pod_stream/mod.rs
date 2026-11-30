@@ -410,6 +410,7 @@ fn default_account_onboarding(
         accounts_root: None,
         accounts: vogt_engine_server::claude_config::parse_accounts(Some(&accounts.join(","))),
         codex_policy: Ok(None),
+        agy_accounts: Vec::new(),
     }
 }
 

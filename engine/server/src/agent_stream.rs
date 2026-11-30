@@ -1412,7 +1412,11 @@ fn pod_bundle(
     // refuses one for a non-Claude CLI), but its rollout belongs to the
     // conversation, not an account: snapshot it with an empty account or a
     // wake would seed nothing and start fresh (WI-3873).
-    let snapshot_account = account.or_else(|| (cli == "codex").then_some(""));
+    // An agy account names a stored token the pod fetches itself (WI-5026),
+    // not a Claude login: no bundle is cut for it.
+    let snapshot_account = account
+        .filter(|_| cli != "agy")
+        .or_else(|| (cli == "codex").then_some(""));
     if let Some(account) = snapshot_account {
         let files = state
             .sessions

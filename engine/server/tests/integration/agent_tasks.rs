@@ -1657,6 +1657,7 @@ async fn a_named_claude_account_runs_the_session_in_its_own_config_dir() {
             acct2.display()
         ))),
         codex_policy: Ok(None),
+        agy_accounts: Vec::new(),
     };
     let stub = tmp.path().join("bin").join("claude");
     std::fs::write(

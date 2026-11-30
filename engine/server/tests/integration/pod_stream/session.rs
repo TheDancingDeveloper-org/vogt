@@ -74,6 +74,69 @@ async fn a_claude_pod_without_an_account_takes_the_default() {
     }
 }
 
+/// WI-5026: an agy pod carries the account it names to its bootstrap, where
+/// the entrypoint fetches AGY_TOKEN_<NAME>; none named sends none (the pod's
+/// default agy account), takes no Claude default and cuts no Claude bundle.
+/// A name off ENGINE_AGENT_AGY_ACCOUNTS is refused with a 400, never started.
+#[tokio::test]
+async fn an_agy_pod_runs_on_its_allowlisted_account_and_refuses_others() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_path_buf();
+    let mut h = harness_cfg(
+        false,
+        Some(SessionTemplate::default_templates()),
+        move |cfg| {
+            cfg.agent_onboarding = default_account_onboarding(&root);
+            cfg.agent_onboarding.agy_accounts =
+                vogt_engine_server::claude_config::parse_agy_accounts(Some("workspace, agy2"));
+        },
+    )
+    .await;
+    let body = |account: Option<&str>| {
+        let mut body = json!({
+            "name": "agy-pod",
+            "template": "Antigravity (protected)",
+            "placement": "pod",
+        });
+        if let Some(account) = account {
+            body["account"] = json!(account);
+        }
+        body
+    };
+    for (named, want) in [(Some("agy2"), "agy2"), (None, "")] {
+        let id = h.start_body(body(named)).await;
+        let (_, token) = h.created.recv().await.unwrap();
+        let boot: Value = h
+            .bootstrap_as(id, &token, "agy")
+            .await
+            .json()
+            .await
+            .unwrap();
+        let (account, login) = seeded_login(&boot);
+        assert_eq!(account, want, "{boot}");
+        assert!(login.is_empty(), "an agy pod got a Claude login: {boot}");
+    }
+    for refused in ["acct2", "agy3"] {
+        let response = h
+            .client
+            .post(format!("{}/api/sessions", h.base))
+            .json(&body(Some(refused)))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{refused}");
+        let text = response.text().await.unwrap();
+        assert!(
+            text.contains("ENGINE_AGENT_AGY_ACCOUNTS") || text.contains("is not one of"),
+            "{text}"
+        );
+    }
+    assert!(
+        h.created.try_recv().is_err(),
+        "a refused agy start spawned a pod"
+    );
+}
+
 /// WI-3869: a pod Codex's rollout, shipped by the real
 /// `vogt-session-agent` at the path contract, lands under the engine's
 /// Codex home, and `session.last_reply` on a real `vogt-core` returns the

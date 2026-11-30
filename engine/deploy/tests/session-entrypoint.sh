@@ -642,6 +642,18 @@ grep -q 'stored the rotated agy login back to AGY_TOKEN_TEAM_B' <<<"$out" || fai
 [[ $(cat "$tmp/agyrot/secrets/AGY_TOKEN_TEAM_B") == "$TOK2" ]] || fail "stored value is not the rotated login"
 grep -qx 'store AGY_TOKEN_TEAM_B' "$tmp/agyrot/agent-auth.calls" || fail "store call shape"
 ! grep -q 'dummy' - "$tmp/agyrot/agent-auth.calls" <<<"$out" || fail "the rotated token leaked"
+# WI-5026: account agy2 fetches AGY_TOKEN_AGY2 even with a workspace login
+# stored, and a missing agy2 login never falls back to the workspace one.
+agytok "$tmp/agy2" "$TOK1" AGY_TOKEN_WORKSPACE; agytok "$tmp/agy2" "$TOK2" AGY_TOKEN_AGY2
+out=$(run_case "$tmp/agy2" VOGT_CLI=agy BUNDLE_JSON='{}' VOGT_SESSION_ACCOUNT=agy2 2>&1) || fail "agy2 pod: $out"
+[[ $(cat "$tmp/agy2/$agytf") == "$TOK2" ]] || fail "agy2 pod did not get the agy2 login"
+grep -q 'agy posture: signed in from AGY_TOKEN_AGY2 (account agy2)' <<<"$out" || fail "agy2 posture: $out"
+! grep -q 'fetch AGY_TOKEN_WORKSPACE' "$tmp/agy2/agent-auth.calls" || fail "agy2 pod fetched the workspace login"
+agytok "$tmp/agy2none" "$TOK1" AGY_TOKEN_WORKSPACE
+out=$(run_case "$tmp/agy2none" VOGT_CLI=agy BUNDLE_JSON='{}' VOGT_SESSION_ACCOUNT=agy2 2>&1) || fail "agy2 without token: $out"
+grep -q 'could not fetch AGY_TOKEN_AGY2' <<<"$out" || fail "agy2 missing-token line: $out"
+[ ! -e "$tmp/agy2none/$agytf" ] || fail "agy2 pod fell back to the workspace login"
+! grep -q 'fetch AGY_TOKEN_WORKSPACE' "$tmp/agy2none/agent-auth.calls" || fail "agy2 pod fetched the workspace login"
 # Another pod on the same account stored first: its login wins.
 agytok "$tmp/agyrace" "$TOK1" AGY_TOKEN_WORKSPACE
 out=$(run_case "$tmp/agyrace" VOGT_CLI=agy BUNDLE_JSON='{}' AGENT_ROTATE="$TOK2" OTHER_POD_STORES="$TOK1B-other" OTHER_POD_VAR=AGY_TOKEN_WORKSPACE 2>&1) || fail "agy race: $out"

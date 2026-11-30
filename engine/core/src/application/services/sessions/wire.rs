@@ -527,6 +527,9 @@ impl<'de> serde::Deserialize<'de> for StartRequest {
                         }
                     })
                     .transpose()?,
+                account: optional_string(params, "account")?
+                    .map(|text| text.trim().to_string())
+                    .filter(|text| !text.is_empty()),
             };
             Ok(Self {
                 params: parsed,

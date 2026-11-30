@@ -1411,6 +1411,7 @@ async fn a_claude_pod_gets_a_signed_in_bundle_and_can_write_it_back() {
                     dir.display()
                 ))),
                 codex_policy: Ok(None),
+                agy_accounts: Vec::new(),
             };
         },
     )

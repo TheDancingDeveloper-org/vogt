@@ -75,6 +75,10 @@ pub struct Onboarding {
     /// is an error the launch must refuse — never a reason to start without
     /// the managed Codex policy. See [`codex_policy_from`].
     pub codex_policy: Result<Option<PathBuf>, String>,
+    /// The agy accounts a session may name (`ENGINE_AGENT_AGY_ACCOUNTS`,
+    /// WI-5026). An agy pod fetches `AGY_TOKEN_<NAME>` for its account; a name
+    /// not listed here is refused, never run on the default login.
+    pub agy_accounts: Vec<String>,
 }
 
 /// One Claude Code subscription account: a name callers use, and the
@@ -98,6 +102,28 @@ pub fn is_account_name(name: &str) -> bool {
             .next()
             .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
+/// `ENGINE_AGENT_AGY_ACCOUNTS`, read: comma-separated account names
+/// (WI-5026). A malformed or duplicate name is skipped with a warning.
+pub fn parse_agy_accounts(value: Option<&str>) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for name in value.unwrap_or_default().split(',').map(str::trim) {
+        if name.is_empty() {
+            continue;
+        }
+        if !is_account_name(name) {
+            tracing::warn!(
+                name,
+                "ENGINE_AGENT_AGY_ACCOUNTS name is not [a-z0-9][a-z0-9_-]{{0,31}}; ignored"
+            );
+            continue;
+        }
+        if !names.iter().any(|known| known == name) {
+            names.push(name.to_string());
+        }
+    }
+    names
 }
 
 /// `ENGINE_AGENT_CLAUDE_ACCOUNTS`, read: comma-separated `name=/abs/dir`
@@ -373,6 +399,7 @@ impl Default for Onboarding {
             // A hand-built config has no policy. A named missing file is the
             // error; "not configured" is not.
             codex_policy: Ok(None),
+            agy_accounts: Vec::new(),
         }
     }
 }
@@ -434,7 +461,27 @@ impl Onboarding {
             codex_policy: codex_policy_from(
                 std::env::var("ENGINE_AGENT_CODEX_POLICY").ok().as_deref(),
             ),
+            agy_accounts: parse_agy_accounts(
+                std::env::var("ENGINE_AGENT_AGY_ACCOUNTS").ok().as_deref(),
+            ),
         }
+    }
+
+    /// Whether an agy session may name `name` (WI-5026), or why not.
+    pub fn agy_account(&self, name: &str) -> std::result::Result<(), String> {
+        if self.agy_accounts.iter().any(|known| known == name) {
+            return Ok(());
+        }
+        Err(if self.agy_accounts.is_empty() {
+            format!(
+                "agy account {name:?}: no agy accounts are configured (ENGINE_AGENT_AGY_ACCOUNTS)"
+            )
+        } else {
+            format!(
+                "agy account {name:?} is not one of {}",
+                self.agy_accounts.join(", ")
+            )
+        })
     }
 
     /// The `CLAUDE_CONFIG_DIR` for the account `name`, or why there is none.
@@ -833,6 +880,23 @@ fn toml_basic_string(value: &str) -> String {
 mod tests {
     use super::*;
 
+    /// WI-5026: the agy allowlist keeps valid, distinct names, and an agy
+    /// account is allowed only when listed.
+    #[test]
+    fn agy_accounts_are_an_allowlist() {
+        let names = parse_agy_accounts(Some(" workspace,agy2,,Bad.Name,agy2 "));
+        assert_eq!(names, vec!["workspace".to_string(), "agy2".to_string()]);
+        let onboarding = Onboarding {
+            agy_accounts: names,
+            ..Onboarding::default()
+        };
+        assert_eq!(onboarding.agy_account("agy2"), Ok(()));
+        let err = onboarding.agy_account("agy3").unwrap_err();
+        assert!(err.contains("is not one of workspace, agy2"), "{err}");
+        let none = Onboarding::default().agy_account("agy2").unwrap_err();
+        assert!(none.contains("ENGINE_AGENT_AGY_ACCOUNTS"), "{none}");
+    }
+
     #[test]
     fn trust_is_recorded_once_and_everything_else_is_kept() {
         let dir = tempfile::tempdir().unwrap();
@@ -1104,6 +1168,7 @@ mod tests {
             account_concurrency_cap: 8,
             default_account: None,
             codex_policy: Ok(None),
+            agy_accounts: Vec::new(),
         };
         let env = vec![("CLAUDE_CONFIG_DIR".to_string(), "/cfg".to_string())];
         assert_eq!(
