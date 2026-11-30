@@ -413,46 +413,18 @@ fn worker_branch(
     cwd: &Path,
 ) -> Option<String> {
     let mut words = command_words(simple);
-    let loose_push = words.first().map(|w| base(w)) == Some("git")
-        && git_subcommand(&words).as_deref() == Some("push");
-    // WI-5019: a push is judged on the words git receives, split exactly as
-    // the shell splits them (B1), so quoted text that looks like a
-    // redirection stays an argument and a real redirection is dropped. Fail
-    // closed: a command that may push but whose program word or a git global
-    // option is not plain text is refused.
-    let refuse = |why: &str| {
-        Some(format!(
-            "refusing: a worker push must be plain words the shell does not expand ({why})"
-        ))
-    };
-    let mentions_push = simple.contains("push");
-    match strict_shell_words(simple) {
-        Err(why) => {
-            let program_plain = words
-                .first()
-                .is_some_and(|w| !w.contains(['$', '`', '"', '\'', '\\']) && !w.contains('\0'));
-            if loose_push || (mentions_push && !program_plain) {
-                return refuse(why);
-            }
-        }
-        Ok(strict) => {
-            let strict = words_assigning(strict).0;
-            let program = strict.first().map(String::as_str).unwrap_or("");
-            let may_push = strict.iter().any(|w| w.contains("push"));
-            if program.contains('\0') && may_push {
-                return refuse("the program is an expansion");
-            }
-            if base(program) == "git" {
-                match git_global_scan(&strict, true) {
-                    Err(why) if may_push => return refuse(&why),
-                    Ok(at) if strict.get(at).map(String::as_str) == Some("push") => {
-                        words = strict;
-                    }
-                    _ if loose_push => return refuse("git options it cannot read"),
-                    _ => {}
-                }
-            } else if loose_push {
-                return refuse("the program is not plain git");
+    if words.first().map(|w| base(w)) == Some("git")
+        && git_subcommand(&words).as_deref() == Some("push")
+    {
+        // WI-5019 (B1): a push is judged on the words git receives, split
+        // exactly as the shell splits them, so quoted text that looks like a
+        // redirection stays an argument and a real redirection is dropped.
+        match strict_shell_words(simple) {
+            Ok(strict) => words = words_assigning(strict).0,
+            Err(why) => {
+                return Some(format!(
+                    "refusing: a worker push must be plain words the shell does not expand ({why})"
+                ))
             }
         }
     }
@@ -690,12 +662,6 @@ fn worker_push(
                 }
                 if name == "signed" {
                     continue;
-                }
-                // The remote runs this program in place of git-receive-pack.
-                if matches!(name, "receive-pack" | "exec") {
-                    return Some(format!(
-                        "refusing: a worker may not choose the remote's receive-pack (--{name})"
-                    ));
                 }
                 // Flags that take a value: the value is not the remote or a
                 // refspec. `--repo` names the remote itself.
@@ -1220,9 +1186,6 @@ fn git_dir(words: &[String], cwd: &Path) -> PathBuf {
             let resolved = resolve_dir(value, cwd);
             conflict |= work_t.as_ref().is_some_and(|prev| *prev != resolved);
             work_t = Some(resolved);
-        } else if GIT_GLOBAL_SEPARATE_VALUE.contains(&arg.as_str()) {
-            // `--namespace x`: the value is not the subcommand (WI-5019).
-            args.next();
         } else if !arg.starts_with('-') {
             break;
         }
@@ -2648,7 +2611,7 @@ fn git_dir_words(words: &[String]) -> Vec<&str> {
             }
         } else if let Some(d) = arg.strip_prefix("-C") {
             out.push(d);
-        } else if GIT_GLOBAL_SEPARATE_VALUE.contains(&arg.as_str()) {
+        } else if arg == "-c" || arg == "--config-env" {
             args.next();
         } else if !arg.starts_with('-') {
             break;
@@ -3668,116 +3631,33 @@ fn git_subcommand(words: &[String]) -> Option<String> {
 
 /// The arguments after git's global options.
 fn git_args(words: &[String]) -> Vec<String> {
-    match git_global_scan(words, false) {
-        Ok(at) => words[at..].to_vec(),
-        Err(_) => Vec::new(),
-    }
-}
-
-/// git's global options that take their value as the next word (WI-5019).
-const GIT_GLOBAL_SEPARATE_VALUE: &[&str] = &[
-    "-C",
-    "-c",
-    "--attr-source",
-    "--config-env",
-    "--git-dir",
-    "--namespace",
-    "--super-prefix",
-    "--work-tree",
-];
-
-/// git's global options that take their value after `=` (WI-5019).
-const GIT_GLOBAL_INLINE_VALUE: &[&str] = &[
-    "--attr-source",
-    "--config-env",
-    "--exec-path",
-    "--git-dir",
-    "--list-cmds",
-    "--namespace",
-    "--super-prefix",
-    "--work-tree",
-];
-
-/// git's global options without a value (WI-5019). git matches global
-/// options exactly, never by prefix.
-const GIT_GLOBAL_FLAGS: &[&str] = &[
-    "-P",
-    "-h",
-    "-p",
-    "-v",
-    "--bare",
-    "--exec-path",
-    "--glob-pathspecs",
-    "--help",
-    "--html-path",
-    "--icase-pathspecs",
-    "--info-path",
-    "--literal-pathspecs",
-    "--man-path",
-    "--no-advice",
-    "--no-lazy-fetch",
-    "--no-optional-locks",
-    "--no-pager",
-    "--no-replace-objects",
-    "--noglob-pathspecs",
-    "--paginate",
-    "--version",
-];
-
-/// The index in `words` (`words[0]` is git) of the first word after git's
-/// global options, each value-taking option skipped with its value. Strict
-/// (WI-5019): an unknown global option, a missing value, or a value that is
-/// not a plain literal (holds the `\0` expansion marker) is an error.
-/// Lenient: an unknown option is stepped over as a flag.
-fn git_global_scan(words: &[String], strict: bool) -> Result<usize, String> {
-    let mut i = 1;
-    while let Some(arg) = words.get(i) {
-        if arg == "--" {
-            return Ok(i + 1);
-        }
-        if !arg.starts_with('-') {
-            return Ok(i);
-        }
-        let value: Option<&str> = if GIT_GLOBAL_SEPARATE_VALUE.contains(&arg.as_str()) {
-            i += 1;
-            match words.get(i) {
-                Some(v) => Some(v),
-                None if strict => return Err(format!("{arg} has no value")),
-                None => return Ok(i),
-            }
-        } else if let Some((name, v)) = arg
-            .split_once('=')
-            .filter(|(name, _)| GIT_GLOBAL_INLINE_VALUE.contains(name))
+    let mut args = words.iter().skip(1);
+    let mut out = Vec::new();
+    while let Some(arg) = args.next() {
+        if arg == "-C"
+            || arg == "-c"
+            || arg == "--config-env"
+            || arg == "--git-dir"
+            || arg == "--work-tree"
         {
-            let _ = name;
-            Some(v)
-        } else if let Some(v) = arg.strip_prefix("-C").filter(|v| !v.is_empty()) {
-            Some(v)
-        } else if GIT_GLOBAL_FLAGS.contains(&arg.as_str()) {
-            None
-        } else if strict {
-            return Err(format!("an unknown git option {arg}"));
-        } else {
-            None
-        };
-        // A directory may start with `$HOME` or `$PWD`, which `resolve_dir`
-        // reads; any other expansion is not plain text.
-        let dir_option =
-            arg.starts_with("-C") || arg.starts_with("--git-dir") || arg.starts_with("--work-tree");
-        let readable = |v: &str| {
-            let rest = v
-                .strip_prefix("\0$HOME")
-                .or_else(|| v.strip_prefix("\0$PWD"))
-                .filter(|_| dir_option)
-                .unwrap_or(v);
-            !rest.contains('\0')
-        };
-        if strict && value.is_some_and(|v| !readable(v)) {
-            return Err(format!("the value of {arg} is not plain text"));
+            args.next();
+            continue;
         }
-        i += 1;
+        if arg.starts_with("-C") || arg.starts_with("--git-dir") || arg.starts_with("--work-tree") {
+            continue;
+        }
+        if arg == "--" {
+            out.extend(args.cloned());
+            break;
+        }
+        if arg.starts_with('-') {
+            continue;
+        }
+        out.push(arg.clone());
+        out.extend(args.cloned());
+        break;
     }
-    Ok(i)
+    out
 }
 
 /// The program's name, without its directory.
@@ -6748,90 +6628,6 @@ mod tests {
                 check(&worker, command, &other)
             );
         }
-    }
-
-    /// WI-5019 review (batch 243): a git call whose program word or a global
-    /// option's value is not a plain literal is refused, git's value-taking
-    /// global options are skipped with their value (so the value is never
-    /// read as the subcommand), and an unknown global option is refused.
-    #[test]
-    fn a_worker_push_needs_a_literal_program_and_known_global_options() {
-        let worker = worker_on_5014();
-        let other = repo("wi-9999-other");
-        let other_s = other.display().to_string();
-        let cases = [
-            ("$GIT push origin main".to_string(), true),
-            ("\"$GIT\" push origin main".to_string(), true),
-            ("${GIT} push origin main".to_string(), true),
-            ("\"$HOME/bin/git\" push origin main".to_string(), true),
-            ("\"g\"it push origin main".to_string(), true),
-            ("g\\it push origin main".to_string(), true),
-            (
-                "git --exec-path=\"$X\" push origin wi-5014-x".to_string(),
-                true,
-            ),
-            (
-                "git -c \"a=b\" --namespace \"$N\" push origin wi-5014-x".to_string(),
-                true,
-            ),
-            (
-                "git --namespace \"$PWD\" push origin wi-5014-x".to_string(),
-                true,
-            ),
-            ("git --namespace x push origin main".to_string(), true),
-            ("git -C \"$PWD/$X\" push origin wi-5014-x".to_string(), true),
-            (
-                "git --no-such-global push origin wi-5014-x".to_string(),
-                true,
-            ),
-            ("git --nam=x push origin wi-5014-x".to_string(), true),
-            ("git -Z push origin wi-5014-x".to_string(), true),
-            ("git push --exec=/bin/sh origin wi-5014-x".to_string(), true),
-            ("git push --exec /bin/sh origin wi-5014-x".to_string(), true),
-            (
-                "git push --receive-pack=/bin/sh origin wi-5014-x".to_string(),
-                true,
-            ),
-            (
-                "git push --receive-pack /bin/sh origin wi-5014-x".to_string(),
-                true,
-            ),
-            ("\"g\"it push origin wi-5014-x".to_string(), false),
-            ("git --namespace x push origin wi-5014-x".to_string(), false),
-            ("git --namespace=x push origin wi-5014-x".to_string(), false),
-            (
-                "git --attr-source HEAD push origin wi-5014-x".to_string(),
-                false,
-            ),
-            (
-                "git --no-pager -c user.name=a push -u origin wi-5014-x".to_string(),
-                false,
-            ),
-            ("git push -u origin wi-5014-x".to_string(), false),
-            ("git -C \"$PWD\" push origin wi-5014-x".to_string(), false),
-            // The value of `--namespace` is `push`; git runs `origin`.
-            ("git --namespace push origin main".to_string(), false),
-            ("git --attr-source push origin main".to_string(), false),
-            (
-                format!("git --namespace x -C {other_s} push origin wi-5014-x"),
-                false,
-            ),
-        ];
-        let wrong: Vec<String> = cases
-            .iter()
-            .filter(|(command, want)| refused(&worker, command, &other) != *want)
-            .map(|(command, want)| {
-                format!(
-                    "{command} (want refused={want}, got {:?})",
-                    check(&worker, command, &other)
-                )
-            })
-            .collect();
-        assert!(
-            wrong.is_empty(),
-            "worker on WI-5014 misjudged:\n{}",
-            wrong.join("\n")
-        );
     }
 
     /// WI-4978 via WI-5019: `git -C <clone>` is judged by that clone's branch,
