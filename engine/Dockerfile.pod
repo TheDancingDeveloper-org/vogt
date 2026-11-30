@@ -85,6 +85,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PNPM_HOME=/cache/pnpm \
     PIP_CACHE_DIR=/cache/pip \
     UV_CACHE_DIR=/cache/uv \
+    GOPATH=/cache/go \
+    GOMODCACHE=/cache/go/pkg/mod \
+    GOCACHE=/cache/go-build \
+    GOLANGCI_LINT_CACHE=/cache/golangci-lint \
+    GOTOOLCHAIN=local \
+    GOMAXPROCS=2 \
     UV_TOOL_BIN_DIR=/usr/local/bin \
     NPM_CONFIG_PREFIX=/usr/local \
     PATH=/usr/local/bin:/usr/local/sbin:/home/vogt/.local/bin:/opt/rust/cargo/bin:/opt/flutter/bin:/opt/android-sdk/platform-tools:/opt/android-sdk/cmdline-tools/latest/bin:$PATH
@@ -265,6 +271,48 @@ RUN set -eu; \
     /usr/local/bin/agy --version >/dev/null
 ENV AGY_CLI_DISABLE_AUTO_UPDATE=true
 
+# The Go toolchain (WI-5046), pinned in `agent-versions.env` with its release
+# checksums so the pod image and stack image (`engine/Dockerfile`) cannot drift.
+# `GOTOOLCHAIN=local` stops Go from downloading an unpinned toolchain at run
+# time; `GOMAXPROCS=2` keeps `go build`/`go test`/`golangci-lint` within a
+# 6 GiB pod's memory budget (the engine overrides `GOMAXPROCS` and sets
+# `GOMEMLIMIT` per pod from the effective resource limits).
+RUN set -eu; \
+    . /usr/local/share/vogt/agent-versions.env; \
+    go_version="$VOGT_GO_VERSION"; \
+    case "$TARGETARCH" in \
+        amd64) go_arch=amd64; go_sum="$VOGT_GO_SHA256_LINUX_AMD64" ;; \
+        arm64) go_arch=arm64; go_sum="$VOGT_GO_SHA256_LINUX_ARM64" ;; \
+        *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://go.dev/dl/go${go_version}.linux-${go_arch}.tar.gz" -o /tmp/go.tar.gz; \
+    echo "$go_sum  /tmp/go.tar.gz" | sha256sum -c -; \
+    rm -rf /usr/local/go; \
+    tar -xzf /tmp/go.tar.gz -C /usr/local; \
+    rm -f /tmp/go.tar.gz; \
+    ln -sfn /usr/local/go/bin/go /usr/local/bin/go; \
+    ln -sfn /usr/local/go/bin/gofmt /usr/local/bin/gofmt; \
+    go version | grep -qF "go${go_version} "
+
+# golangci-lint (WI-5046) so Go worker pods can run `make lint` locally without
+# downloading unpinned binaries. Pinned by version and per-arch release sha256.
+ARG GOLANGCI_LINT_VERSION=2.15.0
+ARG GOLANGCI_LINT_SHA256_AMD64=9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
+ARG GOLANGCI_LINT_SHA256_ARM64=b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998
+RUN set -eu; \
+    case "$TARGETARCH" in \
+        amd64) gl_arch=amd64; gl_sum="$GOLANGCI_LINT_SHA256_AMD64" ;; \
+        arm64) gl_arch=arm64; gl_sum="$GOLANGCI_LINT_SHA256_ARM64" ;; \
+        *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    gl_dir="golangci-lint-${GOLANGCI_LINT_VERSION}-linux-${gl_arch}"; \
+    curl -fsSL "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/${gl_dir}.tar.gz" -o /tmp/golangci-lint.tar.gz; \
+    echo "$gl_sum  /tmp/golangci-lint.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/golangci-lint.tar.gz -C /tmp "${gl_dir}/golangci-lint"; \
+    install -m 0755 "/tmp/${gl_dir}/golangci-lint" /usr/local/bin/golangci-lint; \
+    rm -rf /tmp/golangci-lint.tar.gz "/tmp/${gl_dir}"; \
+    golangci-lint --version | grep -qF "${GOLANGCI_LINT_VERSION}"
+
 # The GitHub CLI (WI-4512), pinned and checksummed exactly as the stack image
 # does (engine/Dockerfile, WI-4325) from the same manifest. gh reads GH_TOKEN
 # from the environment; no credential or `gh auth` state is baked in. The
@@ -324,7 +372,7 @@ RUN if existing="$(getent passwd 1000 | cut -d: -f1)" && [ -n "$existing" ]; the
     && cp -rn /etc/skel/. /home/vogt/ \
     && chown -R 1000:1000 /home/vogt \
     && install -d -o 1000 -g 1000 -m 0700 /run/vogt /work \
-    && install -d -o 1000 -g 1000 /home/vogt/Working /home/vogt/.config /cache/xdg /cache/npm /cache/pnpm /cache/pip /cache/uv
+    && install -d -o 1000 -g 1000 /home/vogt/Working /home/vogt/.config /cache/xdg /cache/npm /cache/pnpm /cache/pip /cache/uv /cache/go /cache/go/pkg/mod /cache/go-build /cache/golangci-lint
 
 # The Codex managed policy is only a policy if the session user can read it:
 # `requirements.toml` being 0644 says nothing when its parent /etc/codex is
