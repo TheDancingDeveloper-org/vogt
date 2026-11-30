@@ -848,6 +848,38 @@ pub struct SessionHibernation {
     pub superseded_by: Option<String>,
 }
 
+/// The non-default pod placement a session was started with (WI-5002).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionPodPlacement {
+    /// The node it was placed on.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_string")]
+    pub node: Option<String>,
+    /// The resource profile, or `custom`.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_string")]
+    pub profile: Option<String>,
+    /// The CPU limit it was given.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_string")]
+    pub cpu: Option<String>,
+    /// The memory limit it was given.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_string")]
+    pub memory: Option<String>,
+    /// The session-tmp size.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_string")]
+    pub tmp: Option<String>,
+    /// The capabilities it was given.
+    #[serde(default)]
+    pub capabilities: Option<Vec<String>>,
+    /// Node directories mounted read-only.
+    #[serde(default)]
+    pub host_paths: Option<Vec<String>>,
+}
+
 /// What a session's process tree holds, as the engine last sampled it.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1095,6 +1127,9 @@ pub struct SessionSummary {
     #[serde(default)]
     #[schemars(schema_with = "optional_string")]
     pub account: Option<String>,
+    /// Live from the engine: the node, resources and capabilities a pod session was started with, when not the default (WI-5002).
+    #[serde(default)]
+    pub pod_placement: Option<SessionPodPlacement>,
     /// The agent, model and reasoning effort the session is actually running, resolved from its transcript, its command line, or what it was started with — `model`/`effort` above are only what was asked. Live and hibernated sessions.
     #[serde(default)]
     pub running: Option<SessionRuntime>,

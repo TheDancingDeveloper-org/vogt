@@ -174,6 +174,12 @@ pub fn service_for(name: &str) -> Option<ServiceFn> {
         "session.start" => Some(crate::application::services::sessions::start_session_op),
         "session.stop" => Some(crate::application::services::sessions::stop_session_op),
         "session.list" => Some(crate::application::services::sessions::list_sessions_op),
+        "pod_placement.get" => {
+            Some(crate::application::services::sessions::get_pod_placement_policy_op)
+        }
+        "pod_placement.set" => {
+            Some(crate::application::services::sessions::set_pod_placement_policy_op)
+        }
         "session.template_list" => {
             Some(crate::application::services::sessions::list_session_templates_op)
         }

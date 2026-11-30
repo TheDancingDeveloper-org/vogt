@@ -50,6 +50,7 @@ pub static STRIPS: &[(&str, &str)] = &[
     ("drift.detect", "reason"),
     ("drift.resolve", "reason"),
     ("session.start", "reason"),
+    ("pod_placement.set", "reason"),
     ("session.stop", "reason"),
     ("session.input", "reason"),
     ("session.hibernate", "reason"),

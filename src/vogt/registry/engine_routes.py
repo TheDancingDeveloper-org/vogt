@@ -27,6 +27,8 @@ ENGINE_COUNTERPARTS: Mapping[str, str] = {
     "GET /api/sessions": "session.list",
     "POST /api/sessions": "session.start",
     "GET /api/session-templates": "session.template_list",
+    "GET /api/pod-placement/policy": "pod_placement.get",
+    "PUT /api/pod-placement/policy": "pod_placement.set",
     # The raw scrollback the GUI paints a terminal from; an agent reads the
     # rendered screen, or the log for more than one screen.
     "GET /api/sessions/{id}": "session.screen",
@@ -141,7 +143,7 @@ _SESSION_FILES = (
 )
 _CLIENT_DIAG = (
     "The PWA's terminal performance trace (WI-4950): `POST /api/client-diag` "
-    "stores what \"Send diagnostics\" uploads (sizes and timings, no terminal "
+    'stores what "Send diagnostics" uploads (sizes and timings, no terminal '
     "text) and the `GET` reads it back for an agent holding a `sessions` "
     "token. Read it with `scripts/summarise_client_diag.py`; an MCP operation "
     "for it is tracked on WI-4950."

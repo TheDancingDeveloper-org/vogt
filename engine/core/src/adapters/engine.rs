@@ -126,6 +126,9 @@ impl EngineClient {
                 Value::Array(spec.wake_on.iter().cloned().map(Value::String).collect()),
             );
         }
+        if let Some(pod_placement) = &spec.pod_placement {
+            body.insert("pod_placement".to_string(), pod_placement.clone());
+        }
         if let Some(placement) = &spec.placement {
             body.insert("placement".to_string(), Value::String(placement.clone()));
         }
@@ -209,6 +212,21 @@ impl EngineClient {
 
     pub fn list_sessions(&self) -> Result<Vec<EngineSession>, VogtError> {
         Ok(self.list_sessions_counted(false)?.0)
+    }
+
+    /// The engine's live pod placement policy (WI-5002).
+    pub fn get_pod_placement_policy(&self) -> Result<Value, VogtError> {
+        self.call("/api/pod-placement/policy", "GET", None, false, None)
+    }
+
+    /// Replace the policy; the engine honours `person` from this core.
+    pub fn set_pod_placement_policy(
+        &self,
+        policy: &Value,
+        person: bool,
+    ) -> Result<Value, VogtError> {
+        let body = serde_json::json!({"policy": policy, "person": person});
+        self.call("/api/pod-placement/policy", "PUT", Some(&body), false, None)
     }
 
     pub fn list_session_templates(&self) -> Result<Vec<Value>, VogtError> {
@@ -1338,6 +1356,9 @@ pub struct CreateSession {
     pub command: Option<Vec<String>>,
     pub template: Option<String>,
     pub placement: Option<String>,
+    /// Node, resources and capabilities for a pod session (WI-5002), as the
+    /// engine's `pod_placement` object.
+    pub pod_placement: Option<Value>,
     pub env: Option<Vec<(String, String)>>,
     pub prompt: Option<String>,
     pub model: Option<String>,
@@ -1386,6 +1407,7 @@ impl CreateSession {
             command: None,
             template: None,
             placement: None,
+            pod_placement: None,
             env: None,
             prompt: None,
             model: None,
@@ -1483,6 +1505,8 @@ pub struct EngineSession {
     pub stop_reason: Option<String>,
     /// The named Claude Code account the session runs under, when one was.
     pub account: Option<String>,
+    /// The non-default pod placement it was started with (WI-5002).
+    pub pod_placement: Option<vogt_engine_contract::EffectivePodPlacement>,
     /// When an autopilot session declared itself done this turn.
     pub done_at: Option<String>,
     /// The engine tailer's own economics reading, when it sent an object.

@@ -78,6 +78,7 @@ from vogt.application.models import (
     ListSessionsParams,
     LogTailParams,
     LogTailResult,
+    PodPlacementPolicyResult,
     RemoveSessionParams,
     RenameSessionParams,
     ReportBlockedParams,
@@ -121,6 +122,7 @@ from vogt.application.models import (
     SessionWaitAnyResult,
     SessionWaitParams,
     SessionWaitResult,
+    SetPodPlacementPolicyParams,
     SetSessionRoleParams,
     StartSessionParams,
     StopSessionParams,
@@ -170,6 +172,7 @@ from vogt.errors import (
     EngineOnly,
     InvalidRequest,
     NotFound,
+    PersonRequired,
     PolicyRefused,
     RoleRefused,
     VogtError,
@@ -334,6 +337,7 @@ def start_session(ctx: AppContext, params: StartSessionParams) -> SessionResult:
             name=params.name or subject.default_name,
             template=params.template,
             placement=params.placement,
+            pod_placement=_pod_placement(params),
             cwd=subject.cwd,
             env=_session_env(
                 ctx, session_id, credential.secret, work_item=subject.work_item_ref
@@ -715,6 +719,38 @@ def _attention_kept(attention: str, wanted: list[str] | None) -> bool:
         names.discard("needs_you")
         names.update(oversight.NEEDS_YOU)
     return attention in names
+
+
+def get_pod_placement_policy(
+    ctx: AppContext, params: object
+) -> PodPlacementPolicyResult:
+    """The engine's pod placement policy (WI-5002)."""
+    del params
+    if ctx.engine is None:
+        return PodPlacementPolicyResult(
+            engine="no session engine is configured (VOGT_ENGINE_URL is unset)"
+        )
+    try:
+        return PodPlacementPolicyResult(policy=ctx.engine.get_pod_placement_policy())
+    except EngineUnavailable as exc:
+        return PodPlacementPolicyResult(engine=str(exc))
+
+
+def set_pod_placement_policy(
+    ctx: AppContext, params: SetPodPlacementPolicyParams
+) -> PodPlacementPolicyResult:
+    """Replace the engine's pod placement policy. A person only (WI-5002)."""
+    if not _answers_as_person(ctx):
+        raise PersonRequired(
+            "only a person may set the pod placement policy, not "
+            f"{ctx.principal.identity_ref}"
+        )
+    if ctx.engine is None:
+        raise InvalidRequest(
+            "no session engine is configured (VOGT_ENGINE_URL is unset)"
+        )
+    policy = ctx.engine.set_pod_placement_policy(params.policy, person=True)
+    return PodPlacementPolicyResult(policy=policy)
 
 
 def list_session_templates(
@@ -5040,12 +5076,30 @@ def _autopilot(params: StartSessionParams) -> bool:
     return bool(params.template and params.task and params.task.strip())
 
 
+def _pod_placement(params: StartSessionParams) -> dict[str, Any] | None:
+    """The engine's `pod_placement` from a start's node, resources and
+    capabilities (WI-5002); `None` when the start asks for the default pod."""
+    out: dict[str, Any] = {}
+    if params.node:
+        out["node"] = params.node
+    if params.resources is not None:
+        resources = params.resources.model_dump(exclude_none=True)
+        if resources:
+            out["resources"] = resources
+    if params.capabilities:
+        out["capabilities"] = list(params.capabilities)
+    if params.host_paths:
+        out["host_paths"] = list(params.host_paths)
+    return out or None
+
+
 def _start_on_engine(
     engine: EngineClient,
     *,
     name: str,
     template: str | None,
     placement: str | None = None,
+    pod_placement: dict[str, Any] | None = None,
     cwd: str,
     env: dict[str, str],
     brief: str,
@@ -5080,6 +5134,7 @@ def _start_on_engine(
         # an unwrapped binary.
         template=template,
         placement=placement,
+        pod_placement=pod_placement,
         cwd=cwd,
         env=env,
         # Passed through for the same reason: *how* a model id
@@ -5254,6 +5309,7 @@ def _live_fields(engine_session: EngineSession | None) -> dict[str, Any]:
         "permission_mode": engine_session.permission_mode,
         "posture_lost_on_resume": engine_session.posture_lost_on_resume,
         "account": engine_session.account,
+        "pod_placement": engine_session.pod_placement,
         "stopped_by": engine_session.stopped_by,
         "stop_reason": engine_session.stop_reason,
         "budget": _budget_params(engine_session.budget),
@@ -5353,6 +5409,7 @@ __all__ = [
     "bind_session_work",
     "digest",
     "economics",
+    "get_pod_placement_policy",
     "hibernate_session",
     "history_list",
     "keep_session_awake",
@@ -5370,6 +5427,7 @@ __all__ = [
     "session_screen",
     "session_wait",
     "session_wait_any",
+    "set_pod_placement_policy",
     "start_session",
     "stop_session",
     "sweep_sessions",

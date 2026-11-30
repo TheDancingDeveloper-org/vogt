@@ -47,11 +47,13 @@ positional arguments:
     drift              drift operations
     serve              Serve the API, MCP and health endpoints on one port.
     session            session operations
+    pod-placement      pod-placement operations
     watch              watch operations
     decision           decision operations
     workspace          workspace operations
     agent-cli          agent-cli operations
     llm-provider       llm-provider operations
+    agent-auth         agent-auth operations
     agent-activity     agent-activity operations
     token              token operations
     auth               auth operations
@@ -1457,6 +1459,9 @@ usage: vogt session start [-h] [--work-item WORK_ITEM] [--project PROJECT]
                           [--role {worker,oversight}]
                           [--from-handoff FROM_HANDOFF]
                           [--review-of REVIEW_OF] [--budget BUDGET]
+                          [--node NODE] [--resources RESOURCES]
+                          [--capabilities CAPABILITIES]
+                          [--host-paths HOST_PATHS]
                           [--worktree | --no-worktree] [--cwd CWD]
                           [--cold-wake-opt-out | --no-cold-wake-opt-out]
                           --reason REASON
@@ -1594,6 +1599,26 @@ options:
                         clock, no context limit — and no budget otherwise. An
                         empty object sets no limits, which is how a start
                         declines the default.
+  --node NODE           Pod sessions only (WI-5002): the node (kubernetes
+                        hostname) to run on, from the operator's placement
+                        allowlist. Omitted lets the cluster place it. Only a
+                        person or an oversight session may set node, resources
+                        or capabilities.
+  --resources RESOURCES
+                        Pod sessions only (WI-5002): a resource profile
+                        (micro, small, medium, large) or custom sizes. Omitted
+                        is today's default pod.
+  --capabilities CAPABILITIES
+                        Pod sessions only (WI-5002): opt-in capabilities the
+                        operator approved for the project or template: `gpu`
+                        (one GPU on a GPU node), `docker` (the operator's
+                        rootless remote BuildKit builder as BUILDKIT_HOST;
+                        never the host socket), `host_path` (mount
+                        `host_paths` read-only).
+  --host-paths HOST_PATHS
+                        With the host_path capability: node directories from
+                        the operator's allowlist, mounted read-only at the
+                        same path.
   --worktree, --no-worktree
                         Start the session in a git worktree of its own rather
                         than in the project's shared checkout (WI-1298). The
@@ -2267,6 +2292,39 @@ options:
                         Remove terminal escape codes so the text is readable.
                         Pass false for the raw escape stream.
 
+$ vogt pod-placement --help
+[exit 0]
+usage: vogt pod-placement [-h] <subcommand> ...
+
+positional arguments:
+  <subcommand>
+    get         Read the engine's pod placement policy (WI-5002): the node
+                allowlist, resource profiles, caps and capability approvals.
+    set         Replace the engine's pod placement policy (WI-5002). Only a
+                person may set it.
+
+options:
+  -h, --help    show this help message and exit
+
+$ vogt pod-placement get --help
+[exit 0]
+usage: vogt pod-placement get [-h]
+
+options:
+  -h, --help  show this help message and exit
+
+$ vogt pod-placement set --help
+[exit 0]
+usage: vogt pod-placement set [-h] --policy POLICY --reason REASON
+
+options:
+  -h, --help       show this help message and exit
+  --policy POLICY  The whole new policy (it replaces the old one): nodes,
+                   profiles, custom_max, gpu_nodes, gpu_resource,
+                   docker_builder, host_paths, approvals. Only a person may
+                   set it.
+  --reason REASON  Why this write is being made (audited).
+
 $ vogt watch --help
 [exit 0]
 usage: vogt watch [-h] <subcommand> ...
@@ -2545,6 +2603,38 @@ options:
   -h, --help       show this help message and exit
   --name NAME
   --reason REASON
+
+$ vogt agent-auth --help
+[exit 0]
+usage: vogt agent-auth [-h] <subcommand> ...
+
+positional arguments:
+  <subcommand>
+    manifest    List the agent-auth manifest entries: names, flags and source,
+                never values.
+    check       Dry-run whether a session would be allowed to fetch VAR from
+                agent-auth, and why.
+
+options:
+  -h, --help    show this help message and exit
+
+$ vogt agent-auth manifest --help
+[exit 0]
+usage: vogt agent-auth manifest [-h]
+
+options:
+  -h, --help  show this help message and exit
+
+$ vogt agent-auth check --help
+[exit 0]
+usage: vogt agent-auth check [-h] --var VAR [--template TEMPLATE]
+
+options:
+  -h, --help           show this help message and exit
+  --var VAR            The environment variable a session would fetch.
+  --template TEMPLATE  The session template the launch would use, echoed back.
+                       The manifest is deployment-wide, so it does not change
+                       the decision.
 
 $ vogt agent-activity --help
 [exit 0]
