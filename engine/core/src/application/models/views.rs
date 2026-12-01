@@ -1743,6 +1743,18 @@ pub struct SessionDigest {
     #[serde(default)]
     #[schemars(schema_with = "optional_string")]
     pub last_reply_excerpt: Option<String>,
+    /// Current step or plan (from latest report next_step/summary, bounded).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_string")]
+    pub current_step: Option<String>,
+    /// Done line (e.g. AUTOPILOT: DONE or done timestamp) when declared.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_string")]
+    pub done_line: Option<String>,
+    /// Comment id of the latest handoff comment on the bound work item.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_string")]
+    pub latest_handoff_ref: Option<String>,
     /// The session's latest `session.report`, as one line: kind, summary, then branch/sha/pr when given (WI-2039).
     #[serde(default)]
     #[schemars(schema_with = "optional_string")]

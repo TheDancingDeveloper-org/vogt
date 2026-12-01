@@ -430,16 +430,22 @@ The recipe is **start with a task → wait until ready → read → answer → s
    call, no polling; `timeout_s` up to 600. `until: "any_change"` wakes on
    any change, `"exited"` when it ends. (Polling `session_screen` for
    `ready` still works on an engine without the wait route.)
-3. **Read.** `session_last_reply` (`n` up to 20) gives the agent's last
-   replies whole, from its own transcript, redacted — better than the screen,
-   which cuts a long reply at its edge. `basis` says how the conversation was
-   found (`session-id`, `resume-id`, `engine-id`, or `cwd` — a guess when two
-   agents share a directory). `session_screen` gives the visible `lines` now;
-   `session_log_tail` the raw history. `session_list` shows each live agent
-   session's `last_reply_excerpt`, so you can pick which to act on without
-   prompting every one. An overseer reads `session_digest` instead of
-   `session_screen` plus `session_last_reply` plus a git log: one engine row,
-   with the blocked report and the economics the engine already computed.
+3. **Read.** Prefer structured status over screen-scraping:
+   - `session_digest` returns one session's structured status (`last_reply_excerpt`,
+     `current_step`, `blocked`, `done_line`, `latest_handoff_ref`, and economics)
+     from the engine row plus transcript files (`agy`, Claude Code, Codex) or
+     engine replies (`opencode`).
+   - `session_list` (default digest view) shows every live session's digest row
+     at once (`last_reply_excerpt`, `current_step`, `blocked_reason`/`blocked_detail`,
+     `done_line`) so you can pick which to act on without polling each session.
+   - `session_last_reply` (`n` up to 20) gives the agent's last replies whole,
+     from its own transcript (`agy`, Claude Code, Codex) or reply log (`opencode`),
+     redacted — better than the screen, which cuts a long reply at its edge.
+     `basis` says how the conversation was found (`session-id`, `resume-id`,
+     `conversation-id`, `engine-id`, or `cwd`).
+   - `session_screen` and `session_log_tail` remain for humans and debugging
+     only (e.g. inspecting a TUI dialog or raw terminal output); oversight
+     loops should use `session_digest` / `session_list` instead.
 4. **Answer.** `session_input` types `text`, then presses the named `keys` in
    order (`enter`, `esc`, `tab`, `up`, `down`, `left`, `right`, `ctrl-c`,
    `ctrl-d`, `backspace`), then Enter. Enter is pressed by default, so
