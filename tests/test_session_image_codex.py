@@ -163,3 +163,29 @@ def test_session_image_wires_git_askpass_and_forgejo_helpers() -> None:
     pod_test = (ENGINE / "deploy" / "tests" / "pod-image-rust.sh").read_text()
     assert "test -x /usr/local/bin/vogt-git-askpass" in pod_test
     assert "test -x /usr/local/bin/git-forgejo" in pod_test
+
+
+def test_session_image_pins_cargo_deny() -> None:
+    """WI-5064: Rust session pods carry cargo-deny pinned by version and
+    per-arch sha256 so workers can run scripts/pre-land-check.sh.
+    """
+    dockerfile = (ENGINE / "Dockerfile.pod").read_text()
+    deny_version = next(
+        (
+            line.split("=", 1)[1].strip()
+            for line in dockerfile.splitlines()
+            if line.startswith("ARG CARGO_DENY_VERSION=")
+        ),
+        "",
+    )
+    assert tuple(int(p) for p in deny_version.split(".")) >= (0, 18, 9), deny_version
+    for expected in (
+        "ARG CARGO_DENY_X64_SHA256=",
+        "ARG CARGO_DENY_ARM64_SHA256=",
+        'echo "${deny_sha}  /tmp/cargo-deny.tar.gz" | sha256sum -c -',
+        'install -m 0755 "/tmp/${deny_dir}/cargo-deny" /usr/local/bin/cargo-deny',
+        'cargo-deny --version | grep -qF "cargo-deny ${CARGO_DENY_VERSION}"',
+    ):
+        assert expected in dockerfile, expected
+    pod_test = (ENGINE / "deploy" / "tests" / "pod-image-rust.sh").read_text()
+    assert "cargo deny --version" in pod_test
