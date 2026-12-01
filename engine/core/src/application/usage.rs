@@ -180,6 +180,28 @@ fn account_view(account: &UsageAccount, now: Moment) -> Value {
     row.insert("limit_reached".to_string(), json!(reading.limit_reached));
     row.insert("plan".to_string(), json!(reading.plan));
     row.insert("tokens_5h".to_string(), json!(reading.tokens_5h));
+    // Per-pool token use over 5h and 7d (WI-5056). Only Claude transcripts
+    // carry a per-message usage this can sum; any other agent says `unknown`
+    // with null windows, never zeros.
+    if account.agent == "claude" && !tails.is_empty() {
+        let used = usage_board::claude_window_usage(&tails, now);
+        let window = |totals: usage_board::WindowTotals| {
+            json!({
+                "input": totals.input,
+                "output": totals.output,
+                "cache_read": totals.cache_read,
+                "cache_creation": totals.cache_creation,
+            })
+        };
+        row.insert(
+            "token_windows".to_string(),
+            json!({"5h": window(used.last_5h), "7d": window(used.last_7d)}),
+        );
+        row.insert("usage_source".to_string(), json!("transcript"));
+    } else {
+        row.insert("token_windows".to_string(), Value::Null);
+        row.insert("usage_source".to_string(), json!("unknown"));
+    }
     row.insert(
         "observed_at".to_string(),
         reading
@@ -401,6 +423,31 @@ mod tests {
         assert_eq!(reading.plan.as_deref(), Some("pro"));
         assert_eq!(reading.limit_reached.as_deref(), Some("secondary"));
         assert!(usage_board::is_limited(&reading, now()));
+    }
+
+    #[test]
+    fn claude_window_usage_splits_5h_and_7d_and_counts_a_message_once() {
+        // now() is 2026-10-20T12:00:00Z.
+        let entry = |at: &str, id: &str, input: i64, read: i64, out: i64| {
+            json!({"timestamp": at, "message": {"id": id, "usage": {
+                "input_tokens": input, "cache_read_input_tokens": read,
+                "cache_creation_input_tokens": 1, "output_tokens": out}}})
+            .to_string()
+        };
+        let text = [
+            entry("2026-10-20T11:00:00+00:00", "a", 10, 100, 1),
+            entry("2026-10-20T11:00:01+00:00", "a", 10, 100, 5),
+            entry("2026-10-20T03:00:00+00:00", "b", 20, 200, 2),
+            entry("2026-10-10T03:00:00+00:00", "old", 999, 999, 999),
+        ]
+        .join("\n");
+        let used = usage_board::claude_window_usage(&[text], now());
+        assert_eq!(used.last_5h.input, 10);
+        assert_eq!(used.last_5h.output, 5);
+        assert_eq!(used.last_5h.cache_read, 100);
+        assert_eq!(used.last_7d.input, 30);
+        assert_eq!(used.last_7d.cache_read, 300);
+        assert_eq!(used.last_7d.cache_creation, 2);
     }
 
     #[test]
