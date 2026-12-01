@@ -59,6 +59,7 @@ pub mod observability;
 pub mod opencode;
 pub mod osc7501;
 pub mod oversight_answer;
+pub mod oversight_rotate;
 pub mod oversight_rules;
 pub mod oversight_wake;
 pub mod person_gate;

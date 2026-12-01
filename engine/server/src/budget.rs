@@ -738,6 +738,83 @@ pub async fn run_once(
     }
 }
 
+/// Check live oversight sessions against `config.oversight_rotate` and
+/// automatically rotate any that have reached the configured context-token
+/// threshold while resting at their prompt (WI-5060).
+async fn check_oversight_rotations(state: &AppState, settle: Duration) {
+    let policy = &state.config.oversight_rotate;
+    if !policy.enabled() {
+        return;
+    }
+    let now_inst = std::time::Instant::now();
+    let now_utc = OffsetDateTime::now_utc();
+    for session in state.sessions.live_sessions() {
+        if session.role() != vogt_engine_contract::SessionRole::Oversight {
+            continue;
+        }
+        if session.blocked().is_some() {
+            continue;
+        }
+        let context_tokens = session
+            .summary()
+            .economics
+            .map(|e| e.context_tokens.max(0) as u64)
+            .unwrap_or(0);
+        let name = session.name();
+        let lineage = crate::oversight_rotate::lineage_key(&name).to_string();
+        if !state.oversight_rotate.should_rotate(
+            session.id,
+            session.role(),
+            &lineage,
+            context_tokens,
+            policy,
+            now_inst,
+        ) {
+            continue;
+        }
+        if !at_prompt(&session, settle).await {
+            continue;
+        }
+        if !state
+            .oversight_rotate
+            .begin_rotation(session.id, &lineage, now_inst)
+        {
+            continue;
+        }
+        match crate::oversight_rotate::rotate_oversight_session(
+            &state.sessions,
+            state.vogt_core.as_deref(),
+            &state.bus,
+            &state.config.state_dir,
+            &session,
+            context_tokens,
+            policy.context_tokens_threshold,
+            now_utc,
+        )
+        .await
+        {
+            Ok(outcome) => {
+                state.oversight_rotate.record_success();
+                tracing::info!(
+                    predecessor = %outcome.predecessor_id,
+                    successor = %outcome.successor_id,
+                    context_tokens,
+                    threshold = policy.context_tokens_threshold,
+                    "rotated oversight session at context-token threshold"
+                );
+            }
+            Err(e) => {
+                state.oversight_rotate.record_failure(session.id);
+                tracing::warn!(
+                    session = %session.id,
+                    error = %e,
+                    "failed to rotate oversight session; keeping predecessor live"
+                );
+            }
+        }
+    }
+}
+
 /// Run the watcher, unless the deployment turned it off.
 pub fn spawn_watcher(state: Arc<AppState>) {
     let policy = state.config.budget.clone();
@@ -757,6 +834,7 @@ pub fn spawn_watcher(state: Arc<AppState>) {
                 OffsetDateTime::now_utc(),
             )
             .await;
+            check_oversight_rotations(&state, state.config.autopilot.nudge_after).await;
         }
     });
 }

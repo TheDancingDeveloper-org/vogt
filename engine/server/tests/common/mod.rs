@@ -119,6 +119,7 @@ pub fn test_config() -> Config {
         assistant_call: vogt_engine_server::call::CallPolicy::default(),
         autopilot: vogt_engine_server::autopilot::Policy::default(),
         oversight_wake: vogt_engine_server::oversight_wake::Policy::default(),
+        oversight_rotate: vogt_engine_server::oversight_rotate::RotationPolicy::default(),
         first_turn: vogt_engine_server::first_turn::Policy::default(),
         budget: vogt_engine_server::budget::Policy::default(),
         agent_onboarding: vogt_engine_server::claude_config::Onboarding::default(),

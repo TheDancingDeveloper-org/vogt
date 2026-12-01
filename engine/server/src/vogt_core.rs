@@ -412,6 +412,38 @@ impl VogtCore {
         ))
     }
 
+    /// GET one core read endpoint on the engine's own behalf, using the
+    /// deployment's `vogt_core_token`. `path` is under the core's `/api`
+    /// (and may include a query string).
+    pub async fn get_json_answer(
+        &self,
+        path: &str,
+    ) -> std::result::Result<serde_json::Value, String> {
+        let token = self
+            .fallback_token
+            .as_ref()
+            .map(|t| t.expose().as_str())
+            .ok_or("no vogt_core_token is configured for this front door")?;
+        let url = format!("{}{CORE_API_PREFIX}{path}", self.base);
+        let response = self
+            .client
+            .get(&url)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .map_err(|e| terse(&e).to_string())?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response.json().await.unwrap_or(serde_json::Value::Null));
+        }
+        let said = response.text().await.unwrap_or_default();
+        Err(format!(
+            "the core answered {status}: {}",
+            said.chars().take(300).collect::<String>()
+        ))
+    }
+
     /// Forward one request to `upstream_path`, streaming both ways.
     ///
     /// `inject` is the core token to present as this request's credential, or
