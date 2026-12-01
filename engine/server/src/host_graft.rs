@@ -122,6 +122,35 @@ pub struct RemoteRevoke {
 }
 
 impl RemoteRevoke {
+    /// Move an existing provider credential file aside so a replacement mint
+    /// can write to the shared path without clobbering the token that needs
+    /// to be revoked (WI-5065).
+    pub fn set_aside(provider: Arc<dyn SourceProvider>, minted: &CredentialHandle) -> Self {
+        let minted = set_aside(minted);
+        if minted.is_none() {
+            tracing::warn!("graft credential could not be set aside; skipping its remote revoke");
+        }
+        Self { provider, minted }
+    }
+
+    /// Put the set-aside credential back at `target` when a replacement mint
+    /// failed, so the old token remains tracked for teardown.
+    pub fn restore_to(self, target: &Path) {
+        let Some(minted) = self.minted else {
+            return;
+        };
+        let _ = std::fs::rename(&minted.path, target);
+        if let Some(dir) = minted.path.parent() {
+            if dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(SET_ASIDE_PREFIX))
+            {
+                let _ = std::fs::remove_dir(dir);
+            }
+        }
+    }
+
     pub async fn revoke(self) -> Result<(), SourceError> {
         let Some(minted) = self.minted else {
             return Ok(());

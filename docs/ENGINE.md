@@ -6442,6 +6442,20 @@ deployment settings as pods; the mint token remains an engine-only mounted
 secret and is never copied into a session. The deployment therefore needs a
 service-kind token whose scopes cover the repositories and lines it may grant.
 
+**Mid-session role changes (WI-5065).** Promoting a live graft-sourced session
+to `oversight` via `POST /api/sessions/{id}/role` (`session.set_role`, person /
+break-glass / vogt-core only) re-mints its graft token as `kind: oversight`
+(adding `mirror:bind` and `mirror:export`), delivers the replacement atomically
+(overwriting the host's `trial-1.token` or pushing a `GraftToken` frame to an
+attached `session-agent` that advertised `graft_token: true` in `Hello`, or
+updating the pending bootstrap stash), and revokes the previous token at graft.
+Demoting an oversight session back to `worker` removes its `trial-1.token`
+(or pushes `GraftToken { token: null }` to the pod) and revokes the oversight
+token at graft. Both transitions are audited under `target=vogt::audit`
+(`session.graft_token.re_mint` / `session.graft_token.revoke`) without logging
+token values; a mint or revoke failure is logged at `warn` and does not fail
+the role change.
+
 **Per-session kache key (WI-3242).** The shared Secret `ENGINE_POD_CACHE_SECRET`
 (default `kache-s3`, read through `envFrom`) must hold only a **read-only** key
 for the shared `kache` bucket; only CI on `main` writes it. When
