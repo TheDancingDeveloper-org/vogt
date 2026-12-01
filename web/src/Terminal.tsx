@@ -135,7 +135,12 @@ let cacheStreamCounter = 0;
 const newCacheStreamId = (): string =>
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${(cacheStreamCounter++).toString(36)}`;
 import { beginForegroundReplay } from "./terminalPrewarm";
-import { TerminalSizeTracker, type TermSize } from "./terminalSize";
+import {
+  FOREIGN_SIZE_DEBOUNCE_MS,
+  RESIZE_SEND_DEBOUNCE_MS,
+  TerminalSizeTracker,
+  type TermSize,
+} from "./terminalSize";
 import {
   clampTerminalFontSize,
   DEFAULT_TERMINAL_FONT_SIZE,
@@ -265,6 +270,8 @@ const TerminalView: Component<Props> = (props) => {
   // person is using asks for its own.
   const size = new TerminalSizeTracker();
   const [foreignSize, setForeignSize] = createSignal<TermSize | null>(null);
+  let resizeSendTimer: ReturnType<typeof setTimeout> | null = null;
+  let foreignSizeTimer: ReturnType<typeof setTimeout> | null = null;
   // A `resize` frame that arrived while a snapshot was still parsing, and the
   // live output after it, in arrival order: that output is painted for the new
   // size, so it waits until the snapshot has drained and the size is applied.
@@ -719,8 +726,49 @@ const TerminalView: Component<Props> = (props) => {
     sendToPty(next);
   };
 
+  const clearResizeSendTimer = () => {
+    if (resizeSendTimer !== null) {
+      clearTimeout(resizeSendTimer);
+      resizeSendTimer = null;
+    }
+  };
+
+  const clearForeignSizeTimer = () => {
+    if (foreignSizeTimer !== null) {
+      clearTimeout(foreignSizeTimer);
+      foreignSizeTimer = null;
+    }
+  };
+
+  /**
+   * Update the "Fit to this screen" chip. Clearing is immediate; showing is
+   * debounced so transient mismatches during a mobile keyboard animation or
+   * in-flight resize never flash the chip or toggle foreign-size overflow
+   * (WI-5066).
+   */
+  const syncForeignSize = () => {
+    const next = size.foreign();
+    if (next === null) {
+      clearForeignSizeTimer();
+      setForeignSize(null);
+      return;
+    }
+    if (foreignSize() !== null) {
+      clearForeignSizeTimer();
+      setForeignSize(next);
+      return;
+    }
+    if (foreignSizeTimer === null) {
+      foreignSizeTimer = setTimeout(() => {
+        foreignSizeTimer = null;
+        setForeignSize(size.foreign());
+      }, FOREIGN_SIZE_DEBOUNCE_MS);
+    }
+  };
+
   /** Ask the PTY for this pane's fitted size, when this pane owns the size. */
   const sendResize = () => {
+    clearResizeSendTimer();
     if (!term || !ws || ws.readyState !== WebSocket.OPEN) return;
     // A pane nobody can see — parked, or in a hidden tab — never resizes the
     // PTY out from under the viewer someone is using.
@@ -731,9 +779,18 @@ const TerminalView: Component<Props> = (props) => {
     perf?.mark("resize", want.cols, want.rows);
   };
 
+  /** Debounced resize send for rapid viewport/soft-keyboard animations (WI-5066). */
+  const scheduleSendResize = () => {
+    clearResizeSendTimer();
+    resizeSendTimer = setTimeout(() => {
+      resizeSendTimer = null;
+      sendResize();
+    }, RESIZE_SEND_DEBOUNCE_MS);
+  };
+
   /** Draw at the PTY's size (or the fitted one, before the engine names it). */
   const applyTargetSize = () => {
-    setForeignSize(size.foreign());
+    syncForeignSize();
     const target = size.target();
     if (!term || !target) return;
     if (term.cols === target.cols && term.rows === target.rows) return;
@@ -758,6 +815,7 @@ const TerminalView: Component<Props> = (props) => {
   const claimSize = () => {
     if (size.owner) return;
     size.claim();
+    clearForeignSizeTimer();
     setForeignSize(null);
     sendResize();
   };
@@ -823,7 +881,7 @@ const TerminalView: Component<Props> = (props) => {
         }
       }
       applyTargetSize();
-      sendResize();
+      scheduleSendResize();
       // Repaint after a fit that changed the grid. A pane opened or resumed
       // while its host had no size buffers writes without painting; the fit
       // restores a valid cell size and the refresh flushes the buffered rows,
@@ -1789,6 +1847,7 @@ const TerminalView: Component<Props> = (props) => {
       authRechecked = false;
       watchdog.reset();
       startWatchdog();
+      size.clearPending();
       sendResize();
       flushPendingInput();
       checkWatchdog(true);
@@ -2257,6 +2316,8 @@ const TerminalView: Component<Props> = (props) => {
     }
     props.registerSend?.(null);
     props.registerActions?.(null);
+    clearResizeSendTimer();
+    clearForeignSizeTimer();
     resizeObserver?.disconnect();
     try {
       ws?.close();
