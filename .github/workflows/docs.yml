@@ -41,7 +41,7 @@ jobs:
 
       # Exact pin: setup-uv stopped publishing major tags at v8, so
       # `@v9` does not resolve. Renovate bumps this line.
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
 
       - run: uv sync --locked
 
