@@ -146,20 +146,87 @@ pub fn agy_quota_error(lines: &[String]) -> Option<String> {
     }
 }
 
-/// Why an agy session at its quota needs a person.
-fn quota_report(message: &str) -> vogt_engine_contract::BlockedReport {
+/// The one notice oversight gets when a session is paused on its quota. It is
+/// raised on the transition only and cleared at the wake; the engine resumes
+/// the session itself, so nothing is asked of oversight but to know.
+fn quota_report(pause: &vogt_engine_contract::QuotaPause) -> vogt_engine_contract::BlockedReport {
     vogt_engine_contract::BlockedReport {
-        reason: format!("agy hit its quota or rate limit: {message}"),
+        reason: format!(
+            "{} quota paused until {}: {}",
+            pause.pool, pause.resumes_at, pause.message
+        ),
         items: vec![
-            "wait for the quota to reset or move the session to another account, then \
-             resume it"
+            "nothing: the engine wakes the session at the reset time; move it to another \
+             account only if the work cannot wait"
                 .to_string(),
         ],
-        since: time::OffsetDateTime::now_utc()
-            .format(&time::format_description::well_known::Rfc3339)
-            .unwrap_or_default(),
+        since: pause.since.clone(),
+        needs: vogt_engine_contract::EscalationNeeds::Overseer,
         ..Default::default()
     }
+}
+
+/// Why a session the policy hook keeps refusing needs its overseer.
+fn policy_refused_report(line: &str) -> vogt_engine_contract::BlockedReport {
+    vogt_engine_contract::BlockedReport {
+        reason: format!("the policy hook refused the same action again after a nudge: {line}"),
+        items: vec![
+            "read the refusal, then either grant what the session needs or give it a \
+             different instruction"
+                .to_string(),
+        ],
+        since: now_rfc3339(),
+        needs: vogt_engine_contract::EscalationNeeds::Overseer,
+        boundary: vogt_engine_contract::EscalationBoundary::DeniedAction,
+        ..Default::default()
+    }
+}
+
+fn now_rfc3339() -> String {
+    time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default()
+}
+
+/// A session paused on its quota whose reset time has come: lift the pause,
+/// clear the notice, and tell it to carry on. Returns true when the session
+/// was paused (whether or not it woke yet), so the caller skips the rest of
+/// the tick for it.
+async fn tend_quota_pause(session: &Arc<Session>, bus: &crate::events::EventBus) -> bool {
+    let Some(pause) = session.quota_pause() else {
+        return false;
+    };
+    let due = time::OffsetDateTime::parse(
+        &pause.resumes_at,
+        &time::format_description::well_known::Rfc3339,
+    )
+    .map_or(true, |at| time::OffsetDateTime::now_utc() >= at);
+    if !due {
+        return true;
+    }
+    match type_line(session, WAKE, "autopilot quota wake").await {
+        Ok(EnterOutcome::Sent) => {}
+        // Retried on the next tick; the pause stays until the line is in.
+        Ok(_) => return true,
+        Err(e) => {
+            tracing::warn!(session = %session.id, error = %e, "could not wake a quota-paused session");
+            return true;
+        }
+    }
+    session.set_quota_pause(None);
+    if session
+        .blocked()
+        .is_some_and(|b| b.reason.contains("quota paused"))
+    {
+        let _ = session.set_blocked(None, bus);
+    }
+    tracing::info!(
+        session = %session.id,
+        pool = %pause.pool,
+        event = "autopilot.quota_wake",
+        "quota pause ended; session woken"
+    );
+    true
 }
 
 /// What one tick decides for one session.
@@ -171,9 +238,12 @@ pub enum Step {
     Capped,
     /// Nudged, and its model API still refused the turn (WI-1852).
     Refused,
-    /// agy hit its quota or rate limit (WI-4966): a nudge would meet the same
-    /// wall, so the session is reported blocked instead.
+    /// The provider's quota or usage limit is spent (WI-4966, WI-5057): a
+    /// nudge would meet the same wall, so the session is paused until the
+    /// provider's reset time and oversight is told once.
     Quota,
+    /// The policy hook refused the same thing again after a nudge (WI-5057).
+    PolicyRefused,
 }
 
 /// What one session showed, as [`decide`] weighs it.
@@ -192,8 +262,20 @@ pub struct Seen {
     /// The screen shows an agy quota or rate-limit error
     /// ([`agy_quota_error`]).
     pub quota: bool,
+    /// How many times in a row the screen showed the same policy-hook refusal
+    /// ([`crate::quota::policy_refusal`]); 0 when it shows none.
+    pub policy_refusals: u32,
     pub nudges: u32,
 }
+
+/// Identical policy-hook refusals in a row that stop the re-prompting: the
+/// first may be the turn going wrong once, the second follows a nudge.
+pub const POLICY_REFUSAL_LIMIT: u32 = 2;
+
+/// What the engine types when a quota pause ends. Like [`NUDGE`] it does not
+/// spell the done marker.
+pub const WAKE: &str = "Autopilot: the provider quota pause has ended. Carry on with the \
+next unblocked item in scope.";
 
 /// The decision, pure over what was read.
 pub fn decide(policy: &Policy, seen: Seen) -> Step {
@@ -206,6 +288,7 @@ pub fn decide(policy: &Policy, seen: Seen) -> Step {
         own_loop,
         api_error,
         quota,
+        policy_refusals,
         nudges,
     } = seen;
     if done {
@@ -225,6 +308,9 @@ pub fn decide(policy: &Policy, seen: Seen) -> Step {
     }
     if quota {
         return Step::Quota;
+    }
+    if policy_refusals >= POLICY_REFUSAL_LIMIT {
+        return Step::PolicyRefused;
     }
     // The first error may be the brief's own turn going wrong once; after a
     // nudge it is the same refusal again, and another nudge would be a third.
@@ -286,6 +372,12 @@ pub async fn run_once(registry: &SessionRegistry, bus: &crate::events::EventBus,
         if !REDRIVEN.contains(&agent.as_str()) {
             continue;
         }
+        // A quota-paused session is never nudged; it is woken at its reset
+        // time (WI-5057). Before the blocked check: the pause's own notice is
+        // a blocked report.
+        if tend_quota_pause(&session, bus).await {
+            continue;
+        }
         // Cheap checks first: a render is a replay of up to 1 MiB.
         let activity = session.activity();
         let blocked = session.blocked().is_some();
@@ -309,9 +401,15 @@ pub async fn run_once(registry: &SessionRegistry, bus: &crate::events::EventBus,
         let rollout = agent == "codex" && session.rollout_seen();
         let own_loop = rollout && session.rollout_own_loop();
         let api_error = api_client_error(&view.lines);
-        let quota_error = (agent == "agy")
-            .then(|| agy_quota_error(&view.lines))
-            .flatten();
+        let now = time::OffsetDateTime::now_utc();
+        let quota_hit = crate::quota::detect(&agent, &view.lines, now);
+        let policy_refusals = match crate::quota::policy_refusal(&view.lines) {
+            Some(line) => session.count_policy_refusal(&line),
+            None => {
+                session.clear_policy_refusal();
+                0
+            }
+        };
         let step = decide(
             policy,
             Seen {
@@ -322,7 +420,8 @@ pub async fn run_once(registry: &SessionRegistry, bus: &crate::events::EventBus,
                 done: !rollout && says_done(&view.lines),
                 own_loop,
                 api_error: api_error.is_some(),
-                quota: quota_error.is_some(),
+                quota: quota_hit.is_some(),
+                policy_refusals,
                 nudges: session.autopilot_nudges(),
             },
         );
@@ -386,19 +485,51 @@ pub async fn run_once(registry: &SessionRegistry, bus: &crate::events::EventBus,
                 );
             }
             Step::Quota => {
-                let message = quota_error.unwrap_or_default();
+                let Some(hit) = quota_hit else { continue };
+                let resumes_at = (now + hit.pause_for())
+                    .format(&time::format_description::well_known::Rfc3339)
+                    .unwrap_or_default();
+                let pause = vogt_engine_contract::QuotaPause {
+                    message: hit.message,
+                    pool: hit.pool,
+                    resumes_at,
+                    since: now_rfc3339(),
+                };
+                // Autopilot stays on: the session resumes by itself. The one
+                // notice goes out on the transition only.
+                if session.set_quota_pause(Some(pause.clone())) {
+                    if let Err(e) = session.set_blocked(Some(quota_report(&pause)), bus) {
+                        tracing::warn!(
+                            session = %session.id,
+                            error = %e,
+                            "could not notify oversight of a quota pause"
+                        );
+                    }
+                    tracing::warn!(
+                        session = %session.id,
+                        agent = %agent,
+                        pool = %pause.pool,
+                        resumes_at = %pause.resumes_at,
+                        event = "autopilot.quota",
+                        "provider quota spent; session paused until its reset"
+                    );
+                }
+            }
+            Step::PolicyRefused => {
+                let line = crate::quota::policy_refusal(&view.lines).unwrap_or_default();
                 let _ = registry.set_autopilot(session.id, false);
-                if let Err(e) = session.set_blocked(Some(quota_report(&message)), bus) {
+                if let Err(e) = session.set_blocked(Some(policy_refused_report(&line)), bus) {
                     tracing::warn!(
                         session = %session.id,
                         error = %e,
-                        "could not report an autopilot agy session blocked on its quota"
+                        "could not report a session blocked on repeated policy refusals"
                     );
                 }
+                session.clear_policy_refusal();
                 tracing::warn!(
                     session = %session.id,
-                    event = "autopilot.quota",
-                    "agy quota or rate limit; autopilot off, reported blocked"
+                    event = "autopilot.policy_refused",
+                    "same policy-hook refusal after a nudge; autopilot off, blocked for overseer"
                 );
             }
             Step::Nudge => {
@@ -518,6 +649,7 @@ mod tests {
                     own_loop: false,
                     api_error: false,
                     quota: false,
+                    policy_refusals: 0,
                     nudges,
                 },
             )
@@ -593,6 +725,7 @@ mod tests {
             own_loop: false,
             api_error: false,
             quota: true,
+            policy_refusals: 0,
             nudges: 0,
         };
         assert_eq!(decide(&policy, seen), Step::Quota);
@@ -625,12 +758,70 @@ mod tests {
             own_loop: false,
             api_error,
             quota: false,
+            policy_refusals: 0,
             nudges,
         };
         // The first refusal earns one nudge; the second is reported.
         assert_eq!(decide(&policy, seen(true, 0)), Step::Nudge);
         assert_eq!(decide(&policy, seen(true, 1)), Step::Refused);
         assert_eq!(decide(&policy, seen(false, 1)), Step::Nudge);
+    }
+
+    /// WI-5057: an identical policy-hook refusal after a nudge marks the
+    /// session blocked for its overseer instead of nudging again.
+    #[test]
+    fn a_repeated_policy_refusal_is_blocked_not_nudged() {
+        let policy = Policy::default();
+        let seen = |policy_refusals| Seen {
+            activity: ActivityState::Idle,
+            blocked: false,
+            quiet_for: policy.nudge_after + Duration::from_secs(1),
+            ready: true,
+            done: false,
+            own_loop: false,
+            api_error: false,
+            quota: false,
+            policy_refusals,
+            nudges: 1,
+        };
+        assert_eq!(decide(&policy, seen(0)), Step::Nudge);
+        assert_eq!(decide(&policy, seen(1)), Step::Nudge);
+        assert_eq!(decide(&policy, seen(2)), Step::PolicyRefused);
+        let report = policy_refused_report("refusing: x");
+        assert_eq!(
+            report.needs,
+            vogt_engine_contract::EscalationNeeds::Overseer
+        );
+    }
+
+    /// WI-5057: a quota pause notifies oversight as an overseer-owned notice
+    /// that says nothing is asked of them.
+    #[test]
+    fn the_quota_notice_is_for_the_overseer_and_names_the_reset() {
+        let pause = vogt_engine_contract::QuotaPause {
+            message: "Individual quota reached. Resets in 1h".into(),
+            pool: "agy".into(),
+            resumes_at: "2026-12-01T12:00:00Z".into(),
+            since: "2026-12-01T11:00:00Z".into(),
+        };
+        let report = quota_report(&pause);
+        assert_eq!(
+            report.needs,
+            vogt_engine_contract::EscalationNeeds::Overseer
+        );
+        assert!(report
+            .reason
+            .contains("quota paused until 2026-12-01T12:00:00Z"));
+    }
+
+    #[tokio::test]
+    async fn identical_refusals_count_up_and_a_different_one_restarts() {
+        let (session, _out) = crate::enter_guard::tests::recording_session(Default::default());
+        assert_eq!(session.count_policy_refusal("a"), 1);
+        assert_eq!(session.count_policy_refusal("a"), 2);
+        assert_eq!(session.count_policy_refusal("b"), 1);
+        session.clear_policy_refusal();
+        assert_eq!(session.count_policy_refusal("b"), 1);
     }
 }
 
@@ -642,6 +833,38 @@ mod nudge_tests {
     use super::*;
     use crate::enter_guard::tests::{dialog_output, recording_session};
     use crate::enter_guard::{Clearance, Typed};
+
+    fn pause(resumes_at: &str) -> vogt_engine_contract::QuotaPause {
+        vogt_engine_contract::QuotaPause {
+            message: "Individual quota reached".into(),
+            pool: "agy".into(),
+            resumes_at: resumes_at.into(),
+            since: "2026-12-01T00:00:00Z".into(),
+        }
+    }
+
+    /// WI-5057: before `resumes_at` a paused session is left alone (nothing
+    /// typed); once it is due the wake line is typed and the pause lifts.
+    #[tokio::test]
+    async fn a_quota_paused_session_is_left_until_its_reset_then_woken() {
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let (session, _output) = recording_session(Arc::clone(&writes));
+        let bus = crate::events::EventBus::new(16);
+        assert!(!tend_quota_pause(&session, &bus).await, "not paused");
+
+        session.set_quota_pause(Some(pause("2999-01-01T00:00:00Z")));
+        assert!(tend_quota_pause(&session, &bus).await);
+        assert!(
+            writes.lock().unwrap().is_empty(),
+            "nothing typed before the reset"
+        );
+        assert!(session.quota_pause().is_some());
+
+        session.set_quota_pause(Some(pause("2000-01-01T00:00:00Z")));
+        assert!(tend_quota_pause(&session, &bus).await);
+        assert!(writes.lock().unwrap().starts_with(WAKE.as_bytes()));
+        assert!(session.quota_pause().is_none(), "pause lifted at the wake");
+    }
 
     /// WI-4459: the nudge's Enter goes out only on a clear screen. The dialog
     /// is drawn after the nudge text is typed, inside the gap before the
