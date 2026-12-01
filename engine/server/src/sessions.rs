@@ -4914,6 +4914,265 @@ impl SessionRegistry {
         }
     }
 
+    /// Like [`SessionRegistry::set_role_with_wake_on`], and also updates the
+    /// live session's graft token when its oversight role changes (WI-5065):
+    /// promotion to oversight re-mints an oversight-kind token (with
+    /// `mirror:bind`/`mirror:export`) and revokes the previous token; demotion
+    /// to worker revokes the oversight token and removes its file.
+    pub async fn set_role_with_wake_on_and_graft(
+        &self,
+        id: Uuid,
+        role: SessionRole,
+        wake_on: Option<Vec<String>>,
+    ) -> Result<SessionSummary> {
+        let was_oversight = self
+            .sessions
+            .get(&id)
+            .map(|s| s.role() == SessionRole::Oversight)
+            .unwrap_or_else(|| {
+                self.records
+                    .get(&id)
+                    .is_some_and(|r| r.role == SessionRole::Oversight)
+            });
+        let summary = self.set_role_with_wake_on(id, role, wake_on)?;
+        self.sync_graft_credential_for_role(id, was_oversight, role)
+            .await;
+        Ok(summary)
+    }
+
+    async fn sync_graft_credential_for_role(
+        &self,
+        id: Uuid,
+        was_oversight: bool,
+        role: SessionRole,
+    ) {
+        let oversight = role == SessionRole::Oversight;
+        if was_oversight == oversight {
+            return;
+        }
+        if !self.sessions.contains_key(&id) {
+            return;
+        }
+        let Some(record) = self.records.get(&id).map(|r| r.clone()) else {
+            return;
+        };
+        let Some(source) = record
+            .source
+            .as_ref()
+            .filter(|s| s.kind() == SourceKind::Graft)
+        else {
+            return;
+        };
+        let Ok(registry) = self.source_registry() else {
+            return;
+        };
+        let Ok(provider) = registry.for_source(source) else {
+            return;
+        };
+        if !provider.mints_credentials() {
+            return;
+        }
+        let auth = crate::agent_stream::global();
+        let is_pod = auth.pod(id).is_some();
+
+        if oversight {
+            let request = crate::source_provider::CredentialRequest {
+                session: id,
+                session_ref: record.session_ref.clone(),
+                work_item: record.work_item.clone(),
+                budget: record.budget.clone(),
+                oversight: true,
+            };
+            let old_revoke = provider.held_credential(id).map(|old_handle| {
+                let old_path = old_handle.path.clone();
+                (
+                    crate::host_graft::RemoteRevoke::set_aside(Arc::clone(&provider), &old_handle),
+                    old_path,
+                )
+            });
+            if is_pod {
+                match provider.mint_credential(source, &request).await {
+                    Ok(new_handle) => {
+                        if auth.bootstrap_pending(id).await {
+                            auth.stash_source_credential(id, new_handle.clone()).await;
+                            if let Some(ref sref) = request.session_ref {
+                                auth.issue_graft_session(id, sref.clone()).await;
+                            }
+                        } else if let Ok(Some(token_str)) =
+                            crate::source_provider::read_credential(&new_handle)
+                        {
+                            if !auth.push_graft_token(
+                                id,
+                                Some(token_str),
+                                request.session_ref.clone(),
+                            ) {
+                                tracing::warn!(
+                                    target: "vogt::audit",
+                                    event = "session.graft_token.re_mint",
+                                    session_id = %id,
+                                    role = "oversight",
+                                    "re-minted oversight graft token, but pod agent is not attached or predates live token updates"
+                                );
+                            }
+                        }
+                        if let Some((old, _)) = old_revoke {
+                            if let Err(e) = old.revoke().await {
+                                tracing::warn!(
+                                    target: "vogt::audit",
+                                    event = "session.graft_token.revoke",
+                                    session_id = %id,
+                                    error = %e,
+                                    "could not revoke previous graft token after oversight promotion"
+                                );
+                            }
+                        }
+                        tracing::info!(
+                            target: "vogt::audit",
+                            event = "session.graft_token.re_mint",
+                            session_id = %id,
+                            role = "oversight",
+                            outcome = "ok",
+                            "re-minted pod session graft token for oversight role"
+                        );
+                    }
+                    Err(e) => {
+                        if let Some((old, old_path)) = old_revoke {
+                            old.restore_to(&old_path);
+                        }
+                        tracing::warn!(
+                            target: "vogt::audit",
+                            event = "session.graft_token.re_mint",
+                            session_id = %id,
+                            role = "oversight",
+                            outcome = "failed",
+                            error = %e,
+                            "could not re-mint pod session graft token for oversight role"
+                        );
+                    }
+                }
+            } else {
+                let home = match self.cfg.host_placement.graft_config_home.clone() {
+                    Some(home) => Ok(home),
+                    None => crate::host_graft::config_home(),
+                };
+                let provisioned = match home {
+                    Ok(home) => {
+                        crate::host_graft::HostGraftCredential::provision(
+                            Arc::clone(&provider),
+                            source,
+                            &request,
+                            &home,
+                        )
+                        .await
+                    }
+                    Err(e) => Err(e),
+                };
+                match provisioned {
+                    Ok(new_cred) => {
+                        self.host_graft_credentials.insert(id, new_cred);
+                        if let Some((old, _)) = old_revoke {
+                            if let Err(e) = old.revoke().await {
+                                tracing::warn!(
+                                    target: "vogt::audit",
+                                    event = "session.graft_token.revoke",
+                                    session_id = %id,
+                                    error = %e,
+                                    "could not revoke previous graft token after oversight promotion"
+                                );
+                            }
+                        }
+                        tracing::info!(
+                            target: "vogt::audit",
+                            event = "session.graft_token.re_mint",
+                            session_id = %id,
+                            role = "oversight",
+                            outcome = "ok",
+                            "re-minted host session graft token for oversight role"
+                        );
+                    }
+                    Err(e) => {
+                        if let Some((old, old_path)) = old_revoke {
+                            old.restore_to(&old_path);
+                        }
+                        tracing::warn!(
+                            target: "vogt::audit",
+                            event = "session.graft_token.re_mint",
+                            session_id = %id,
+                            role = "oversight",
+                            outcome = "failed",
+                            error = %e,
+                            "could not re-mint host session graft token for oversight role"
+                        );
+                    }
+                }
+            }
+        } else if is_pod {
+            let _ = auth.take_source_credential(id).await;
+            let _ = auth.push_graft_token(id, None, record.session_ref.clone());
+            if let Some(held) = provider.held_credential(id) {
+                match provider.revoke_credential(&held).await {
+                    Ok(()) => tracing::info!(
+                        target: "vogt::audit",
+                        event = "session.graft_token.revoke",
+                        session_id = %id,
+                        role = "worker",
+                        outcome = "ok",
+                        "revoked oversight graft token on demotion"
+                    ),
+                    Err(e) => tracing::warn!(
+                        target: "vogt::audit",
+                        event = "session.graft_token.revoke",
+                        session_id = %id,
+                        role = "worker",
+                        outcome = "failed",
+                        error = %e,
+                        "could not revoke oversight graft token on demotion"
+                    ),
+                }
+            }
+        } else if let Some((_, old_cred)) = self.host_graft_credentials.remove(&id) {
+            match old_cred.revoke().await {
+                Ok(()) => tracing::info!(
+                    target: "vogt::audit",
+                    event = "session.graft_token.revoke",
+                    session_id = %id,
+                    role = "worker",
+                    outcome = "ok",
+                    "revoked host oversight graft token on demotion"
+                ),
+                Err(e) => tracing::warn!(
+                    target: "vogt::audit",
+                    event = "session.graft_token.revoke",
+                    session_id = %id,
+                    role = "worker",
+                    outcome = "failed",
+                    error = %e,
+                    "could not revoke host oversight graft token on demotion"
+                ),
+            }
+        } else if let Some(held) = provider.held_credential(id) {
+            match provider.revoke_credential(&held).await {
+                Ok(()) => tracing::info!(
+                    target: "vogt::audit",
+                    event = "session.graft_token.revoke",
+                    session_id = %id,
+                    role = "worker",
+                    outcome = "ok",
+                    "revoked oversight graft token on demotion"
+                ),
+                Err(e) => tracing::warn!(
+                    target: "vogt::audit",
+                    event = "session.graft_token.revoke",
+                    session_id = %id,
+                    role = "worker",
+                    outcome = "failed",
+                    error = %e,
+                    "could not revoke oversight graft token on demotion"
+                ),
+            }
+        }
+    }
+
     /// Label a session with the work item it serves, or clear the label
     /// (WI-998), live or hibernated, in its record so a wake and a redeploy
     /// keep it, and in history so a resume from History can bind again. The
@@ -9444,5 +9703,118 @@ mod host_placement_tests {
             &full[..7]
         )));
         assert!(brief.contains("## MCP servers"));
+    }
+
+    #[tokio::test]
+    async fn promoting_session_to_oversight_remints_graft_token_and_demotion_revokes() {
+        use crate::graft_mint::{GraftMinter, GraftToken, MintFuture, RevokeFuture, SessionGrant};
+        use crate::graft_provider::GraftProvider;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Mutex;
+        use vogt_engine_contract::source::{LandingMode, SourceDescriptor, SourceLocation};
+
+        struct RecordingMinter {
+            next: AtomicUsize,
+            mints: Mutex<Vec<SessionGrant>>,
+            revokes: Mutex<Vec<String>>,
+        }
+        impl GraftMinter for RecordingMinter {
+            fn mint<'a>(&'a self, grant: &'a SessionGrant) -> MintFuture<'a> {
+                let n = self.next.fetch_add(1, Ordering::SeqCst) + 1;
+                self.mints.lock().unwrap().push(grant.clone());
+                Box::pin(async move { Ok(GraftToken::new(format!("tok-{n}"))) })
+            }
+            fn revoke<'a>(&'a self, _session: Uuid, token: &'a GraftToken) -> RevokeFuture<'a> {
+                self.revokes.lock().unwrap().push(token.expose().to_owned());
+                Box::pin(async move { Ok(()) })
+            }
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let state_dir = tmp.path().join("state");
+        let graft_home = tmp.path().join("graft-home");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::create_dir_all(&graft_home).unwrap();
+
+        let sessions = registry(state_dir.clone(), |cfg| {
+            cfg.host_placement.graft_config_home = Some(graft_home.clone());
+        });
+        let _cleanup = StopOnDrop(&sessions);
+
+        let minter = Arc::new(RecordingMinter {
+            next: AtomicUsize::new(0),
+            mints: Mutex::new(Vec::new()),
+            revokes: Mutex::new(Vec::new()),
+        });
+        let provider: Arc<dyn crate::source_provider::SourceProvider> =
+            Arc::new(GraftProvider::with_minter(&state_dir, minter.clone()));
+        sessions.install_source_provider(provider);
+
+        let source = SourceDescriptor {
+            location: SourceLocation::Graft {
+                endpoint: "http://graft.invalid:1".into(),
+                repo: "vogt".into(),
+            },
+            reference: "rust-2".into(),
+            landing: LandingMode::Line,
+        };
+        let session_ref = "ses_01TESTROLEPROMO00000000000".to_string();
+        let spec = SessionSpec {
+            name: "promote-test".into(),
+            command: Some(vec!["/bin/sh".into(), "-c".into(), "sleep 30".into()]),
+            source: Some(source),
+            session_ref: Some(session_ref.clone()),
+            role: SessionRole::Worker,
+            ..Default::default()
+        };
+        let created = sessions.create_launched(spec, true, None).await.unwrap();
+        let token_path = graft_home
+            .join("graft/sessions")
+            .join(&session_ref)
+            .join("trial-1.token");
+        assert_eq!(std::fs::read_to_string(&token_path).unwrap(), "tok-1");
+        {
+            let mints = minter.mints.lock().unwrap();
+            assert_eq!(mints.len(), 1);
+            assert!(!mints[0].oversight);
+            assert!(!mints[0].scopes().iter().any(|s| s == "mirror:bind"));
+        }
+
+        // Promote to oversight: re-mints oversight token and revokes old one.
+        let promoted = sessions
+            .set_role_with_wake_on_and_graft(created.id, SessionRole::Oversight, None)
+            .await
+            .unwrap();
+        assert_eq!(promoted.role, SessionRole::Oversight);
+        assert_eq!(std::fs::read_to_string(&token_path).unwrap(), "tok-2");
+        {
+            let mints = minter.mints.lock().unwrap();
+            assert_eq!(mints.len(), 2);
+            assert!(mints[1].oversight);
+            let scopes = mints[1].scopes();
+            assert!(scopes.iter().any(|s| s == "mirror:bind"));
+            assert!(scopes.iter().any(|s| s == "mirror:export"));
+        }
+        assert_eq!(*minter.revokes.lock().unwrap(), vec!["tok-1".to_string()]);
+
+        // Re-applying oversight is a no-op for the graft token.
+        sessions
+            .set_role_with_wake_on_and_graft(created.id, SessionRole::Oversight, None)
+            .await
+            .unwrap();
+        assert_eq!(minter.mints.lock().unwrap().len(), 2);
+        assert_eq!(minter.revokes.lock().unwrap().len(), 1);
+
+        // Demoting to worker revokes the oversight token and removes its file.
+        let demoted = sessions
+            .set_role_with_wake_on_and_graft(created.id, SessionRole::Worker, None)
+            .await
+            .unwrap();
+        assert_eq!(demoted.role, SessionRole::Worker);
+        assert!(!token_path.exists());
+        assert_eq!(
+            *minter.revokes.lock().unwrap(),
+            vec!["tok-1".to_string(), "tok-2".to_string()]
+        );
     }
 }
