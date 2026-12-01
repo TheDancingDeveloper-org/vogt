@@ -136,6 +136,9 @@ printf '%s\n' "$0" >>"$CLAUDE_CONFIG_DIR/settings.json"
 SH
   chmod +x "$dir/bin/"*
   [ "${AGY_HOOK:-ok}" != absent ] || rm -f "$dir/bin/vogt-policy-hook"
+  if [ "${INSTALL_ASKPASS:-0}" = 1 ]; then
+    ln -s "$root/git-askpass.sh" "$dir/bin/vogt-git-askpass"
+  fi
 }
 run_case() {
   local dir=$1; shift
@@ -549,9 +552,25 @@ grep -qx 'GH_TOKEN=gh-launch-value' "$tmp/launch/agent.env" || fail "optional la
 ! grep -q '^MISSING_OPT=' "$tmp/launch/agent.env" || fail "an undelivered optional secret was exported"
 grep -qx 'AGENT_AUTH_GRANTED=FORGEJO_TOKEN GH_TOKEN GRANTED_X' "$tmp/launch/agent.env" || fail "granted breadcrumb: $(grep AGENT_AUTH_GRANTED "$tmp/launch/agent.env")"
 ! grep -q '^AGENT_AUTH_LAUNCH_' "$tmp/launch/agent.env" || fail "launch name lists left in the agent environment"
+grep -qx 'GIT_TERMINAL_PROMPT=0' "$tmp/launch/agent.env" || fail "GIT_TERMINAL_PROMPT not exported"
 grep -q 'optional agent-auth secret MISSING_OPT was not delivered; skipped: .*HTTP 403' "$tmp/launch.out" || fail "optional skip not warned"
 [[ $(sort "$tmp/launch/agent-auth.calls") == $'fetch FORGEJO_TOKEN\nfetch GH_TOKEN\nfetch MISSING_OPT' ]] || fail "broker calls: $(cat "$tmp/launch/agent-auth.calls")"
 ! grep -Eq 'forgejo-launch-value|gh-launch-value' "$tmp/launch.out" "$tmp/launch/agent-auth.calls" || fail "launch secret value appeared in output or argv"
+# WI-5052 / WI-5044: when vogt-git-askpass is installed in the pod image, the
+# entrypoint exports GIT_ASKPASS + GIT_TERMINAL_PROMPT=0 so plain `git push`
+# authenticates to GitHub (GH_TOKEN) and Forgejo (GIT_AUTH_TOKEN / FORGEJO_TOKEN)
+# without prompting or touching git config.
+GIT_LAUNCH_ENV='{"VOGT_SESSION_ID":"s1","AGENT_AUTH_MODE":"brokered","GITEA_HOST":"https://repo.indexarr.net","AGENT_AUTH_LAUNCH_REQUIRED":"FORGEJO_TOKEN","AGENT_AUTH_LAUNCH_OPTIONAL":"GH_TOKEN"}'
+mkdir -p "$tmp/git-askpass/secrets"
+printf forgejo-launch-tok >"$tmp/git-askpass/secrets/FORGEJO_TOKEN"
+printf gh-launch-tok >"$tmp/git-askpass/secrets/GH_TOKEN"
+INSTALL_ASKPASS=1 run_case "$tmp/git-askpass" ENV_JSON="$GIT_LAUNCH_ENV" VOGT_CLAUDE_SETTINGS_FILE=off >"$tmp/git-askpass.out" 2>&1 || fail "git-askpass wiring: $(cat "$tmp/git-askpass.out")"
+grep -qx "GIT_ASKPASS=$tmp/git-askpass/bin/vogt-git-askpass" "$tmp/git-askpass/agent.env" || fail "GIT_ASKPASS not exported: $(grep GIT_ASKPASS "$tmp/git-askpass/agent.env" || true)"
+grep -qx 'GIT_TERMINAL_PROMPT=0' "$tmp/git-askpass/agent.env" || fail "GIT_TERMINAL_PROMPT not exported"
+askpass_gh=$(env -i PATH=/usr/bin:/bin GH_TOKEN=gh-launch-tok "$tmp/git-askpass/bin/vogt-git-askpass" "Password for 'https://x-access-token@github.com': ")
+[[ $askpass_gh == gh-launch-tok ]] || fail "wired askpass github password: $askpass_gh"
+askpass_fj=$(env -i PATH=/usr/bin:/bin GITEA_HOST=https://repo.indexarr.net FORGEJO_TOKEN=forgejo-launch-tok "$tmp/git-askpass/bin/vogt-git-askpass" "Password for 'https://git@repo.indexarr.net': ")
+[[ $askpass_fj == forgejo-launch-tok ]] || fail "wired askpass forgejo password: $askpass_fj"
 # WI-4546: the fetches overlap (bounded by VOGT_LAUNCH_FETCH_JOBS) and the
 # granted breadcrumb keeps manifest order whichever finishes first. The stub
 # holds each fetch until FETCH_PEER names a peer's marker, so six serial

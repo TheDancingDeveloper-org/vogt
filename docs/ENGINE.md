@@ -542,15 +542,22 @@ the bridge token can act on production with that token's scopes, so issue it
 as above (`read,work.write`, no `admin`, short expiry), keep worker sessions
 on the worker set, and turn the setting off when the bridge is not needed.
 
-**`git-forgejo`.** For git itself against a Gitea/Forgejo host, the image
-installs `git-forgejo` on PATH (so `git forgejo …` works too). It reads
-`FORGEJO_TOKEN` and `FORGEJO_URL` (falling back to `GITEA_HOST`), and hands git
+**`git-forgejo` and `vogt-git-askpass`.** Both the stack image and the session
+pod image install `git-forgejo` and `vogt-git-askpass` on PATH. `git-forgejo`
+(so `git forgejo …` works too) reads `FORGEJO_TOKEN` and `FORGEJO_URL` (falling
+back to `GITEA_HOST`), and hands git
 `http.<FORGEJO_URL>/.extraheader=Authorization: token …` through
 `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` — one value no shell
 re-splits, scoped to the forge so a submodule or redirect elsewhere is not
 handed the token, and never on git's command line where `/proc/<pid>/cmdline`
 shows it. The hand-written `git -c http.extraheader="Authorization: token
-$TOKEN"` breaks the moment a layer of shell drops its quotes.
+$TOKEN"` breaks the moment a layer of shell drops its quotes. Session pod
+bootstrap (`session-entrypoint.sh`) also exports
+`GIT_ASKPASS=/usr/local/bin/vogt-git-askpass` and `GIT_TERMINAL_PROMPT=0`
+(matching `vogt-agent-auth` on a host), so plain `git push` over HTTPS
+authenticates non-interactively to GitHub (`GH_TOKEN`) and the configured
+Forgejo host (`GIT_AUTH_TOKEN`, falling back to `FORGEJO_TOKEN` only for the
+exact host of `FORGEJO_URL` / `GITEA_HOST`) without `git config` or `git -c`.
 
 **Vogt.** A session started for a project or work item registers Vogt's own MCP
 server automatically, carrying a per-session actor-scoped token, so an agent's
@@ -6064,7 +6071,8 @@ spent whether or not the helper succeeds. Same auth and rate limit as `fetch`;
 the audit row carries `grant_id` and `host`, never the value.
 `vogt-agent-auth git-credential <host>` prints the two lines (silent exit 1 on
 refusal), and `vogt-git-askpass` calls it at a Password prompt when no token is
-in the environment and `VOGT_ENGINE_BROKER_URL` is set.
+in the environment and `VOGT_ENGINE_BROKER_URL` (or `VOGT_ENGINE_URL` in a pod)
+is set.
 
 The session fetches the grant with the command it already has, `vogt-agent-auth
 fetch VAR`. The fetch route checks the manifest first, then that session's own
