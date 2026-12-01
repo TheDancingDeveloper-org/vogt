@@ -776,6 +776,7 @@ pub struct Config {
     /// Event-driven oversight wake, low-frequency safety heartbeat, and
     /// mechanical rules that run without an LLM turn (WI-5058).
     pub oversight_wake: crate::oversight_wake::Policy,
+    pub oversight_rotate: crate::oversight_rotate::RotationPolicy,
     /// How long a fresh briefed session gets to come to rest and to start its
     /// first turn before the engine presses Enter or reports it blocked
     /// (WI-4068). Fixed in production; a field so tests can shorten it.
@@ -1586,6 +1587,7 @@ pub fn load(
         assistant_call: call_policy_from_env()?,
         autopilot: autopilot_policy_from_env()?,
         oversight_wake: oversight_wake_policy_from_env()?,
+        oversight_rotate: oversight_rotate_policy_from_env()?,
         first_turn: crate::first_turn::Policy::default(),
         budget: budget_policy_from_env()?,
         chat: chat_policy_from_env()?,
@@ -2444,6 +2446,29 @@ fn oversight_wake_policy_from_env() -> Result<crate::oversight_wake::Policy> {
                 "reading ENGINE_OVERSIGHT_AUTO_DISMISS_DIALOGS: {e}"
             )))
         }
+    }
+    Ok(policy)
+}
+
+fn oversight_rotate_policy_from_env() -> Result<crate::oversight_rotate::RotationPolicy> {
+    let mut policy = crate::oversight_rotate::RotationPolicy::default();
+    match engine_env("ENGINE_OVERSIGHT_ROTATE_CONTEXT_TOKENS") {
+        Ok(v) if !v.trim().is_empty() => {
+            policy.context_tokens_threshold = v.trim().parse::<u64>().map_err(|_| {
+                ApiError::Config(format!(
+                    "ENGINE_OVERSIGHT_ROTATE_CONTEXT_TOKENS must be a non-negative integer, got {v:?}"
+                ))
+            })?;
+        }
+        Ok(_) | Err(std::env::VarError::NotPresent) => {}
+        Err(e) => {
+            return Err(ApiError::Config(format!(
+                "reading ENGINE_OVERSIGHT_ROTATE_CONTEXT_TOKENS: {e}"
+            )))
+        }
+    }
+    if let Some(d) = parse_duration_or_zero_env("ENGINE_OVERSIGHT_ROTATE_MIN_INTERVAL")? {
+        policy.min_interval = d;
     }
     Ok(policy)
 }
