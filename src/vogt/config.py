@@ -107,6 +107,78 @@ class UsageKey(BaseModel):
     )
 
 
+POOL_TIERS: tuple[str, ...] = ("small", "mid", "high")
+POOL_PURPOSES: tuple[str, ...] = (
+    "implement",
+    "implement-careful",
+    "review",
+    "mechanical",
+    "investigate",
+    "design",
+    "oversight",
+)
+
+
+class ProviderPool(BaseModel):
+    """One provider/account pool the budget-aware dispatcher routes across (WI-5061).
+
+    Declares the provider (`claude`, `codex`, `opencode`, `agy`), optional
+    account name, served models and tier mappings (`small`/`mid`/`high`),
+    optional 5h/7d token budgets, per-pool max concurrent sessions (WIP limit),
+    optional allowed purposes (including `oversight`) and selection priority.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str = Field(min_length=1, description="Unique pool name, e.g. `agy-1`.")
+    provider: Literal["claude", "codex", "opencode", "agy"]
+    account: str | None = Field(default=None, min_length=1)
+    template: str | None = Field(default=None, min_length=1)
+    family: str | None = Field(default=None, min_length=1)
+    models: tuple[str, ...] = Field(default=())
+    tiers: dict[str, str] = Field(default_factory=dict)
+    limit_5h_tokens: int | None = Field(default=None, ge=1)
+    limit_7d_tokens: int | None = Field(default=None, ge=1)
+    max_concurrent: int | None = Field(default=None, ge=1)
+    purposes: tuple[str, ...] = Field(default=())
+    priority: int = Field(default=0)
+
+    @field_validator("models")
+    @classmethod
+    def _nonempty_models(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        if any(not item.strip() for item in values):
+            msg = "provider pool models must not contain empty names"
+            raise ValueError(msg)
+        return values
+
+    @field_validator("tiers")
+    @classmethod
+    def _valid_tiers(cls, values: dict[str, str]) -> dict[str, str]:
+        unknown = sorted(key for key in values if key not in POOL_TIERS)
+        if unknown:
+            msg = (
+                f"unknown tier {', '.join(map(repr, unknown))}; "
+                f"tiers must be one of {', '.join(POOL_TIERS)}"
+            )
+            raise ValueError(msg)
+        if any(not model.strip() for model in values.values()):
+            msg = "provider pool tier models must not be empty"
+            raise ValueError(msg)
+        return values
+
+    @field_validator("purposes")
+    @classmethod
+    def _valid_purposes(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        unknown = sorted(name for name in values if name not in POOL_PURPOSES)
+        if unknown:
+            msg = (
+                f"unknown pool purpose {', '.join(map(repr, unknown))}; "
+                f"purposes are {', '.join(POOL_PURPOSES)}"
+            )
+            raise ValueError(msg)
+        return values
+
+
 class DeployLane(BaseModel):
     """One deployment lane whose deployed revision Vogt reads (`deploy_lanes`).
 
@@ -469,6 +541,19 @@ class VogtConfig(BaseSettings):
         description=(
             "Default day-spend alert threshold, in USD, for every LiteLLM key "
             "without its own `daily_alert_usd`. Unset, no alert is raised."
+        ),
+        json_schema_extra={"default_policy": "behaviour"},
+    )
+    provider_pools: tuple[ProviderPool, ...] = Field(
+        default=(),
+        description=(
+            "Provider pools the budget-aware dispatcher routes across (WI-5061), "
+            "each a table with `name`, `provider` (`claude`, `codex`, `opencode` "
+            "or `agy`), optional `account`, `template`, `family`, `models`, "
+            "`tiers` (`small`/`mid`/`high`), `limit_5h_tokens`, "
+            "`limit_7d_tokens`, `max_concurrent` (per-pool WIP limit), "
+            "`purposes` and `priority`. Empty leaves session starts on the "
+            "legacy dispatch profile defaults."
         ),
         json_schema_extra={"default_policy": "behaviour"},
     )
@@ -1001,6 +1086,19 @@ class VogtConfig(BaseSettings):
         ),
         json_schema_extra={"default_policy": "behaviour"},
     )
+
+    @field_validator("provider_pools")
+    @classmethod
+    def _unique_pool_names(
+        cls, pools: tuple[ProviderPool, ...]
+    ) -> tuple[ProviderPool, ...]:
+        seen: set[str] = set()
+        for pool in pools:
+            if pool.name in seen:
+                msg = f"duplicate provider_pools name {pool.name!r}"
+                raise ValueError(msg)
+            seen.add(pool.name)
+        return pools
 
     @field_validator("agent_activity_roots")
     @classmethod

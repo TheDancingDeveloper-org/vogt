@@ -42,6 +42,7 @@ pub mod initiatives;
 pub mod lifecycle;
 pub mod notifications;
 pub mod preferences;
+pub mod quota_failover;
 #[expect(dead_code, reason = "ported ahead of the callers that will wire it in")]
 pub mod sessions;
 pub mod watches;
