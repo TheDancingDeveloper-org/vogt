@@ -133,7 +133,7 @@
     }
   },
   "generated_by": "scripts/parity.py errors",
-  "golden": "b37d8f4",
+  "golden": "cab5dcf",
   "steps": [
     {
       "cli": {
