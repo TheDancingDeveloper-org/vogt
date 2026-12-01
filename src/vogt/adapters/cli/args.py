@@ -68,6 +68,10 @@ def spec_for(name: str, field: FieldInfo) -> ArgSpec:
     elif isinstance(annotation, type) and issubclass(annotation, BaseModel):
         # A structured flag (`--agent-policy`, `--handoff`) is a JSON object.
         kind = json.loads
+    elif origin is dict:
+        # A free-form object (`pod-placement set --policy '{...}'`) is one
+        # JSON object, like a structured model flag.
+        kind = json.loads
     elif annotation is bool:
         kind = bool
     elif annotation is int:
