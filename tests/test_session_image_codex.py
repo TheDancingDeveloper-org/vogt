@@ -139,3 +139,26 @@ def test_session_image_pins_graft_with_grep_subcommand() -> None:
     pod_test = (ENGINE / "deploy" / "tests" / "pod-image-rust.sh").read_text()
     assert "g version" in pod_test
     assert "g grep --help >/dev/null" in pod_test
+
+
+def test_session_image_wires_git_askpass_and_forgejo_helpers() -> None:
+    """WI-5052 / WI-5044: session pods install vogt-git-askpass and git-forgejo,
+    wire GIT_ASKPASS + GIT_TERMINAL_PROMPT=0 in session-entrypoint.sh, and guard
+    both binaries in pod-image-rust.sh so plain `git push` works for GitHub and
+    Forgejo without interactive prompts or blocked `git config` / `git -c` calls.
+    """
+    dockerfile = (ENGINE / "Dockerfile.pod").read_text()
+    assert (
+        "COPY --chmod=0755 deploy/git-askpass.sh /usr/local/bin/vogt-git-askpass"
+        in dockerfile
+    )
+    assert (
+        "COPY --chmod=0755 deploy/git-forgejo.sh /usr/local/bin/git-forgejo"
+        in dockerfile
+    )
+    entrypoint = (ENGINE / "deploy" / "session-entrypoint.sh").read_text()
+    assert 'export GIT_ASKPASS="$git_askpass"' in entrypoint
+    assert "export GIT_TERMINAL_PROMPT=0" in entrypoint
+    pod_test = (ENGINE / "deploy" / "tests" / "pod-image-rust.sh").read_text()
+    assert "test -x /usr/local/bin/vogt-git-askpass" in pod_test
+    assert "test -x /usr/local/bin/git-forgejo" in pod_test

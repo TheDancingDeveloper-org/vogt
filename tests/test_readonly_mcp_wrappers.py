@@ -15,10 +15,13 @@ wrappers.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shutil
 import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +31,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEPLOY = REPO_ROOT / "engine" / "deploy"
 READONLY = DEPLOY / "readonly-mcp.sh"
 GIT_FORGEJO = DEPLOY / "git-forgejo.sh"
+GIT_ASKPASS = DEPLOY / "git-askpass.sh"
 BOOTSTRAP = DEPLOY / "mcp-bootstrap.sh"
 
 pytestmark = pytest.mark.skipif(
@@ -301,6 +305,115 @@ def test_git_forgejo_refuses_without_token_or_url(
     proc, rec = run(GIT_FORGEJO, ["status"], env, tmp_path, bindir)
     assert proc.returncode == 64
     assert rec is None
+
+
+@pytest.mark.parametrize(
+    ("extra_env", "expected_auth"),
+    [
+        # Forgejo via GITEA_HOST + FORGEJO_TOKEN (no GIT_AUTH_TOKEN)
+        (
+            {"GITEA_HOST": "http://127.0.0.1:{port}", "FORGEJO_TOKEN": "fj-only"},
+            "git:fj-only",
+        ),
+        # Forgejo via FORGEJO_URL + FORGEJO_TOKEN
+        (
+            {"FORGEJO_URL": "http://127.0.0.1:{port}", "FORGEJO_TOKEN": "fj-url"},
+            "git:fj-url",
+        ),
+        # Dedicated GIT_AUTH_TOKEN wins over FORGEJO_TOKEN when both are set
+        (
+            {
+                "GITEA_HOST": "http://127.0.0.1:{port}",
+                "GIT_AUTH_TOKEN": "git-http-tok",
+                "FORGEJO_TOKEN": "fj-rest-tok",
+            },
+            "git:git-http-tok",
+        ),
+        # Host mismatch: FORGEJO_TOKEN is NOT sent to another host
+        (
+            {
+                "GITEA_HOST": "https://repo.indexarr.net",
+                "FORGEJO_TOKEN": "must-not-leak",
+            },
+            None,
+        ),
+    ],
+)
+def test_real_git_uses_vogt_git_askpass_non_interactively_with_store_helper(
+    tmp_path: Path,
+    extra_env: dict[str, str],
+    expected_auth: str | None,
+) -> None:
+    """WI-5052: real `git` with system-like `credential.helper=store`,
+    `GIT_ASKPASS=vogt-git-askpass`, `GIT_TERMINAL_PROMPT=0`, no TTY and no
+    DISPLAY authenticates to a Forgejo HTTP remote non-interactively and never
+    leaks FORGEJO_TOKEN to an unrelated host.
+    """
+    git_bin = shutil.which("git")
+    if git_bin is None:
+        pytest.skip("git not installed")
+
+    seen_auth: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            header = self.headers.get("Authorization")
+            if not header:
+                self.send_response(401)
+                self.send_header("WWW-Authenticate", 'Basic realm="Forgejo"')
+                self.end_headers()
+                return
+            seen_auth.append(header)
+            # Minimal valid empty git-upload-pack smart-HTTP advertisement.
+            body = b"001e# service=git-upload-pack\n00000000"
+            self.send_response(200)
+            self.send_header(
+                "Content-Type",
+                "application/x-git-upload-pack-advertisement",
+            )
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    port = server.server_port
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        home = tmp_path / "home"
+        home.mkdir()
+        (home / ".gitconfig").write_text("[credential]\n\thelper = store\n")
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": str(home),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_ASKPASS": str(GIT_ASKPASS),
+            "GIT_TERMINAL_PROMPT": "0",
+            **{k: v.format(port=port) for k, v in extra_env.items()},
+        }
+        proc = subprocess.run(
+            [git_bin, "ls-remote", f"http://127.0.0.1:{port}/org/repo.git"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    if expected_auth is None:
+        assert proc.returncode != 0
+        assert seen_auth == []
+    else:
+        assert proc.returncode == 0, proc.stderr
+        want = "Basic " + base64.b64encode(expected_auth.encode()).decode()
+        assert seen_auth == [want]
 
 
 CLI_SHIM = """#!/usr/bin/env bash
