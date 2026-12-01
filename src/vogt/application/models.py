@@ -1232,6 +1232,20 @@ class SessionDigest(Result):
             "has a `report`: the report says it better."
         ),
     )
+    current_step: str | None = Field(
+        default=None,
+        description=(
+            "Current step or plan (from latest report next_step/summary, bounded)."
+        ),
+    )
+    done_line: str | None = Field(
+        default=None,
+        description="Done line (e.g. AUTOPILOT: DONE or done timestamp) when declared.",
+    )
+    latest_handoff_ref: str | None = Field(
+        default=None,
+        description="Comment id of the latest handoff comment on the bound work item.",
+    )
     report: str | None = Field(
         default=None,
         description=(
@@ -6723,6 +6737,20 @@ class SessionDigestResult(Result):
     last_reply_excerpt: str | None = Field(
         default=None,
         description="The row's last-reply excerpt, at most 120 characters.",
+    )
+    current_step: str | None = Field(
+        default=None,
+        description=(
+            "Current step or plan (from latest report next_step/summary, bounded)."
+        ),
+    )
+    done_line: str | None = Field(
+        default=None,
+        description="Done line (e.g. AUTOPILOT: DONE or done timestamp) when declared.",
+    )
+    latest_handoff_ref: str | None = Field(
+        default=None,
+        description="Comment id of the latest handoff comment on the bound work item.",
     )
     latest_report: SessionReportView | None = Field(
         default=None, description="The session's newest `session.report` (WI-2039)."

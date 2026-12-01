@@ -37,10 +37,12 @@ the engine's HTTP API at `$VOGT_ENGINE_URL` is the fallback):
 1. **Start with the task:** `session_start` with `project`, `template: "claude"`
    (or `codex`, `opencode`), `task` and a reason. The agent begins on the task by
    itself; do not type it in.
-2. **Wait until ready:** poll `session_screen` until `ready` is true (stop if
-   `alive` is false).
-3. **Read:** `session_screen` for what is on screen now, `session_log_tail` for
-   history.
+2. **Wait until ready:** use `session_wait` (`until: "ready"`) or check
+   `session_digest` / `session_list` (stop if `alive` is false).
+3. **Read:** use `session_digest` (or `session_list` digest rows) for structured
+   status (`last_reply_excerpt`, `current_step`, `blocked`, `done_line`,
+   `latest_handoff_ref`) and `session_last_reply` for full replies. Reserve
+   `session_screen` and `session_log_tail` for humans and debugging.
 4. **Answer:** `session_input` — `text` (Enter is pressed; `draft: true` types without sending), or `keys` such as `esc`
    (dismiss a menu) or `down` then `enter` (choose). Never send a blind Enter:
    read the screen first.

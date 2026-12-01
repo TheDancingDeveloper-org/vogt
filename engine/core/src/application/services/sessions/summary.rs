@@ -140,10 +140,11 @@ where
         .map(|(agent, path)| (agent.as_str(), path.as_path()))
         .collect();
     let started = UNIX_EPOCH + Duration::from_secs(session.started_at.unix_seconds().max(0) as u64);
-    transcripts::find_in(
+    transcripts::find_for_session(
         &roots,
         &ctx.config.claude_account_dirs,
         &session.engine_session_id,
+        live.and_then(|session| session.conversation_id.as_deref()),
         live.and_then(|session| session.command.as_deref()),
         session.template.as_deref(),
         live.map(|session| session.cwd.as_str()),
@@ -173,10 +174,11 @@ where
         .iter()
         .map(|(agent, path)| (agent.as_str(), path.as_path()))
         .collect();
-    transcripts::find_in(
+    transcripts::find_for_session(
         &roots,
         &ctx.config.claude_account_dirs,
         &live.id,
+        live.conversation_id.as_deref(),
         live.command.as_deref(),
         template,
         Some(live.cwd.as_str()),

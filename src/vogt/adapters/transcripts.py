@@ -141,10 +141,17 @@ def find(
     cwd: str | None,
     started_at: datetime | None,
     allow_cwd_guess: bool,
+    conversation_id: str | None = None,
 ) -> Transcript | None:
     """The transcript a session's conversation is in, or `None`."""
     agents = agent_of(command, template)
     candidates = named_ids(command)
+    if (
+        conversation_id
+        and _ID.match(conversation_id)
+        and not any(existing == conversation_id for existing, _ in candidates)
+    ):
+        candidates.append((conversation_id, "conversation-id"))
     if _ID.match(engine_session_id):
         candidates.append((engine_session_id, "engine-id"))
     for agent in agents:
@@ -190,7 +197,7 @@ def _by_cwd(
     agent: str, root: Path, cwd: str, started_at: datetime | None
 ) -> Transcript | None:
     if agent == AGY:
-        return None
+        return _agy_by_cwd(root, cwd, started_at)
     since = started_at.timestamp() if started_at is not None else 0.0
     if agent in CLAUDE_FORMAT:
         directory = root / claude_key(cwd)
@@ -209,6 +216,35 @@ def _by_cwd(
         match = _UUID_TAIL.search(newest.stem)
         conversation = match.group(1) if match else newest.stem
     return Transcript(agent, newest, conversation, "cwd")
+
+
+def _agy_by_cwd(root: Path, cwd: str, started_at: datetime | None) -> Transcript | None:
+    """Look up an agy conversation for `cwd` from
+    `<state_dir>/cache/last_conversations.json`."""
+    cache_path = root.parent / "cache" / "last_conversations.json"
+    try:
+        cache = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(cache, dict):
+        return None
+    entry = cache.get(cwd)
+    if isinstance(entry, str):
+        conv_id = entry
+    elif isinstance(entry, dict):
+        raw = entry.get("id") or entry.get("conversation_id")
+        conv_id = raw if isinstance(raw, str) else None
+    else:
+        return None
+    if not conv_id or not _ID.match(conv_id):
+        return None
+    path = _by_id(AGY, root, conv_id)
+    if path is None:
+        return None
+    since = started_at.timestamp() if started_at is not None else 0.0
+    if _mtime(path) < since:
+        return None
+    return Transcript(AGY, path, conv_id, "cwd")
 
 
 def _entries(root: Path) -> Iterator[Path]:

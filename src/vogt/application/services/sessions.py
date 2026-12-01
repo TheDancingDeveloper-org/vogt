@@ -690,6 +690,12 @@ def _digest_of(
         last_reply_excerpt=None
         if report is not None
         else _clip(summary.last_reply_excerpt),
+        current_step=None if report is None else _clip(one_line(report)),
+        done_line=_extract_done_line(
+            summary.last_reply_excerpt,
+            None if summary.done_at is None else summary.done_at.isoformat(),
+        ),
+        latest_handoff_ref=None,
         report=None if report is None else one_line(report),
         template=summary.template,
         question=None if approval is None else approval.question,
@@ -1344,7 +1350,11 @@ def _opencode_excerpt(ctx: AppContext, engine_session_id: str) -> str | None:
 
 
 def _transcript(
-    ctx: AppContext, engine_session: EngineSession, template: str | None
+    ctx: AppContext,
+    engine_session: EngineSession,
+    template: str | None,
+    *,
+    allow_cwd_guess: bool = False,
 ) -> transcripts.Transcript | None:
     """The transcript a session's conversation is in, when its id is known.
 
@@ -1361,7 +1371,8 @@ def _transcript(
         template=template,
         cwd=engine_session.cwd,
         started_at=None,
-        allow_cwd_guess=False,
+        allow_cwd_guess=allow_cwd_guess,
+        conversation_id=engine_session.conversation_id,
     )
 
 
@@ -1762,13 +1773,27 @@ def _digest_body(ctx: AppContext, params: SessionDigestParams) -> SessionDigestR
         budget = reading.budget_line(None, params.context_window)
         if params.context_window and context is not None:
             context_pct = min(100, round(100 * context / params.context_window))
-    excerpt = _digest_excerpt(
+    excerpt, full_reply = _digest_excerpt_and_reply(
         ctx,
         engine_session,
         None if target.session is None else target.session.template,
     )
     with ctx.declared.read() as view:
         report = latest_reports(view, [engine_session.id]).get(engine_session.id)
+        handoff_ref: str | None = None
+        if target.session is not None and target.session.work_item_id:
+            for comment in view.comments_for(
+                target.session.work_item_id, limit=20, newest=True
+            ):
+                if comment.kind == "handoff":
+                    handoff_ref = comment.id
+                    break
+    current_step: str | None = None
+    if report is not None:
+        raw_step = (report.next_step or "").strip() or report.summary.strip()
+        if raw_step:
+            current_step = raw_step[:_EXCERPT_LIMIT]
+    done_line = _extract_done_line(full_reply, engine_session.done_at)
     return SessionDigestResult(
         id=params.id,
         name=engine_session.name or None,
@@ -1776,6 +1801,9 @@ def _digest_body(ctx: AppContext, params: SessionDigestParams) -> SessionDigestR
         activity=engine_session.activity,
         blocked=_blocked(engine_session.blocked),
         last_reply_excerpt=excerpt,
+        current_step=current_step,
+        done_line=done_line,
+        latest_handoff_ref=handoff_ref,
         latest_report=report,
         turns=turns,
         context_tokens=context,
@@ -1789,21 +1817,40 @@ def _digest_body(ctx: AppContext, params: SessionDigestParams) -> SessionDigestR
     )
 
 
-def _digest_excerpt(
-    ctx: AppContext, engine_session: EngineSession, template: str | None
-) -> str | None:
-    """The list digest's tail read, clipped, and null on any failure.
+def _extract_done_line(last_reply: str | None, done_at: str | None) -> str | None:
+    if last_reply:
+        for line in reversed(last_reply.splitlines()):
+            trimmed = line.strip()
+            if trimmed.startswith("AUTOPILOT: DONE"):
+                return trimmed[:_EXCERPT_LIMIT]
+    if done_at and done_at.strip():
+        return f"done at {done_at}"
+    return None
 
-    A transcript that cannot be found or read is an absent excerpt, never an
-    error that fails the digest.
-    """
-    found = _transcript(ctx, engine_session, template)
+
+def _digest_excerpt_and_reply(
+    ctx: AppContext, engine_session: EngineSession, template: str | None
+) -> tuple[str | None, str | None]:
+    """The last reply's clipped excerpt and full text, or (None, None) on failure."""
+    if engine_session.conversation_agent == "opencode":
+        if ctx.engine is not None:
+            try:
+                found_replies = ctx.engine.session_replies(engine_session.id, 1)
+            except EngineUnavailable:
+                found_replies = None
+            if found_replies is not None and found_replies[1]:
+                text = found_replies[1][-1][0]
+                return transcripts.excerpt(text)[:_EXCERPT_LIMIT], text
+        return None, None
+    found = _transcript(ctx, engine_session, template, allow_cwd_guess=True)
     if found is None:
-        return None
+        return None, None
+    replies = transcripts.last_replies(found, 1)
+    full_reply = replies[-1].text if replies else None
     excerpt = transcripts.last_reply_excerpt(found)
-    if excerpt is None or len(excerpt) <= _EXCERPT_LIMIT:
-        return excerpt
-    return excerpt[:_EXCERPT_LIMIT]
+    if excerpt is not None and len(excerpt) > _EXCERPT_LIMIT:
+        excerpt = excerpt[:_EXCERPT_LIMIT]
+    return excerpt, full_reply
 
 
 # -- session history ------------------------------------------------
