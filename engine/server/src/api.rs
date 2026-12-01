@@ -647,7 +647,11 @@ pub async fn set_session_role(
     Json(req): Json<vogt_engine_contract::SessionRoleRequest>,
 ) -> Result<Json<SessionSummary>> {
     require_role_authority(identity.as_deref(), &id.to_string(), req.role)?;
-    Ok(Json(state.sessions.set_role(id, req.role)?))
+    Ok(Json(state.sessions.set_role_with_wake_on(
+        id,
+        req.role,
+        req.wake_on,
+    )?))
 }
 
 /// Label a session with the work item it serves, or clear the label (WI-998).
@@ -1952,6 +1956,9 @@ pub struct OperationalStatus {
     /// The nightly worktree build-output sweep (WI-1773): its mode and the
     /// bytes its last run reclaimed (or, in dry-run, would reclaim).
     pub worktree_sweep: crate::worktree_sweep::WorktreeSweepStatus,
+    /// Event-driven oversight wake, mechanical rules, and oversight turns/hour
+    /// telemetry (WI-5058).
+    pub oversight_wake: crate::oversight_wake::OversightWakeStatus,
 }
 
 #[derive(Debug, Serialize)]
@@ -2084,6 +2091,9 @@ pub async fn operational_status(
         },
         disk: disk_status(&state.config.workspace_root, state.config.disk_warn_percent),
         worktree_sweep: state.worktree_sweep.status(),
+        oversight_wake: state
+            .oversight_telemetry
+            .status(&state.config.oversight_wake, &state.sessions),
     }))
 }
 

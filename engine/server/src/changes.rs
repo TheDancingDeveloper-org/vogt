@@ -47,11 +47,25 @@ const KINDS: &[&str] = &[
     "woken",
     "budget",
     "done",
+    "quota_paused",
+    "handoff",
+    "reported",
+    "ci",
     "escalated",
 ];
 
 /// What an overseer waits for when it does not say.
-const DEFAULT_UNTIL: &[&str] = &["ready", "blocked", "approval", "exited", "errored", "done"];
+const DEFAULT_UNTIL: &[&str] = &[
+    "ready",
+    "blocked",
+    "quota_paused",
+    "approval",
+    "exited",
+    "errored",
+    "done",
+    "handoff",
+    "ci",
+];
 
 fn clip(text: &str) -> String {
     let mut out: String = text.chars().take(120).collect();
@@ -64,6 +78,14 @@ fn clip(text: &str) -> String {
 
 /// The core event a grant request raises (`grants.SESSION_GRANT_REQUESTED_EVENT`).
 const GRANT_REQUESTED_KIND: &str = "session.grant_requested";
+/// The core event a work-item comment raises (`work.WORK_COMMENTED_EVENT`).
+pub(crate) const WORK_COMMENTED_KIND: &str = "work.commented";
+/// The core event `session.report` raises (`session_report.SESSION_REPORTED_EVENT`).
+pub(crate) const SESSION_REPORTED_KIND: &str = "session.reported";
+/// The core event `ci_watch` raises when a bound branch's CI settles.
+pub(crate) const CI_BRANCH_CONCLUDED_KIND: &str = "ci.branch_concluded";
+/// The core event for PR check rollups (`agent_tasks` `forge-pr-checks`).
+pub(crate) const FORGE_PR_CHECKS_KIND: &str = "forge.pr.checks";
 
 /// The ways a blocked report of this boundary can be resolved.
 fn resolve_for(boundary: EscalationBoundary) -> Vec<String> {
@@ -129,6 +151,69 @@ fn grant_change(summary: &serde_json::Value) -> Option<(Uuid, String, ChangeEsca
     Some((target, format!("grant request: {ask}"), escalation))
 }
 
+/// A `work.commented` handoff event with a resolved `engine_session_id`
+/// (WI-5058).
+fn handoff_change(summary: &serde_json::Value) -> Option<(Uuid, String)> {
+    if summary.get("kind").and_then(|v| v.as_str()) != Some("handoff") {
+        return None;
+    }
+    let target: Uuid = summary
+        .get("engine_session_id")
+        .and_then(|v| v.as_str())?
+        .parse()
+        .ok()?;
+    let work_ref = summary.get("ref").and_then(|v| v.as_str()).unwrap_or("");
+    let text = if work_ref.is_empty() {
+        "handoff posted".to_string()
+    } else {
+        format!("handoff posted on {work_ref}")
+    };
+    Some((target, text))
+}
+
+/// A `session.reported` event (WI-1520, WI-5058).
+fn reported_change(summary: &serde_json::Value) -> Option<(Uuid, String)> {
+    let target: Uuid = summary
+        .get("engine_session_id")
+        .and_then(|v| v.as_str())?
+        .parse()
+        .ok()?;
+    let kind = summary.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+    let text = summary
+        .get("summary")
+        .and_then(|v| v.as_str())
+        .unwrap_or("reported");
+    let line = if kind.is_empty() {
+        format!("reported: {text}")
+    } else {
+        format!("reported ({kind}): {text}")
+    };
+    Some((target, line))
+}
+
+/// A `ci.branch_concluded` event naming at least one engine session id
+/// (WI-5058).
+fn ci_branch_change(summary: &serde_json::Value) -> Option<(Uuid, String)> {
+    let target = summary
+        .get("sessions_notified")
+        .and_then(|v| v.as_array())
+        .and_then(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str()?.parse::<Uuid>().ok())
+                .next()
+        })?;
+    let state = summary
+        .get("state")
+        .and_then(|v| v.as_str())
+        .unwrap_or("concluded");
+    let subject = summary
+        .get("work_item")
+        .and_then(|v| v.as_str())
+        .or_else(|| summary.get("branch").and_then(|v| v.as_str()))
+        .unwrap_or("branch");
+    Some((target, format!("CI {state} on {subject}")))
+}
+
 /// The change one bus event is, when it is one an overseer reads.
 pub fn change_of(sequenced: &Sequenced) -> Option<SessionChange> {
     let mut escalation = None;
@@ -137,6 +222,18 @@ pub fn change_of(sequenced: &Sequenced) -> Option<SessionChange> {
             let (target, text, esc) = grant_change(summary)?;
             escalation = Some(esc);
             (target, "escalated", text)
+        }
+        ServerEvent::VogtChanged { kind, summary, .. } if kind == WORK_COMMENTED_KIND => {
+            let (target, text) = handoff_change(summary)?;
+            (target, "handoff", text)
+        }
+        ServerEvent::VogtChanged { kind, summary, .. } if kind == SESSION_REPORTED_KIND => {
+            let (target, text) = reported_change(summary)?;
+            (target, "reported", text)
+        }
+        ServerEvent::VogtChanged { kind, summary, .. } if kind == CI_BRANCH_CONCLUDED_KIND => {
+            let (target, text) = ci_branch_change(summary)?;
+            (target, "ci", text)
         }
         ServerEvent::Activity {
             id,
@@ -173,6 +270,18 @@ pub fn change_of(sequenced: &Sequenced) -> Option<SessionChange> {
             }
             None => (*id, "unblocked", "unblocked".to_string()),
         },
+        ServerEvent::SessionQuotaPaused {
+            id,
+            pause: Some(pause),
+        } => (
+            *id,
+            "quota_paused",
+            format!(
+                "quota_paused ({}, resumes {})",
+                pause.pool, pause.resumes_at
+            ),
+        ),
+        ServerEvent::SessionQuotaPaused { pause: None, .. } => return None,
         ServerEvent::SessionHibernated { id, trigger } => {
             let why = match trigger {
                 vogt_engine_contract::HibernateTrigger::Manual => "manual",
@@ -664,5 +773,82 @@ mod tests {
         let change = hit.change.unwrap();
         assert_eq!(change.kind, "escalated");
         assert_eq!(change.escalation.unwrap().ask, "asks for a grant");
+    }
+
+    #[test]
+    fn quota_paused_handoff_reported_and_ci_events_map_to_changes() {
+        let bus = EventBus::new(16);
+        let id = Uuid::from_u128(42);
+        bus.publish(ServerEvent::SessionQuotaPaused {
+            id,
+            pause: Some(vogt_engine_contract::QuotaPause {
+                message: "Individual quota reached".into(),
+                pool: "agy".into(),
+                resumes_at: "2026-12-01T03:00:00Z".into(),
+                since: "2026-12-01T02:00:00Z".into(),
+            }),
+        });
+        // Clearing a quota pause is not a change.
+        bus.publish(ServerEvent::SessionQuotaPaused { id, pause: None });
+        // Plain note comments are ignored; handoff comments become `handoff`.
+        bus.publish(ServerEvent::VogtChanged {
+            kind: WORK_COMMENTED_KIND.into(),
+            entity_kind: "comment".into(),
+            entity_id: "cmt_note".into(),
+            seq: 1,
+            summary: serde_json::json!({"ref": "WI-5058", "comment_id": "cmt_note"}),
+        });
+        bus.publish(ServerEvent::VogtChanged {
+            kind: WORK_COMMENTED_KIND.into(),
+            entity_kind: "comment".into(),
+            entity_id: "cmt_ho".into(),
+            seq: 2,
+            summary: serde_json::json!({
+                "ref": "WI-5058",
+                "comment_id": "cmt_ho",
+                "kind": "handoff",
+                "session": "ses_1",
+                "engine_session_id": id.to_string(),
+            }),
+        });
+        bus.publish(ServerEvent::VogtChanged {
+            kind: SESSION_REPORTED_KIND.into(),
+            entity_kind: "session_report".into(),
+            entity_id: "rpt_1".into(),
+            seq: 3,
+            summary: serde_json::json!({
+                "kind": "done",
+                "engine_session_id": id.to_string(),
+                "summary": "all tests green",
+            }),
+        });
+        bus.publish(ServerEvent::VogtChanged {
+            kind: CI_BRANCH_CONCLUDED_KIND.into(),
+            entity_kind: "work_item_branch".into(),
+            entity_id: "WI-5058:wi-5058@abc:passed".into(),
+            seq: 4,
+            summary: serde_json::json!({
+                "work_item": "WI-5058",
+                "branch": "wi-5058",
+                "state": "passed",
+                "sessions_notified": [id.to_string()],
+            }),
+        });
+        let got = changes(&bus, 0, None, None).unwrap();
+        assert_eq!(
+            got.changes
+                .iter()
+                .map(|c| c.kind.as_str())
+                .collect::<Vec<_>>(),
+            vec!["quota_paused", "handoff", "reported", "ci"]
+        );
+        assert!(got.changes[0].summary.contains("agy"));
+        assert!(got.changes[1].summary.contains("WI-5058"));
+        assert!(got.changes[2].summary.contains("all tests green"));
+        assert!(got.changes[3].summary.contains("CI passed on WI-5058"));
+        let default = parse_until(None).unwrap();
+        assert!(default.contains("quota_paused"));
+        assert!(default.contains("handoff"));
+        assert!(default.contains("ci"));
     }
 }
