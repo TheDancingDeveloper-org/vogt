@@ -33,7 +33,7 @@ use serde_json::json;
 
 use crate::application::collect::sweep_built;
 use crate::application::context::{build_context, PostureScheduleHandle};
-use crate::application::services::{budget_handoff, context_rotation};
+use crate::application::services::{budget_handoff, context_rotation, quota_failover};
 use crate::config::VogtConfig;
 use crate::core::{ActorKind, Principal};
 use crate::errors::VogtError;
@@ -109,6 +109,7 @@ pub fn serve_tick(config: VogtConfig) -> Tick {
             || {
                 with_ctx!(&built, |ctx| {
                     budget_handoff::settle_budget_stops(ctx).map(drop)?;
+                    quota_failover::settle_quota_paused(ctx).map(drop)?;
                     context_rotation::rotate_over_budget(ctx).map(drop)
                 })
             },

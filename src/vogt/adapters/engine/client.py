@@ -214,6 +214,8 @@ class EngineSession:
     account: str | None = None
     #: The non-default pod placement it was started with (WI-5002).
     pod_placement: dict[str, Any] | None = None
+    #: Active provider quota pause when the engine detected a quota wall (WI-5057).
+    quota_paused: dict[str, Any] | None = None
     #: Who asked the session to stop, and why (WI-913).
     stopped_by: str | None = None
     stop_reason: str | None = None
@@ -265,6 +267,9 @@ class EngineSession:
             account=_optional_str(payload.get("account")),
             pod_placement=payload.get("pod_placement")
             if isinstance(payload.get("pod_placement"), dict)
+            else None,
+            quota_paused=payload.get("quota_paused")
+            if isinstance(payload.get("quota_paused"), dict)
             else None,
             stopped_by=_optional_str((payload.get("stop") or {}).get("by"))
             if isinstance(payload.get("stop"), dict)

@@ -194,6 +194,7 @@ fn facts<'a>(
         purpose,
         review,
         model,
+        dispatcher_selected_model: false,
         caller_role: Some(caller_role),
         live_workers,
     }

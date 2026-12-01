@@ -37,6 +37,7 @@ named by `VOGT_CONFIG_FILE`, then the defaults shown here.
 | `usage_litellm_url` | `VOGT_USAGE_LITELLM_URL` | string, optional | *(no default — must be set)* | behaviour |
 | `usage_litellm_keys` | `VOGT_USAGE_LITELLM_KEYS` | list of `UsageKey` tables | *(empty)* | behaviour |
 | `usage_daily_spend_alert_usd` | `VOGT_USAGE_DAILY_SPEND_ALERT_USD` | number, optional | *(no default — must be set)* | behaviour |
+| `provider_pools` | `VOGT_PROVIDER_POOLS` | list of `ProviderPool` tables | *(empty)* | behaviour |
 | `marker_file_extensions` | `VOGT_MARKER_FILE_EXTENSIONS` | list of strings | `.py`, `.rs`, `.ts`, `.tsx`, `.js`, `.jsx`, `.go`, `.java`, `.rb`, `.sh`, `.sql`, `.toml`, `.yaml`, `.yml`, `.md` | behaviour |
 | `branch_binding_patterns` | `VOGT_BRANCH_BINDING_PATTERNS` | list of strings | `(?i)\bwi-?(?P<n>\d+)\b`, `(?i)\bgh-(?P<forge>\d+)\b` | behaviour |
 | `branch_binding_template` | `VOGT_BRANCH_BINDING_TEMPLATE` | string | `wi-{number}` | behaviour |
@@ -181,6 +182,10 @@ LiteLLM keys `usage.board` reports spend for: `name`, `key_env` (the environment
 ### `usage_daily_spend_alert_usd`
 
 Default day-spend alert threshold, in USD, for every LiteLLM key without its own `daily_alert_usd`. Unset, no alert is raised.
+
+### `provider_pools`
+
+Provider pools the budget-aware dispatcher routes across (WI-5061), each a table with `name`, `provider` (`claude`, `codex`, `opencode` or `agy`), optional `account`, `template`, `family`, `models`, `tiers` (`small`/`mid`/`high`), `limit_5h_tokens`, `limit_7d_tokens`, `max_concurrent` (per-pool WIP limit), `purposes` and `priority`. Empty leaves session starts on the legacy dispatch profile defaults.
 
 ### `marker_file_extensions`
 

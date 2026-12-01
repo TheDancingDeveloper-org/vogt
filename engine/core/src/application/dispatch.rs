@@ -59,6 +59,10 @@ pub const DEFAULT_ENFORCE: bool = false;
 pub struct Profile {
     pub template: String,
     pub model: String,
+    /// Per-template default models when a start overrides `template` to another
+    /// agent (WI-5050, WI-5061), keyed by template name or tag (e.g. `agy`,
+    /// `codex`). Prevents injecting an incompatible Claude alias into `agy`.
+    pub models_by_template: std::collections::BTreeMap<String, String>,
     pub effort: Option<String>,
     pub budget_turns: Option<i64>,
     /// Turns by the model the start resolves to, over `budget_turns` (WI-1833).
@@ -84,6 +88,8 @@ pub struct ProfileOverride {
     pub template: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub models_by_template: Option<std::collections::BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -254,6 +260,15 @@ fn profile_field_problem(over: &ProfileOverride) -> Option<String> {
             return Some(format!("{field}: must not be empty"));
         }
     }
+    if let Some(by_template) = &over.models_by_template {
+        for (template, model) in by_template {
+            if template.trim().is_empty() || model.trim().is_empty() {
+                return Some(
+                    "models_by_template: template and model must not be empty".to_string(),
+                );
+            }
+        }
+    }
     if let Some(mcp_set) = over.mcp_set.as_deref() {
         if mcp_set != "full" && mcp_set != "worker" {
             return Some(format!("mcp_set: must be full or worker, not {mcp_set:?}"));
@@ -407,6 +422,7 @@ fn default_profiles() -> BTreeMap<String, Profile> {
     let profile = |template: &str, model: &str| Profile {
         template: template.to_string(),
         model: model.to_string(),
+        models_by_template: std::collections::BTreeMap::new(),
         effort: None,
         budget_turns: None,
         budget_turns_by_model: std::collections::BTreeMap::new(),
@@ -561,6 +577,9 @@ fn merge(profile: &mut Profile, over: ProfileOverride) {
     if let Some(model) = over.model {
         profile.model = model;
     }
+    if let Some(by_template) = over.models_by_template {
+        profile.models_by_template = by_template;
+    }
     if let Some(effort) = over.effort {
         profile.effort = Some(effort);
     }
@@ -675,6 +694,10 @@ pub struct StartFacts<'a> {
     pub review: bool,
     /// The model the start will run, the caller's or the profile's.
     pub model: Option<&'a str>,
+    /// True when the budget-aware pool dispatcher (or a per-template profile
+    /// default) chose the model, so `Rule::ProfileModel` does not treat a
+    /// dispatcher-routed model as an unauthorised caller override.
+    pub dispatcher_selected_model: bool,
     /// The starter's role (`person` for a person); `None` when unknown.
     pub caller_role: Option<&'a str>,
     /// The caller's live started sessions.
@@ -696,18 +719,20 @@ pub fn check(facts: &StartFacts<'_>, settings: &DispatchSettings) -> Decision {
         });
     }
     let judged = judged_purpose(facts.purpose);
-    if let (false, Some(model), Some(profile)) =
-        (facts.review, facts.model, settings.profile(judged))
-    {
-        if model != profile.model {
-            violations.push(Violation {
-                rule: Rule::ProfileModel,
-                message: format!(
-                    "purpose={judged} runs model {} by the dispatch profile, not {}",
-                    py_repr(&profile.model),
-                    py_repr(model)
-                ),
-            });
+    if !facts.dispatcher_selected_model {
+        if let (false, Some(model), Some(profile)) =
+            (facts.review, facts.model, settings.profile(judged))
+        {
+            if model != profile.model && !profile.models_by_template.values().any(|m| m == model) {
+                violations.push(Violation {
+                    rule: Rule::ProfileModel,
+                    message: format!(
+                        "purpose={judged} runs model {} by the dispatch profile, not {}",
+                        py_repr(&profile.model),
+                        py_repr(model)
+                    ),
+                });
+            }
         }
     }
     let cap = settings.max_workers_per_overseer;
