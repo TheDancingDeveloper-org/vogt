@@ -7572,4 +7572,53 @@ mod tests {
             assert!(refused(&worker, command, &dir), "should refuse: {command}");
         }
     }
+
+    /// WI-5063: prove that every documented worker command shape (flagless `g`
+    /// commands, plain `git push -u origin <own-branch>`) is accepted by the
+    /// policy hook, and that the retired `$VAR`-expansion / shell-wrapper /
+    /// token-injection forms are refused.
+    #[test]
+    fn documented_worker_command_shapes_match_policy_hook() {
+        let worker = worker_on_5014();
+        let dir = repo("wi-5014-x");
+        let allowed = [
+            "g clone vogt /home/vogt/Working/session/wi-5014 --line rust-2",
+            "g sync",
+            "g land",
+            "git push -u origin wi-5014-x",
+            "git push origin wi-5014-x",
+            "git -C /home/vogt/Working/session/wi-5014 push -u origin wi-5014-x",
+            "git status",
+            "git commit -m 'implement fix'",
+        ];
+        let refused_forms = [
+            // Banned `$VAR` expansions on a line that runs `git`.
+            "g clone vogt /home/vogt/Working/session/wi-5014 --line rust-2 --token-file ~/.config/graft/sessions/$VOGT_SESSION_ID/trial-1.token && git status",
+            "git -C \"$WORKDIR\" push -u origin wi-5014-x",
+            // Banned Forgejo/git token injection via GIT_CONFIG_* or -c.
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0=\"Authorization: token $FORGEJO_TOKEN\" git push -u origin wi-5014-x",
+            "git -c http.extraHeader=\"Authorization: token $FORGEJO_TOKEN\" push -u origin wi-5014-x",
+            // Banned shell wrappers.
+            "bash -c 'g clone vogt /home/vogt/Working/session/wi-5014 --line rust-2'",
+            "sh -c 'git push -u origin wi-5014-x'",
+            // Banned push targets / flags.
+            "git push -u origin main",
+            "git push --force origin wi-5014-x",
+        ];
+        let judge =
+            |command: &str| check_environment(command).or_else(|| check(&worker, command, &dir));
+        for command in allowed {
+            assert!(
+                judge(command).is_none(),
+                "documented worker command should be allowed: {command} (got {:?})",
+                judge(command)
+            );
+        }
+        for command in refused_forms {
+            assert!(
+                judge(command).is_some(),
+                "banned worker command should be refused: {command} (got None)",
+            );
+        }
+    }
 }

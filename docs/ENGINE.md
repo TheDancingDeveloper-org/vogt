@@ -6254,7 +6254,8 @@ through the bootstrap response
 when the caller's `cwd` is inside the checkout), the source provider's env
 (for graft, the source's `GRAFT_ENDPOINT` when known), `GRAFT_ENDPOINT` set to
 `ENGINE_SOURCE_GRAFT_ENDPOINT` for every other pod session whatever its
-project's source (WI-4518; briefs say `$GRAFT_ENDPOINT`, never a host name)
+project's source (WI-4518; briefs use flagless `g` commands rather than naming
+a host or expanding `$GRAFT_ENDPOINT` on `g` lines, WI-5063)
 and, when configured,
 `VOGT_EXTRA_CA_FILE`, and a requested model and effort as `VOGT_MODEL` and
 `VOGT_EFFORT` (WI-3881). Every pod also gets
