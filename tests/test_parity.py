@@ -444,6 +444,11 @@ SCRIPT: list[tuple[str, StepParams]] = [
     ),
     ("session.list", {}),
     ("session.template_list", {}),
+    ("pod_placement.get", {}),
+    (
+        "pod_placement.set",
+        {"policy": {"nodes": [], "profiles": {}}, "reason": WHY},
+    ),
     ("session.sweep", {"screen_lines": 4}),
     # History reads, driven against the same stand-in engine: parity
     # proves the three surfaces agree on the engine's canned answers.
@@ -1246,6 +1251,13 @@ def _stand_in_engine() -> EngineClient:
                     },
                 ]
             ).encode()
+        if method == "GET" and path.endswith("/api/pod-placement/policy"):
+            return 200, json.dumps(
+                {"nodes": [], "profiles": {}, "approvals": []}
+            ).encode()
+        if method == "PUT" and path.endswith("/api/pod-placement/policy"):
+            # The engine echoes the policy it now holds (replaced whole).
+            return 200, json.dumps(spec.get("policy", {})).encode()
         if method == "GET" and path.endswith("/api/agent-auth/manifest"):
             return 200, b'{"entries":[]}'
         if method == "POST" and path.endswith("/api/agent-auth/manifest/check"):

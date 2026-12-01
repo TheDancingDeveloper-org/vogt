@@ -523,7 +523,12 @@ def test_session_transcript_roots_hold_only_the_agents_that_write_one() -> None:
     from vogt.config import VogtConfig
 
     assert set(VogtConfig().session_transcript_roots) == {"claude", "codex"}
-    assert VogtConfig(session_transcript_roots={"agy": Path("/x")})
+    assert (
+        "agy"
+        in VogtConfig(
+            session_transcript_roots={"agy": Path("/x")}
+        ).session_transcript_roots
+    )
     with pytest.raises(ValidationError):
         VogtConfig(session_transcript_roots={"gemini": Path("/x")})
     # The activity index reads only the two formats its collector parses.
