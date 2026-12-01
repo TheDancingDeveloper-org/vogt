@@ -154,6 +154,23 @@ unset value AGENT_AUTH_LAUNCH_REQUIRED AGENT_AUTH_LAUNCH_OPTIONAL
 rm -rf "$launch_dir"
 AGENT_AUTH_GRANTED="$launch_granted${launch_granted:+${AGENT_AUTH_GRANTED:+ }}${AGENT_AUTH_GRANTED:-}"; export AGENT_AUTH_GRANTED
 [ -z "$launch_granted" ] || printf 'session-entrypoint: launch-time secrets: %s\n' "$launch_granted" >&2
+# WI-5052 / WI-5044: wire HTTPS git auth to the shipped askpass helper (the
+# same pair `vogt-agent-auth` exports on a host) so plain `git push` to GitHub
+# (`GH_TOKEN`) and Forgejo (`GIT_AUTH_TOKEN` / `FORGEJO_TOKEN`) works without
+# interactive prompts, `git config`, or `git -c` (refused by WI-5019). Set
+# before `agent_env` so caller-supplied env cannot replace it.
+git_askpass=${VOGT_GIT_ASKPASS:-}
+if [ -z "$git_askpass" ]; then
+  git_askpass=$(command -v vogt-git-askpass 2>/dev/null || true)
+  if [ -z "$git_askpass" ] && [ -x /usr/local/bin/vogt-git-askpass ]; then
+    git_askpass=/usr/local/bin/vogt-git-askpass
+  fi
+fi
+if [ -n "$git_askpass" ] && [ -x "$git_askpass" ]; then
+  export GIT_ASKPASS="$git_askpass"
+fi
+unset git_askpass
+export GIT_TERMINAL_PROMPT=0
 step=claude-config; say claude-config
 # A Claude session gets what a host-launched one does (WI-3243): the engine's
 # MCP endpoints as a --mcp-config file, and the conversation and policy hooks
@@ -394,7 +411,9 @@ mkdir -p "$clone_dir" || fail "cannot create $clone_dir"
 # prints a token: graft's stderr names the endpoint and the refusal only.
 clone_ok=0
 if [ "$source_kind" = git ]; then
-  if git clone --branch "$source_ref" --single-branch "$source_repo" "$clone_dir" >/dev/null 2>"$tmp_dir/git.err"; then
+  # Blank credential.helper for the boot clone so system `credential.helper=store`
+  # does not write `~/.git-credentials` during bootstrap when GIT_ASKPASS succeeds.
+  if git -c credential.helper= clone --branch "$source_ref" --single-branch "$source_repo" "$clone_dir" >/dev/null 2>"$tmp_dir/git.err"; then
     clone_ok=1
   else
     printf 'session-entrypoint: WARNING: git clone %s into %s failed; the session continues without the source: %s\n' \
