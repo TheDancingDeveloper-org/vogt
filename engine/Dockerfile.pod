@@ -48,6 +48,12 @@ ARG RUSTUP_ARM64_SHA256=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57a
 # checksum is for the release tarball, not an unpinned install script.
 ARG KACHE_VERSION=v2.0.0
 ARG KACHE_SHA256=6c59665faf1b14d0944391e6f2a1b510195e6be92c63060a9d1770ed00676824
+# cargo-deny (WI-5064) so Rust worker pods can run `scripts/pre-land-check.sh`
+# (which requires `cargo deny --all-features check`). Pinned to match CI
+# (.github/workflows/rust-core.yml) by version and per-arch release sha256.
+ARG CARGO_DENY_VERSION=0.18.9
+ARG CARGO_DENY_X64_SHA256=491d04e4c05d7c92582e3d40ec94126c52472a546326a6d29473a5a4e73babd2
+ARG CARGO_DENY_ARM64_SHA256=8bc65cc9f5573e1538f914a227e87f70586a50922b73d0def28ffd6f74514a53
 
 FROM ${RUST_IMAGE} AS session-agent-build
 WORKDIR /src
@@ -434,6 +440,9 @@ ARG RUSTUP_ARM64_SHA256
 # kache URL had no version and the checksum was blank.
 ARG KACHE_VERSION
 ARG KACHE_SHA256
+ARG CARGO_DENY_VERSION
+ARG CARGO_DENY_X64_SHA256
+ARG CARGO_DENY_ARM64_SHA256
 LABEL org.opencontainers.image.title="vogt-session-rust"
 # RUSTUP_AUTO_INSTALL=0: the session pod's root filesystem is read-only, so a
 # rust-toolchain.toml that names another channel or version must fail with
@@ -476,6 +485,20 @@ RUN install -d -o vogt -g vogt /opt/rust /opt/rust/cargo /opt/rust/rustup /cache
              && kache --version ;; \
          *) echo "kache ${KACHE_VERSION} has no release for ${TARGETARCH}" >&2; exit 1 ;; \
        esac
+# cargo-deny (WI-5064) pinned by version and per-arch release sha256.
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+        amd64) deny_arch=x86_64; deny_sha="$CARGO_DENY_X64_SHA256" ;; \
+        arm64) deny_arch=aarch64; deny_sha="$CARGO_DENY_ARM64_SHA256" ;; \
+        *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    deny_dir="cargo-deny-${CARGO_DENY_VERSION}-${deny_arch}-unknown-linux-musl"; \
+    curl -fsSL "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/${deny_dir}.tar.gz" -o /tmp/cargo-deny.tar.gz; \
+    echo "${deny_sha}  /tmp/cargo-deny.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/cargo-deny.tar.gz -C /tmp "${deny_dir}/cargo-deny"; \
+    install -m 0755 "/tmp/${deny_dir}/cargo-deny" /usr/local/bin/cargo-deny; \
+    rm -rf /tmp/cargo-deny.tar.gz "/tmp/${deny_dir}"; \
+    cargo-deny --version | grep -qF "cargo-deny ${CARGO_DENY_VERSION}"
 # This config is a placeholder for a runtime-provided sccache client. No cache
 # credentials or cache contents are baked into the image.
 RUN printf '%s\n' '[build]' '# rustc-wrapper = "/usr/local/bin/sccache"' > /etc/cargo-config.toml
