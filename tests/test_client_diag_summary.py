@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from vogt.core.client_diag import summarise_trace, timeline
 
 
-def _trace(events: list[dict]) -> dict:
+def _trace(events: list[dict[str, Any]]) -> dict[str, Any]:
     return {"session": "s", "note": "lag", "events": events, "facts": {}}
 
 
