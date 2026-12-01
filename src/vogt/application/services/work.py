@@ -1606,13 +1606,34 @@ def _comment_native(ctx: AppContext, params: CommentParams) -> CommentResult:
         )
         txn.insert_writeback(pushed)
 
+        event_summary: dict[str, object] = {
+            "ref": item.ref,
+            "comment_id": comment.id,
+        }
+        if comment.kind == "handoff":
+            event_summary["kind"] = "handoff"
+            session_ref = (
+                comment.handoff.session
+                if comment.handoff is not None and comment.handoff.session
+                else (
+                    actor.identity_ref.removeprefix("agent:session:")
+                    if actor.identity_ref.startswith("agent:session:")
+                    else None
+                )
+            )
+            if session_ref:
+                event_summary["session"] = session_ref
+                coding = txn.session_by_id(session_ref)
+                if coding is not None:
+                    event_summary["engine_session_id"] = coding.engine_session_id
+
         return WriteOutcome(
             result=CommentResult(comment=comment, write_back=pushed.outcome),
             entity_kind="comment",
             entity_id=comment.id,
             payload=comment.model_dump(mode="json"),
             event_kind=WORK_COMMENTED_EVENT,
-            summary={"ref": item.ref, "comment_id": comment.id},
+            summary=event_summary,
         )
 
     return audited_write(ctx, operation=WORK_COMMENT, reason=params.reason, body=body)

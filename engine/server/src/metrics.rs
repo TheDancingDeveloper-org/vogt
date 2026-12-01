@@ -247,8 +247,15 @@ impl CounterVec {
     }
 
     pub fn inc(&self, labels: &[(&'static str, &str)]) {
+        self.inc_by(labels, 1);
+    }
+
+    pub fn inc_by(&self, labels: &[(&'static str, &str)], n: u64) {
+        if n == 0 {
+            return;
+        }
         let key: Labels = labels.iter().map(|(k, v)| (*k, (*v).to_string())).collect();
-        *self.series.lock().entry(key).or_insert(0) += 1;
+        *self.series.lock().entry(key).or_insert(0) += n;
     }
 
     fn render(&self, out: &mut String) {
@@ -366,6 +373,18 @@ pub struct Metrics {
     /// method and status (WI-2697). The `/api/vogt` proxy hop is labelled by
     /// the core's route template, from `x-vogt-route`.
     pub http_request: HistogramVec,
+    /// Event-driven and safety-heartbeat wakes typed into oversight sessions,
+    /// by reason (`event` or `heartbeat`) (WI-5058).
+    pub oversight_wakes: CounterVec,
+    /// Mechanical oversight rules applied without an LLM turn, by rule and
+    /// outcome (`ok`, `skipped`, `error`) (WI-5058).
+    pub oversight_rule_actions: CounterVec,
+    /// Turns completed by oversight sessions, observed by the economics tailer,
+    /// by agent and template (WI-5058). `rate(...[1h]) * 3600` gives turns/hour.
+    pub oversight_turns: CounterVec,
+    /// Live rolling turns/hour for each active oversight session, replaced on
+    /// each economics tick (WI-5058).
+    pub oversight_turns_per_hour: GaugeVec,
 }
 
 impl Metrics {
@@ -454,6 +473,22 @@ impl Metrics {
                 "Time the engine took to start answering a request, by route template, method and status.",
                 REQUEST_BUCKETS,
             ),
+            oversight_wakes: CounterVec::new(
+                "vogt_oversight_wakes_total",
+                "Wakes typed into oversight sessions, by reason (event or heartbeat).",
+            ),
+            oversight_rule_actions: CounterVec::new(
+                "vogt_oversight_rule_actions_total",
+                "Mechanical oversight rules applied without an LLM turn, by rule and outcome.",
+            ),
+            oversight_turns: CounterVec::new(
+                "vogt_oversight_turns_total",
+                "Turns completed by oversight sessions, by agent and template.",
+            ),
+            oversight_turns_per_hour: GaugeVec::new(
+                "vogt_oversight_turns_per_hour",
+                "Rolling turns per hour for each live oversight session.",
+            ),
         }
     }
 
@@ -477,6 +512,10 @@ impl Metrics {
         self.ws_close.render(&mut out);
         self.ws_idle_close.render(&mut out);
         self.http_request.render(&mut out);
+        self.oversight_wakes.render(&mut out);
+        self.oversight_rule_actions.render(&mut out);
+        self.oversight_turns.render(&mut out);
+        self.oversight_turns_per_hour.render(&mut out);
         out
     }
 }

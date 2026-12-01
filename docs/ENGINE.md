@@ -1086,17 +1086,43 @@ than these routes.
   is refused `403`, and a worker, shell or missing id is `400`. The engine cannot
   see which session core acts for; it relies on core naming only the oversight
   session that made the call, the same trust as `session_ref`.
-- `SessionSpec.wake_on` (WI-1521): the change kinds (`done`, `reported`,
-  `blocked`, `approval`, `errored`, `budget`) an oversight session wants a
-  wake line for. Empty (the default) types nothing; an unknown kind is `400`.
-  A supervised session's change in one of those kinds is coalesced over a 60 s
-  window into one line typed into the supervisor, naming each worker by the
-  first eight characters of its id and never by its name, e.g.
-  `[vogt] 2 workers changed (done: 3f9a1c0e, blocked: 7b2d44aa) — session_changes(since=41)`.
-  The wake is read from the overseer's own record when a change arrives, so it
-  fires only if the overseer was started with `wake_on`. A running overseer's
-  `wake_on` cannot be changed; there is no route or op to set it after start
-  (a follow-up), so an overseer that needs it must be started with it.
+- `SessionSpec.wake_on` (WI-1521, WI-5058): the change kinds (`done`,
+  `reported`, `blocked`, `quota_paused`, `approval`, `exited`, `handoff`,
+  `ci`, `errored`, `budget`, `escalated`) an oversight session wants a wake
+  line for. An oversight session started with an empty `wake_on` (or promoted
+  via `POST /api/sessions/:id/role`) receives the deployment's default wake
+  kinds (`ENGINE_OVERSIGHT_DEFAULT_WAKE_ON`, default `done,blocked,quota_paused,approval,exited,handoff,ci,errored`; pass `wake_on: ["none"]` to opt out).
+  `POST /api/sessions/:id/role` also accepts an optional `wake_on` list so a
+  running overseer's wake set can be updated. An unknown kind is `400`.
+  A supervised session's change in one of those kinds is coalesced over
+  `ENGINE_OVERSIGHT_WAKE_WINDOW` (default `60s`, at most once per
+  `ENGINE_OVERSIGHT_WAKE_MIN_GAP`, default `60s`) into one compact line typed
+  into the supervisor, naming each worker by the first eight characters of its
+  id and never by its name (and CI results by an allowlisted PR/work-item token
+  and verdict word), e.g.
+  `[vogt] 2 workers changed (done: 3f9a1c0e; blocked: 7b2d44aa) — session_changes(since=41)`.
+  When an overseer watches `quota_paused`, the companion `blocked` notice from
+  `autopilot`'s quota pause is deduplicated so oversight wakes once.
+  Because oversight wakes on events, it need not schedule frequent sweep
+  timers; a low-frequency safety heartbeat (`ENGINE_OVERSIGHT_HEARTBEAT_INTERVAL`,
+  default `60m`, `0` disables) types one compact heartbeat line when a live
+  overseer with event-driven wakes enabled has been quiet for that interval.
+  Two mechanical reactions can be configured to run in the engine without an
+  LLM turn (both opt-in by default):
+  - `ENGINE_OVERSIGHT_AUTO_DISMISS_DIALOGS`: comma-separated benign startup
+    gate kinds (`folder-trust`, `external-imports`; `permission`,
+    `read-outside-cwd` and `question` are rejected at config load and never
+    auto-dismissed). Handled dialogs are audited under `vogt::audit` and do
+    not wake oversight.
+  - `ENGINE_OVERSIGHT_AUTO_REMOVE_FINISHED=true` (with grace delay
+    `ENGINE_OVERSIGHT_AUTO_REMOVE_DELAY`, default `30s`): automatically removes
+    a supervised worker once it has both posted a `handoff` comment and reached
+    `done` or `exited` (never removes oversight, `keep_awake`, unsupervised,
+    blocked, quota-paused, or approval-waiting sessions; audited under
+    `vogt::audit`, and suppresses the synthetic `exited` wake).
+  `GET /api/status` reports `oversight_wake` (active config, wake and rule
+  action counters, and per-oversight-session `turns_total`, `turns_last_hour`,
+  and `turns_per_hour`).
 - `SessionSpec.worktree` `{"branch": "...", "base_ref": "..."}` (WI-1298),
   sent by vogt-core when `session.start` is called with `worktree: true`.
   The engine creates a git worktree of `cwd` as a sibling directory named
@@ -3137,6 +3163,10 @@ carries no model label:
 | `vogt_session_turns` | histogram | turns the session had |
 | `vogt_session_peak_context_tokens` | histogram | the largest context window it reached, in tokens |
 | `vogt_session_compactions` | histogram | compactions it performed |
+| `vogt_oversight_wakes_total` | counter | wakes typed into oversight sessions, by `reason` (`event` or `heartbeat`) |
+| `vogt_oversight_rule_actions_total` | counter | mechanical oversight rules run without an LLM turn, by `rule` and `outcome` |
+| `vogt_oversight_turns_total` | counter | turns completed by oversight sessions, by `agent` and `template` |
+| `vogt_oversight_turns_per_hour` | gauge | live rolling turns/hour per active oversight session (`session`, `agent`, `template`) |
 
 Like the launch metrics they are served on `GET /metrics` and their labels are
 fixed by the code, never a session id. The latest snapshot is also written to

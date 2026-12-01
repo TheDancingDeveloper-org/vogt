@@ -860,6 +860,11 @@ impl SessionRole {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionRoleRequest {
     pub role: SessionRole,
+    /// Optional event-driven wake kinds to set when promoting or updating an
+    /// oversight session (WI-5058). Omitted leaves an existing non-empty list
+    /// intact or applies the deployment's default wake kinds on promotion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake_on: Option<Vec<String>>,
 }
 
 /// `POST /api/sessions/{id}/work-item` (WI-998): label the session with the
@@ -1505,6 +1510,13 @@ pub enum ServerEvent {
         id: Uuid,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         blocked: Option<BlockedReport>,
+    },
+    /// A session entered (`pause` set) or exited (`pause` absent) a provider
+    /// quota pause (WI-5057, WI-5058).
+    SessionQuotaPaused {
+        id: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pause: Option<QuotaPause>,
     },
     /// Something changed in vogt-core.
     ///
