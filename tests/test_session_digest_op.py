@@ -188,3 +188,40 @@ def test_digest_since_its_own_cursor_is_unchanged(instance: AppContext) -> None:
     assert stale.unchanged is False
     assert stale.activity == "idle"
     assert stale.cursor == first.cursor
+
+
+def test_agy_transcript_via_cache_fills_excerpt_and_done_line(
+    instance: AppContext, tmp_path: Path
+) -> None:
+    conv_id = "28820e93-ee3a-47ea-a7b5-b3198a43bc21"
+    state_dir = tmp_path / "agy-state"
+    brain = state_dir / "brain"
+    cache = state_dir / "cache"
+    cache.mkdir(parents=True)
+    (cache / "last_conversations.json").write_text(
+        json.dumps({"/srv/vogt": conv_id}), encoding="utf-8"
+    )
+    transcript = brain / conv_id / ".system_generated" / "logs" / "transcript.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text(
+        json.dumps(
+            {
+                "type": "PLANNER_RESPONSE",
+                "content": "Finished the patch.\nAUTOPILOT: DONE",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    from dataclasses import replace
+
+    ctx = replace(
+        _wired(instance, _row(command="agy --effort low")),
+        config=instance.config.model_copy(
+            update={"session_transcript_roots": {"agy": brain}}
+        ),
+    )
+    result = digest(ctx, SessionDigestParams(id=ENGINE_ID))
+    assert result.last_reply_excerpt is not None
+    assert "Finished the patch." in result.last_reply_excerpt
+    assert result.done_line == "AUTOPILOT: DONE"

@@ -139,13 +139,14 @@ fn file_replies<C: Clock, I: IdFactory>(
     let started = declared
         .map(|row| row.started_at)
         .or_else(|| parse_created(live.and_then(|session| session.created_at.as_deref())));
-    let found = transcripts::find_in(
+    let found = transcripts::find_for_session(
         &roots
             .iter()
             .map(|(agent, root)| (agent.as_str(), root.as_path()))
             .collect(),
         &ctx.config.claude_account_dirs,
         engine_id,
+        live.and_then(|session| session.conversation_id.as_deref()),
         live.and_then(|session| session.command.as_deref()),
         declared.and_then(|row| row.template.as_deref()),
         live.map(|session| session.cwd.as_str())
