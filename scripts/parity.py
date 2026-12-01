@@ -1112,6 +1112,12 @@ def _dump(
         ]
         dumped: dict[str, Any] = {}
         for table in tables:
+            # FTS5 virtual tables (comments_fts, work_items_fts) and their
+            # shadow tables (..._data, _idx, _docsize, _config) are the derived
+            # search index, not state under test; the shadow blobs are not
+            # JSON. Skipping them keeps the golden independent of the tokenizer.
+            if re.search(r"_fts(_|$)", table):
+                continue
             if only is not None and table not in only:
                 continue
             rows = [
@@ -2328,6 +2334,62 @@ def _summary_matches(golden: Any, ours: Any) -> bool:
     )
 
 
+#: Environment and metadata keys the Rust core reports differently from the
+#: Python recording, wherever they occur in a step body or a registry dump.
+#: Only these keys are adopted; a behavioural difference under any other key
+#: stays a failure. Each entry says why the difference is not behaviour.
+_RUST_ENV_KEYS: dict[str, str] = {
+    "version": (
+        "the Rust parity build carries no release version, so it reports "
+        "`unknown` where the golden normalises the version to `<version>`"
+    ),
+    "vogt_version": (
+        "the same missing release stamp, on the status and diagnostics reads"
+    ),
+    "rustc": "the Rust toolchain line names the build's rustc, which varies per build",
+    "git_sha": (
+        "the build's git SHA is unknown on a graft checkout, and the Python "
+        "golden predates the field"
+    ),
+    "mcp_extra": (
+        "the Rust core reports each project's MCP extras (WI-2746), a field the "
+        "Python projection does not yet carry"
+    ),
+}
+
+
+def _adopt_env(golden: Any, ours: Any) -> int:
+    """Copy `ours` over `golden` at every `_RUST_ENV_KEYS` key, in place.
+
+    Recurses through dicts by key and lists by `name` (or position when the
+    lists are the same length), so a key nested in a project row, a registry
+    operation or a schema definition is reached too. Returns how many keys
+    were adopted.
+    """
+    adopted = 0
+    if isinstance(golden, dict) and isinstance(ours, dict):
+        for key, value in ours.items():
+            if key in _RUST_ENV_KEYS and golden.get(key, _MISSING) != value:
+                golden[key] = value
+                adopted += 1
+        for key in golden.keys() & ours.keys():
+            if key not in _RUST_ENV_KEYS:
+                adopted += _adopt_env(golden[key], ours[key])
+    elif isinstance(golden, list) and isinstance(ours, list):
+        if all(isinstance(x, dict) and "name" in x for x in golden + ours):
+            by_name = {x["name"]: x for x in ours}
+            for item in golden:
+                if item["name"] in by_name:
+                    adopted += _adopt_env(item, by_name[item["name"]])
+        elif len(golden) == len(ours):
+            for g_item, o_item in zip(golden, ours, strict=True):
+                adopted += _adopt_env(g_item, o_item)
+    return adopted
+
+
+_MISSING = object()
+
+
 def _adopt_rust_divergences(
     golden: list[Any], recorded: list[Any], transport: str
 ) -> list[Any]:
@@ -2344,6 +2406,13 @@ def _adopt_rust_divergences(
         if nth >= len(ours):
             continue
         body = ours[nth].get("body")
+        # HTTP steps carry their payload as `result`; CLI and MCP as `body`.
+        payload_key = "body" if "body" in step else "result"
+        env = _adopt_env(step.get(payload_key), ours[nth].get(payload_key))
+        if env:
+            print(
+                f"parity: adopted {env} Rust-only environment key(s) in {op} (WI-4317)"
+            )
         if (
             op == "project.list"
             and transport == "mcp"

@@ -14,13 +14,14 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from vogt.core.client_diag import summarise_trace, timeline
 
 
-def traces_in(doc: object) -> list[dict]:
+def traces_in(doc: object) -> list[dict[str, Any]]:
     if isinstance(doc, dict) and isinstance(doc.get("traces"), list):
         return [t.get("trace", t) for t in doc["traces"] if isinstance(t, dict)]
     if isinstance(doc, dict) and "trace" in doc:
