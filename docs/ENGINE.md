@@ -2713,6 +2713,39 @@ agent may stop to announce its next step. So the engine re-drives it
 The summary's `autopilot` reads `false` once it is off. A nudge is input, so
 it restarts the quiet clock and nudges cannot stack up.
 
+**Quota pause (WI-5057).** A provider that refuses turns for a quota or usage
+limit leaves the agent at its prompt like a finished turn, so a nudge only
+repeats the refusal (WI-5051). `quota.rs` holds a pattern table over the last
+ten non-blank lines of the screen, one set of wordings per agent, tested on
+fixtures: agy (`Individual quota reached ... Resets in 1h1m6s`,
+`RESOURCE_EXHAUSTED`), Claude Code (`usage limit reached`, `5-hour` or weekly
+`limit reached`), Codex (`You've hit your usage limit ... try again in 3 days
+2 hours`, `Rate limit reached ... try again in 6m0s`, `insufficient_quota`)
+and opencode (rate limit, quota exceeded, too many requests), plus any
+`limit ... resets in`. The provider's reset time is read from `resets in`,
+`try again in` or `retry in` (units d/h/m/s), else from a clock time such as
+`resets 3pm` (read as UTC, best effort); with none the pause is one hour, and
+it is capped at 8 days.
+
+On a hit the session gets a `quota_paused` object on its summary
+(`message`, `pool` — the agent, plus the tier when agy names one — `resumes_at`
+and `since`), and autopilot stays on but never nudges it. Oversight gets one
+notice, on the transition: a blocked report with `needs: overseer` whose
+reason reads `quota paused until <time>`; it is cleared at the wake, and the
+engine logs `event=autopilot.quota` and `autopilot.quota_wake`. When
+`resumes_at` passes, the engine types a one-line wake and Enter (retried each
+tick if a dialog holds it back), lifts the pause and clears the notice. The
+pause lives in memory: a restart of the engine drops it, and the next tick
+that sees the message pauses the session again. Handing the session to another
+pool is not done by the engine.
+
+**Repeated policy-hook refusals (WI-5057).** An idle autopilot session whose
+screen shows the same `vogt-policy-hook ... refusing` line on two ticks in a
+row (the second after a nudge) is not nudged again: its autopilot is turned
+off and it is reported blocked with `needs: overseer`, boundary
+`denied_action` (`event=autopilot.policy_refused`). A different line, or none,
+restarts the count.
+
 Declaring itself done is a change an overseer reads (WI-1518). The first time
 the marker is seen in a turn, the engine publishes a `session-done` event
 (`source`: `marker`), which `GET /api/sessions/changes` and `wait-any` report

@@ -226,6 +226,12 @@ pub struct Session {
     /// prompt. While set, autopilot does not re-prompt the session, so it comes
     /// to rest at its prompt and the action lands at a turn boundary (WI-1281).
     budget_hold: AtomicBool,
+    /// The provider's quota or usage limit is spent (WI-5057): autopilot skips
+    /// the session until `resumes_at`, when the engine wakes it.
+    quota_pause: Mutex<Option<vogt_engine_contract::QuotaPause>>,
+    /// The last policy-hook refusal seen on screen and how many times in a
+    /// row it appeared (WI-5057).
+    policy_refusal: Mutex<Option<(String, u32)>>,
     /// A `ready` change has already been published for the current turn
     /// (WI-1519). Set when one is, cleared when the next turn starts, so a
     /// session that keeps idling does not announce readiness again.
@@ -738,6 +744,37 @@ impl Session {
         self.budget_hold.store(hold, Ordering::Release);
     }
 
+    /// The quota pause in force, if any (WI-5057).
+    pub fn quota_pause(&self) -> Option<vogt_engine_contract::QuotaPause> {
+        self.quota_pause.lock().clone()
+    }
+
+    /// Set or clear the quota pause. True when the state changed, so the
+    /// caller raises its one notice on the transition only.
+    pub fn set_quota_pause(&self, pause: Option<vogt_engine_contract::QuotaPause>) -> bool {
+        let mut slot = self.quota_pause.lock();
+        let changed = slot.is_some() != pause.is_some();
+        *slot = pause;
+        changed
+    }
+
+    /// Count one sighting of a policy-hook refusal line; the run of identical
+    /// sightings so far. A different line restarts the count at 1.
+    pub fn count_policy_refusal(&self, line: &str) -> u32 {
+        let mut slot = self.policy_refusal.lock();
+        let n = match slot.as_ref() {
+            Some((last, n)) if last == line => n + 1,
+            _ => 1,
+        };
+        *slot = Some((line.to_string(), n));
+        n
+    }
+
+    /// Forget the refusal run (the session did something else).
+    pub fn clear_policy_refusal(&self) {
+        *self.policy_refusal.lock() = None;
+    }
+
     pub fn role(&self) -> vogt_engine_contract::SessionRole {
         if self.oversight.load(Ordering::Acquire) {
             vogt_engine_contract::SessionRole::Oversight
@@ -910,6 +947,7 @@ impl Session {
             keep_awake: self.keep_awake(),
             autopilot: self.autopilot(),
             autopilot_nudges: self.autopilot_nudges(),
+            quota_paused: self.quota_pause(),
             done_at: self.done_at(),
             role: self.role(),
             work_item: self.work_item(),
@@ -2151,6 +2189,8 @@ fn assemble_session(
         budget_running_since: Mutex::new(None),
         budget_session_banked: Mutex::new(Duration::ZERO),
         budget_hold: AtomicBool::new(false),
+        quota_pause: Mutex::new(None),
+        policy_refusal: Mutex::new(None),
         ready_announced: AtomicBool::new(false),
         done_at: Mutex::new(None),
         rollout: Mutex::new(Default::default()),
