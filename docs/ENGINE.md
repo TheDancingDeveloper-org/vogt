@@ -2739,7 +2739,14 @@ engine logs `event=autopilot.quota` and `autopilot.quota_wake`. When
 tick if a dialog holds it back), lifts the pause and clears the notice. The
 pause lives in memory: a restart of the engine drops it, and the next tick
 that sees the message pauses the session again. Handing the session to another
-pool is not done by the engine.
+pool is owned by the core's budget-aware dispatcher (`provider_pools`,
+WI-5061): when deployment config declares `provider_pools`, `session.start`
+skips any pool with an active `quota_paused` session, and the core scheduler's
+`quota_failover::settle_quota_paused` pass hands a `quota_paused` work-item
+session off to an alternative pool with headroom, hibernates the paused
+session with `superseded_by`, and audits `session.quota_failover`. When no
+alternative pool has headroom, the paused session stays parked for the engine
+to wake at `resumes_at`.
 
 **Repeated policy-hook refusals (WI-5057).** An idle autopilot session whose
 screen shows the same `vogt-policy-hook ... refusing` line on two ticks in a

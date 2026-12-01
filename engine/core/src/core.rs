@@ -5,6 +5,7 @@
 //! configuration.
 
 pub mod cold_wake;
+pub mod pool_dispatch;
 pub mod session_economics;
 pub mod usage_board;
 pub mod watches;

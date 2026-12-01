@@ -58,6 +58,10 @@ class Profile(BaseModel):
 
     template: str
     model: str
+    #: Per-template default models when a start overrides `template` to another
+    #: agent (WI-5050, WI-5061), keyed by template name or tag (e.g. `agy`,
+    #: `codex`). Prevents injecting an incompatible Claude alias into `agy`.
+    models_by_template: dict[str, str] = Field(default_factory=dict)
     effort: str | None = None
     budget_turns: int | None = Field(default=None, gt=0)
     #: Turns by the model the start resolves to, over `budget_turns` (WI-1833):
@@ -71,6 +75,12 @@ class Profile(BaseModel):
     #: A hint carried into the brief: the session should read and report,
     #: not change the tree. Advisory; enforcement is the engine policy's.
     read_only: bool = False
+
+    @field_validator("models_by_template")
+    @classmethod
+    def _nonempty_template_models(cls, value: dict[str, str]) -> dict[str, str]:
+        _nonempty_str_map(value)
+        return value
 
     @field_validator("budget_turns_by_model")
     @classmethod
@@ -96,6 +106,15 @@ class Profile(BaseModel):
         return self.budget_turns
 
 
+def _nonempty_str_map(value: dict[str, str] | None) -> dict[str, str] | None:
+    if value is not None and any(
+        not key.strip() or not model.strip() for key, model in value.items()
+    ):
+        msg = "models_by_template keys and values must not be empty"
+        raise ValueError(msg)
+    return value
+
+
 def _positive(value: dict[str, int] | None) -> dict[str, int] | None:
     if value is not None and any(turns <= 0 for turns in value.values()):
         msg = "every turn budget must be greater than 0"
@@ -110,6 +129,7 @@ class ProfileOverride(BaseModel):
 
     template: str | None = Field(default=None, min_length=1)
     model: str | None = Field(default=None, min_length=1)
+    models_by_template: dict[str, str] | None = None
     effort: str | None = Field(default=None, min_length=1)
     budget_turns: int | None = Field(default=None, gt=0)
     budget_turns_by_model: dict[str, int] | None = None
@@ -118,6 +138,13 @@ class ProfileOverride(BaseModel):
     repo_map: bool | None = None
     autopilot: bool | None = None
     read_only: bool | None = None
+
+    @field_validator("models_by_template")
+    @classmethod
+    def _nonempty_template_models(
+        cls, value: dict[str, str] | None
+    ) -> dict[str, str] | None:
+        return _nonempty_str_map(value)
 
     @field_validator("budget_turns_by_model")
     @classmethod

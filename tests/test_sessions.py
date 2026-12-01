@@ -105,6 +105,8 @@ class StandInEngine:
         #: A resumed session starts back in the directory its transcript
         #: records; tests that assert that set this.
         self.resume_cwd: str | None = None
+        #: Extra fields merged into GET /api/sessions rows by engine id.
+        self.session_meta: dict[str, dict[str, Any]] = {}
 
     def __call__(
         self,
@@ -165,6 +167,7 @@ class StandInEngine:
                     "created_at": "2026-01-03T00:00:00Z",
                     "exit_code": self.exit_codes.get(key),
                     "alive": key not in self.exit_codes,
+                    **self.session_meta.get(key, {}),
                 }
                 for key, state in {**self.alive, **self.unlinked}.items()
             ]
@@ -3383,3 +3386,127 @@ def test_a_start_sends_node_resources_and_capabilities_as_pod_placement(
     }
     start_session(wired, StartSessionParams(project="vogt", reason=WHY))
     assert "pod_placement" not in engine.last_spec
+
+
+def test_agy_template_with_purpose_does_not_inject_claude_alias(
+    wired: AppContext, engine: StandInEngine
+) -> None:
+    """WI-5050: template='agy' + purpose='implement' omits Claude alias 'sonnet'."""
+    start_session(
+        wired,
+        StartSessionParams(
+            work_item="WI-1",
+            template="agy",
+            purpose="implement",
+            task="fix it",
+            reason=WHY,
+        ),
+    )
+    spec = engine.last_spec
+    assert spec["template"] == "agy"
+    assert "model" not in spec
+    assert spec["budget"] == {"turns": 120, "wall_clock_minutes": 90}
+    assert spec["autopilot"] is True
+    assert _last_started(wired)["overrides"] == ["template"]
+
+    # Explicit incompatible Claude alias on agy is still refused.
+    with pytest.raises(PolicyRefused, match="Claude Code alias 'sonnet'"):
+        start_session(
+            wired,
+            StartSessionParams(
+                work_item="WI-1",
+                template="agy",
+                model="sonnet",
+                purpose="implement",
+                reason=WHY,
+            ),
+        )
+
+
+def test_budget_aware_dispatcher_routes_pools_and_audits_decisions(
+    wired: AppContext, engine: StandInEngine
+) -> None:
+    """WI-5061: pool headroom selection, cross-family review, quota failover."""
+    from vogt.config import ProviderPool
+
+    pools = (
+        ProviderPool(
+            name="agy-1",
+            provider="agy",
+            account="agy1",
+            models=("gemini-2.5-flash", "gemini-2.5-pro"),
+            max_concurrent=1,
+            purposes=("mechanical", "implement", "review", "oversight"),
+        ),
+        ProviderPool(
+            name="agy-2",
+            provider="agy",
+            account="agy2",
+            models=("gemini-2.5-flash", "gemini-2.5-pro"),
+            max_concurrent=1,
+            purposes=("mechanical", "implement", "review", "oversight"),
+        ),
+        ProviderPool(
+            name="claude-main",
+            provider="claude",
+            account="acct1",
+            models=("haiku", "sonnet", "opus"),
+            max_concurrent=2,
+            purposes=("mechanical", "implement", "review"),
+        ),
+    )
+    pooled = dataclasses.replace(
+        wired, config=wired.config.model_copy(update={"provider_pools": pools})
+    )
+
+    # Mark agy-1 as quota_paused -> implement fails over to agy-2 and audits it.
+    engine.alive["eng-paused"] = "idle"
+    engine.session_meta["eng-paused"] = {
+        "template": "agy",
+        "account": "agy1",
+        "quota_paused": {
+            "message": "Individual quota reached",
+            "pool": "agy",
+            "resumes_at": "2099-01-01T00:00:00Z",
+            "since": "2026-01-03T00:00:00Z",
+        },
+    }
+    res = start_session(
+        pooled,
+        StartSessionParams(
+            work_item="WI-1", purpose="implement", task="build it", reason=WHY
+        ),
+    )
+    assert engine.last_spec["template"] == "agy"
+    assert engine.last_spec["account"] == "agy2"
+    assert engine.last_spec["model"] == "gemini-2.5-pro"
+    audit = _last_started(pooled)
+    assert audit["pool"] == "agy-2"
+    assert audit["pool_decision"]["pool"] == "agy-2"
+    assert any(
+        "quota_paused" in rej["reason"] for rej in audit["pool_decision"]["rejected"]
+    )
+    # Mark the newly started session on agy-2 so agy-2 hits max_concurrent=1.
+    engine.session_meta[res.session.engine_session_id] = {
+        "template": "agy",
+        "account": "agy2",
+    }
+
+    # Review of WI-1 (authored by google/agy) routes to anthropic/claude-main.
+    start_session(
+        pooled,
+        StartSessionParams(review_of="WI-1", reason=WHY),
+    )
+    assert engine.last_spec["template"] == "claude"
+    assert engine.last_spec["account"] == "acct1"
+    assert engine.last_spec["model"] == "opus"
+
+    # Oversight has only agy-1 (quota_paused) and agy-2 (at WIP cap) -> refused.
+    with pytest.raises(InvalidRequest) as exc_info:
+        start_session(
+            pooled,
+            StartSessionParams(project="vogt", role="oversight", reason=WHY),
+        )
+    message = str(exc_info.value)
+    assert "agy-1" in message and "quota_paused" in message
+    assert "agy-2" in message and "max_concurrent" in message

@@ -60,6 +60,79 @@ pub fn usage_board_op(ctx: &Built, params: Value) -> Result<Value, VogtError> {
     }
 }
 
+/// Telemetry summary for one `UsageAccount`, consumed by the pool dispatcher
+/// (WI-5061) without duplicating transcript reading.
+#[derive(Debug, Clone)]
+pub(crate) struct AccountTelemetry {
+    pub limited: bool,
+    pub tokens_5h: Option<i64>,
+    pub tokens_7d: Option<i64>,
+    pub used_percent_5h: Option<f64>,
+    pub used_percent_7d: Option<f64>,
+    pub usage_source: String,
+    pub observed_at: Option<Moment>,
+}
+
+pub(crate) fn account_telemetry(account: &UsageAccount, now: Moment) -> AccountTelemetry {
+    let tails = transcript_tails(&account.agent, &account.dir);
+    let reading = if account.agent == "codex" {
+        let mut reading = AccountReading::default();
+        for tail in &tails {
+            reading = usage_board::codex_reading(tail);
+            if reading.observed_at.is_some() {
+                break;
+            }
+        }
+        reading
+    } else {
+        usage_board::claude_reading(&tails, now)
+    };
+    let limited = usage_board::is_limited(&reading, now);
+    let mut used_percent_5h = None;
+    let mut used_percent_7d = None;
+    for window in &reading.windows {
+        let expired = window
+            .resets_at
+            .is_some_and(|resets| resets.unix_seconds() <= now.unix_seconds());
+        if expired {
+            continue;
+        }
+        if window.name == "primary" || window.window_minutes == Some(300) {
+            used_percent_5h = window.used_percent;
+        } else if window.name == "secondary" || window.window_minutes == Some(10_080) {
+            used_percent_7d = window.used_percent;
+        }
+    }
+    if account.agent == "claude" && !tails.is_empty() {
+        let used = usage_board::claude_window_usage(&tails, now);
+        let sum =
+            |w: usage_board::WindowTotals| w.input + w.output + w.cache_read + w.cache_creation;
+        return AccountTelemetry {
+            limited,
+            tokens_5h: Some(sum(used.last_5h)),
+            tokens_7d: Some(sum(used.last_7d)),
+            used_percent_5h,
+            used_percent_7d,
+            usage_source: "transcript".to_string(),
+            observed_at: reading.observed_at,
+        };
+    }
+    let source = if reading.observed_at.is_some() {
+        "transcript"
+    } else {
+        "unknown"
+    };
+    AccountTelemetry {
+        limited,
+        tokens_5h: None,
+        tokens_7d: None,
+        used_percent_5h,
+        used_percent_7d,
+        usage_source: source.to_string(),
+        observed_at: reading.observed_at,
+    }
+}
+
 fn board<C: Clock, I: IdFactory>(
     ctx: &AppContext<C, I>,
     params: Value,
