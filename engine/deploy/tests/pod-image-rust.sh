@@ -26,19 +26,27 @@ image="${1:?usage: pod-image-rust.sh <image-ref>}"
 # root filesystem, as a session pod runs. Scratch space is tmpfs. CARGO_HOME
 # moves to tmpfs because this test fetches no crates; the image's /cache/cargo
 # belongs to the runtime.
+#
+# /tmp is mounted noexec (Docker's tmpfs default), as it is in a session pod,
+# so `go test` cannot exec its test binary from there. The Go paths therefore
+# live under /cache, which the pod mounts exec-capable (a per-pod emptyDir), and
+# this test mounts /cache the same way: a fresh exec tmpfs owned by uid 1000.
+# GOTMPDIR is the one that matters: go writes and runs test binaries there.
 echo "pod image rust check: ${image}"
 docker run --rm -i \
     --pull=missing \
     --read-only \
     --tmpfs /tmp \
     --tmpfs /home/vogt \
+    --tmpfs /cache:rw,exec,nosuid,nodev,uid=1000,gid=1000,mode=0755 \
     --user 1000:1000 \
     --env CARGO_HOME=/tmp/cargo-home \
     --env CARGO_TARGET_DIR=/tmp/target \
-    --env GOPATH=/tmp/go \
-    --env GOMODCACHE=/tmp/go/pkg/mod \
-    --env GOCACHE=/tmp/go-build \
-    --env GOLANGCI_LINT_CACHE=/tmp/golangci-lint \
+    --env GOPATH=/cache/go \
+    --env GOMODCACHE=/cache/go/pkg/mod \
+    --env GOTMPDIR=/cache/go/tmp \
+    --env GOCACHE=/cache/go-build \
+    --env GOLANGCI_LINT_CACHE=/cache/golangci-lint \
     --entrypoint /bin/sh \
     "$image" -s <<'SH'
 set -eu
@@ -109,6 +117,9 @@ if touch /usr/local/go/.write-probe 2>/dev/null; then
     echo "FAIL: /usr/local/go is writable; the pod must mount it read-only" >&2
     exit 1
 fi
+[ "${GOTMPDIR:-}" = /cache/go/tmp ] || { echo "FAIL: GOTMPDIR is '${GOTMPDIR:-unset}', want /cache/go/tmp" >&2; exit 1; }
+# The session entrypoint creates these; this test mounts a bare /cache, so make them here.
+mkdir -p "$GOPATH" "$GOMODCACHE" "$GOTMPDIR" "$GOCACHE" "$GOLANGCI_LINT_CACHE"
 go version
 case "$(go version)" in
     "go version go${VOGT_GO_VERSION} "*) ;;
