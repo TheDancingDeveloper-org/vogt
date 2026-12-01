@@ -2181,7 +2181,14 @@ impl SessionRegistry {
         spec.name = normalize_session_name(&spec.name)?;
         spec.work_item = vogt_engine_contract::normalize_work_item(spec.work_item.as_deref())
             .map_err(ApiError::BadRequest)?;
-        spec.wake_on = crate::oversight_wake::normalize_wake_on(&spec.wake_on)?;
+        spec.wake_on = match crate::oversight_wake::normalize_wake_on_spec(&spec.wake_on)? {
+            crate::oversight_wake::WakeOnSpec::Default if spec.role == SessionRole::Oversight => {
+                self.cfg.oversight_wake.default_wake_on.clone()
+            }
+            crate::oversight_wake::WakeOnSpec::Default
+            | crate::oversight_wake::WakeOnSpec::Disabled => Vec::new(),
+            crate::oversight_wake::WakeOnSpec::Explicit(kinds) => kinds,
+        };
         validate_reserved_tier_env(spec.env.as_deref())?;
         validate_requested_placement(spec.placement.as_deref(), self.cfg.pod_backends_enabled)?;
         validate_placement_template_requirement(
@@ -4782,12 +4789,31 @@ impl SessionRegistry {
 
     /// Nominate a session as oversight, or make it an ordinary worker again
     /// (WI-957), live or hibernated, and in its record so a wake and a
+    /// Look up an engine session id by its core `session_ref` (`ses_...`) from
+    /// the hibernation/session records.
+    pub fn session_id_by_ref(&self, session_ref: &str) -> Option<Uuid> {
+        self.records.iter().find_map(|entry| {
+            (entry.value().session_ref.as_deref() == Some(session_ref)).then_some(*entry.key())
+        })
+    }
+
     /// redeploy keep the answer. Becoming oversight also pins the session
     /// awake; removing oversight lifts that pin again, so the session is back
     /// under the ordinary idle/hibernate policy (WI-1091). Only the move from
     /// oversight to worker unpins: a worker pinned on its own stays pinned
     /// when told it is a worker.
     pub fn set_role(&self, id: Uuid, role: SessionRole) -> Result<SessionSummary> {
+        self.set_role_with_wake_on(id, role, None)
+    }
+
+    /// Like [`SessionRegistry::set_role`], optionally setting `wake_on` kinds
+    /// when nominating or updating an oversight session (WI-5058).
+    pub fn set_role_with_wake_on(
+        &self,
+        id: Uuid,
+        role: SessionRole,
+        wake_on: Option<Vec<String>>,
+    ) -> Result<SessionSummary> {
         let live = self.sessions.get(&id).map(|s| Arc::clone(s.value()));
         let oversight = role == SessionRole::Oversight;
         let was_oversight = match live.as_ref() {
@@ -4796,6 +4822,33 @@ impl SessionRegistry {
                 .records
                 .get(&id)
                 .is_some_and(|record| record.role == SessionRole::Oversight),
+        };
+        let current_wake_on = match live.as_ref() {
+            Some(session) => session.wake_on(),
+            None => self
+                .records
+                .get(&id)
+                .map(|r| r.wake_on.clone())
+                .unwrap_or_default(),
+        };
+        let next_wake_on: Option<Vec<String>> = if oversight {
+            match wake_on {
+                Some(raw) => match crate::oversight_wake::normalize_wake_on_spec(&raw)? {
+                    crate::oversight_wake::WakeOnSpec::Default => {
+                        Some(self.cfg.oversight_wake.default_wake_on.clone())
+                    }
+                    crate::oversight_wake::WakeOnSpec::Disabled => Some(Vec::new()),
+                    crate::oversight_wake::WakeOnSpec::Explicit(kinds) => Some(kinds),
+                },
+                None if current_wake_on.is_empty() => {
+                    Some(self.cfg.oversight_wake.default_wake_on.clone())
+                }
+                None => None,
+            }
+        } else if was_oversight {
+            Some(Vec::new())
+        } else {
+            None
         };
         // The pin to set, if this change moves it.
         let pin = if oversight {
@@ -4810,11 +4863,17 @@ impl SessionRegistry {
             if let Some(keep) = pin {
                 session.set_keep_awake(keep);
             }
+            if let Some(ref kinds) = next_wake_on {
+                session.set_wake_on(kinds.clone());
+            }
         }
         let updated = self.records.get_mut(&id).map(|mut record| {
             record.role = role;
             if let Some(keep) = pin {
                 record.keep_awake = keep;
+            }
+            if let Some(ref kinds) = next_wake_on {
+                record.wake_on = kinds.clone();
             }
             record.clone()
         });
@@ -8388,6 +8447,184 @@ mod host_placement_tests {
         assert!(!text.chars().any(char::is_control), "{text:?}");
         assert!(!text.contains("approve"), "{text}");
         assert!(text.contains(&format!("done: {}", &worker.id.to_string()[..8])));
+    }
+
+    /// WI-5058: oversight sessions get default event-driven wake kinds unless
+    /// explicitly opted out with `["none"]`; promoting a worker via `set_role`
+    /// populates defaults or applies explicit `wake_on`; demoting clears it.
+    #[tokio::test]
+    async fn oversight_sessions_receive_default_wake_on_and_support_opt_out_and_role_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = registry(dir.path().to_path_buf(), |_| {});
+        let _cleanup = StopOnDrop(&sessions);
+
+        let short_spec = |name: &str, role: SessionRole| SessionSpec {
+            role,
+            command: Some(vec!["sleep".into(), "2".into()]),
+            ..spec(name, None)
+        };
+
+        let default_ov = sessions
+            .create(short_spec("default-ov", SessionRole::Oversight))
+            .unwrap();
+        let wake = default_ov.wake_on();
+        for kind in [
+            "done",
+            "blocked",
+            "quota_paused",
+            "approval",
+            "exited",
+            "handoff",
+            "ci",
+        ] {
+            assert!(wake.iter().any(|k| k == kind), "missing {kind} in {wake:?}");
+        }
+
+        let opted_out = sessions
+            .create(SessionSpec {
+                wake_on: vec!["none".into()],
+                ..short_spec("opted-out-ov", SessionRole::Oversight)
+            })
+            .unwrap();
+        assert!(opted_out.wake_on().is_empty());
+
+        let worker = sessions
+            .create(short_spec("plain-worker", SessionRole::Worker))
+            .unwrap();
+        assert!(worker.wake_on().is_empty());
+        let promoted = sessions
+            .set_role(worker.id, SessionRole::Oversight)
+            .unwrap();
+        assert!(promoted.wake_on.iter().any(|k| k == "quota_paused"));
+        let narrowed = sessions
+            .set_role_with_wake_on(
+                worker.id,
+                SessionRole::Oversight,
+                Some(vec!["done".into(), "ci".into()]),
+            )
+            .unwrap();
+        assert_eq!(narrowed.wake_on, vec!["done", "ci"]);
+        let demoted = sessions.set_role(worker.id, SessionRole::Worker).unwrap();
+        assert!(demoted.wake_on.is_empty());
+    }
+
+    /// WI-5058: handoff comments resolve to supervised workers (by engine id,
+    /// session_ref, or work_item), CI results route to the starter overseer
+    /// (falling back to live CI-watching overseers), and mechanical auto-remove
+    /// cleans up finished workers without touching oversight/pinned/blocked sessions.
+    #[tokio::test]
+    async fn handoff_ci_routing_and_mechanical_auto_remove_respect_guards() {
+        use crate::oversight_rules::{execute_auto_remove, FinishedTracker};
+        use crate::oversight_wake::{resolve_handoff_worker, route_ci};
+
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = registry(dir.path().to_path_buf(), |_| {});
+        let _cleanup = StopOnDrop(&sessions);
+
+        let short_spec = |name: &str, role: SessionRole| SessionSpec {
+            role,
+            command: Some(vec!["sleep".into(), "2".into()]),
+            ..spec(name, None)
+        };
+
+        let overseer = sessions
+            .create(short_spec("ov", SessionRole::Oversight))
+            .unwrap();
+        let worker = sessions
+            .create(SessionSpec {
+                supervisor: Some(overseer.id),
+                work_item: Some("WI-5058".into()),
+                session_ref: Some("ses_01TESTWORKER00000000000000".into()),
+                ..short_spec("w-5058", SessionRole::Worker)
+            })
+            .unwrap();
+        let blocked_worker = sessions
+            .create(SessionSpec {
+                supervisor: Some(overseer.id),
+                ..short_spec("w-blocked", SessionRole::Worker)
+            })
+            .unwrap();
+        let bus = EventBus::new(16);
+        blocked_worker
+            .set_blocked(
+                Some(vogt_engine_contract::BlockedReport {
+                    reason: "needs person".into(),
+                    ..Default::default()
+                }),
+                &bus,
+            )
+            .unwrap();
+        let unsupervised = sessions
+            .create(short_spec("w-unsup", SessionRole::Worker))
+            .unwrap();
+
+        // Handoff resolution by engine_session_id, session_ref, and work_item.
+        assert_eq!(
+            resolve_handoff_worker(
+                &sessions,
+                &serde_json::json!({
+                    "kind": "handoff",
+                    "engine_session_id": worker.id.to_string(),
+                })
+            )
+            .unwrap()
+            .id,
+            worker.id
+        );
+        assert_eq!(
+            resolve_handoff_worker(
+                &sessions,
+                &serde_json::json!({
+                    "kind": "handoff",
+                    "session": "ses_01TESTWORKER00000000000000",
+                })
+            )
+            .unwrap()
+            .id,
+            worker.id
+        );
+        assert_eq!(
+            resolve_handoff_worker(
+                &sessions,
+                &serde_json::json!({
+                    "kind": "handoff",
+                    "ref": "WI-5058",
+                })
+            )
+            .unwrap()
+            .id,
+            worker.id
+        );
+
+        // CI routing prefers the starter overseer of the worker bound to WI-5058.
+        let routed = route_ci(
+            &sessions,
+            &serde_json::json!({"work_item": "WI-5058", "state": "passed"}),
+        );
+        assert_eq!(routed, vec![(overseer.id, "WI-5058:passed".to_string())]);
+
+        // Mechanical auto-remove removes the eligible supervised worker,
+        // marks it as rule-removed, and refuses oversight/blocked/unsupervised.
+        let mut tracker = FinishedTracker::default();
+        assert!(!execute_auto_remove(&sessions, &mut tracker, overseer.id));
+        assert!(!execute_auto_remove(
+            &sessions,
+            &mut tracker,
+            blocked_worker.id
+        ));
+        assert!(!execute_auto_remove(
+            &sessions,
+            &mut tracker,
+            unsupervised.id
+        ));
+        assert!(execute_auto_remove(&sessions, &mut tracker, worker.id));
+        assert!(tracker.was_rule_removed(worker.id));
+        assert!(sessions.get(worker.id).is_err());
+
+        // Even after the worker is removed, CI for a tracked PR falls back to
+        // live oversight sessions subscribed to `ci`.
+        let fallback = route_ci(&sessions, &serde_json::json!({"pr": 99, "status": "green"}));
+        assert_eq!(fallback, vec![(overseer.id, "PR#99:green".to_string())]);
     }
 
     /// The supervisor a caller may name: vogt-core and a person, and only an

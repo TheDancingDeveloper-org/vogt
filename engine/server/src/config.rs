@@ -773,6 +773,9 @@ pub struct Config {
     /// prompt before it is told to carry on, and the most nudges it gets
     /// (`ENGINE_AUTOPILOT_NUDGE_AFTER`, `ENGINE_AUTOPILOT_MAX_NUDGES`).
     pub autopilot: crate::autopilot::Policy,
+    /// Event-driven oversight wake, low-frequency safety heartbeat, and
+    /// mechanical rules that run without an LLM turn (WI-5058).
+    pub oversight_wake: crate::oversight_wake::Policy,
     /// How long a fresh briefed session gets to come to rest and to start its
     /// first turn before the engine presses Enter or reports it blocked
     /// (WI-4068). Fixed in production; a field so tests can shorten it.
@@ -1582,6 +1585,7 @@ pub fn load(
         stopped_sessions: stopped_retention_from_env()?,
         assistant_call: call_policy_from_env()?,
         autopilot: autopilot_policy_from_env()?,
+        oversight_wake: oversight_wake_policy_from_env()?,
         first_turn: crate::first_turn::Policy::default(),
         budget: budget_policy_from_env()?,
         chat: chat_policy_from_env()?,
@@ -2353,6 +2357,93 @@ fn autopilot_policy_from_env() -> Result<crate::autopilot::Policy> {
         policy.max_nudges = u32::try_from(max).map_err(|_| {
             ApiError::Config(format!("ENGINE_AUTOPILOT_MAX_NUDGES={max} is too large"))
         })?;
+    }
+    Ok(policy)
+}
+
+fn parse_duration_or_zero_env(var: &str) -> Result<Option<std::time::Duration>> {
+    match engine_env(var) {
+        Ok(v) if !v.trim().is_empty() => {
+            let trimmed = v.trim();
+            if matches!(
+                trimmed.to_ascii_lowercase().as_str(),
+                "0" | "0s" | "0m" | "0h" | "off" | "none"
+            ) {
+                return Ok(Some(std::time::Duration::ZERO));
+            }
+            let d = crate::hibernate_policy::parse_duration(trimmed).ok_or_else(|| {
+                ApiError::Config(format!("{var}={v:?} is not a duration like 60s, 60m, or 0"))
+            })?;
+            Ok(Some(d))
+        }
+        Ok(_) | Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(e) => Err(ApiError::Config(format!("reading {var}: {e}"))),
+    }
+}
+
+/// Event-driven oversight wake, safety heartbeat, and mechanical rules
+/// (WI-5058):
+/// - `ENGINE_OVERSIGHT_WAKE_WINDOW` (default `60s`)
+/// - `ENGINE_OVERSIGHT_WAKE_MIN_GAP` (default `60s`)
+/// - `ENGINE_OVERSIGHT_HEARTBEAT_INTERVAL` (default `60m`; `0` disables)
+/// - `ENGINE_OVERSIGHT_DEFAULT_WAKE_ON` (comma-separated kinds, or `none`)
+/// - `ENGINE_OVERSIGHT_AUTO_REMOVE_FINISHED` (`true`/`false`, default `false`)
+/// - `ENGINE_OVERSIGHT_AUTO_REMOVE_DELAY` (default `30s`; `0` for immediate)
+/// - `ENGINE_OVERSIGHT_AUTO_DISMISS_DIALOGS` (comma-separated benign kinds:
+///   `folder-trust`, `external-imports`; refuses permission kinds)
+fn oversight_wake_policy_from_env() -> Result<crate::oversight_wake::Policy> {
+    let mut policy = crate::oversight_wake::Policy::default();
+    if let Some(d) = parse_duration_or_zero_env("ENGINE_OVERSIGHT_WAKE_WINDOW")? {
+        policy.window = d;
+    }
+    if let Some(d) = parse_duration_or_zero_env("ENGINE_OVERSIGHT_WAKE_MIN_GAP")? {
+        policy.min_gap = d;
+    }
+    if let Some(d) = parse_duration_or_zero_env("ENGINE_OVERSIGHT_HEARTBEAT_INTERVAL")? {
+        policy.heartbeat_interval = d;
+    }
+    match engine_env("ENGINE_OVERSIGHT_DEFAULT_WAKE_ON") {
+        Ok(v) if !v.trim().is_empty() => {
+            policy.default_wake_on = crate::oversight_wake::parse_default_wake_on(&v)?;
+        }
+        Ok(_) | Err(std::env::VarError::NotPresent) => {}
+        Err(e) => {
+            return Err(ApiError::Config(format!(
+                "reading ENGINE_OVERSIGHT_DEFAULT_WAKE_ON: {e}"
+            )))
+        }
+    }
+    match engine_env("ENGINE_OVERSIGHT_AUTO_REMOVE_FINISHED") {
+        Ok(v) if !v.trim().is_empty() => {
+            policy.rules.remove_finished_after_handoff =
+                parse_bool_env("ENGINE_OVERSIGHT_AUTO_REMOVE_FINISHED", &v)?;
+        }
+        Ok(_) | Err(std::env::VarError::NotPresent) => {}
+        Err(e) => {
+            return Err(ApiError::Config(format!(
+                "reading ENGINE_OVERSIGHT_AUTO_REMOVE_FINISHED: {e}"
+            )))
+        }
+    }
+    if let Some(d) = parse_duration_or_zero_env("ENGINE_OVERSIGHT_AUTO_REMOVE_DELAY")? {
+        policy.rules.remove_finished_delay = d;
+    }
+    match engine_env("ENGINE_OVERSIGHT_AUTO_DISMISS_DIALOGS") {
+        Ok(v) if !v.trim().is_empty() => {
+            let parts: Vec<String> = v
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            policy.rules.dismiss_benign_dialogs =
+                crate::oversight_rules::normalize_benign_dialogs(&parts)?;
+        }
+        Ok(_) | Err(std::env::VarError::NotPresent) => {}
+        Err(e) => {
+            return Err(ApiError::Config(format!(
+                "reading ENGINE_OVERSIGHT_AUTO_DISMISS_DIALOGS: {e}"
+            )))
+        }
     }
     Ok(policy)
 }
@@ -3321,5 +3412,63 @@ mod prefix_tests {
                 "{value}"
             );
         }
+    }
+
+    #[test]
+    fn oversight_wake_env_parses_heartbeat_and_rules_and_refuses_permission_auto_dismiss() {
+        let vars = [
+            "ENGINE_OVERSIGHT_WAKE_WINDOW",
+            "ENGINE_OVERSIGHT_WAKE_MIN_GAP",
+            "ENGINE_OVERSIGHT_HEARTBEAT_INTERVAL",
+            "ENGINE_OVERSIGHT_DEFAULT_WAKE_ON",
+            "ENGINE_OVERSIGHT_AUTO_REMOVE_FINISHED",
+            "ENGINE_OVERSIGHT_AUTO_REMOVE_DELAY",
+            "ENGINE_OVERSIGHT_AUTO_DISMISS_DIALOGS",
+        ];
+        let clear = || {
+            for k in vars {
+                unsafe { std::env::remove_var(k) };
+            }
+        };
+        clear();
+
+        let def = oversight_wake_policy_from_env().unwrap();
+        assert_eq!(def.heartbeat_interval, std::time::Duration::from_secs(3600));
+        assert!(!def.rules.remove_finished_after_handoff);
+        assert!(def.rules.dismiss_benign_dialogs.is_empty());
+
+        unsafe {
+            std::env::set_var("ENGINE_OVERSIGHT_WAKE_WINDOW", "15s");
+            std::env::set_var("ENGINE_OVERSIGHT_WAKE_MIN_GAP", "20s");
+            std::env::set_var("ENGINE_OVERSIGHT_HEARTBEAT_INTERVAL", "0");
+            std::env::set_var("ENGINE_OVERSIGHT_DEFAULT_WAKE_ON", "done,handoff,ci");
+            std::env::set_var("ENGINE_OVERSIGHT_AUTO_REMOVE_FINISHED", "true");
+            std::env::set_var("ENGINE_OVERSIGHT_AUTO_REMOVE_DELAY", "10s");
+            std::env::set_var(
+                "ENGINE_OVERSIGHT_AUTO_DISMISS_DIALOGS",
+                "folder-trust,external-imports",
+            );
+        }
+        let custom = oversight_wake_policy_from_env().unwrap();
+        assert_eq!(custom.window, std::time::Duration::from_secs(15));
+        assert_eq!(custom.min_gap, std::time::Duration::from_secs(20));
+        assert_eq!(custom.heartbeat_interval, std::time::Duration::ZERO);
+        assert_eq!(custom.default_wake_on, vec!["done", "handoff", "ci"]);
+        assert!(custom.rules.remove_finished_after_handoff);
+        assert_eq!(
+            custom.rules.remove_finished_delay,
+            std::time::Duration::from_secs(10)
+        );
+        assert_eq!(
+            custom.rules.dismiss_benign_dialogs,
+            vec!["folder-trust", "external-imports"]
+        );
+
+        unsafe { std::env::set_var("ENGINE_OVERSIGHT_AUTO_DISMISS_DIALOGS", "permission") };
+        assert!(
+            oversight_wake_policy_from_env().is_err(),
+            "permission dialogs must never be configurable as benign"
+        );
+        clear();
     }
 }

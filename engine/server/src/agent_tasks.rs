@@ -5412,6 +5412,7 @@ pub(crate) mod tests {
             stopped_sessions: Default::default(),
             assistant_call: crate::call::CallPolicy::default(),
             autopilot: crate::autopilot::Policy::default(),
+            oversight_wake: crate::oversight_wake::Policy::default(),
             first_turn: crate::first_turn::Policy::default(),
             budget: crate::budget::Policy::default(),
             agent_onboarding: crate::claude_config::Onboarding::default(),

@@ -763,3 +763,37 @@ def test_verdict_field_rules() -> None:
         CommentParams(
             ref="WI-1", body="x", kind="note", verification=_check(), reason=WHY
         )
+
+
+def test_handoff_comment_emits_kind_and_engine_session_in_event_summary(
+    instance: AppContext,
+) -> None:
+    ref, item_id = _item_with_worker(instance)
+    worker = _session(instance, item_id, sid="ses_h1", purpose="implement")
+    note_res = comment_work(
+        worker, CommentParams(ref=ref, body="plain note", reason=WHY)
+    )
+    handoff_res = comment_work(
+        worker,
+        CommentParams(
+            ref=ref,
+            body="done and landed",
+            kind="handoff",
+            handoff=_fields(session="ses_h1"),
+            reason=WHY,
+        ),
+    )
+    with instance.declared.read() as view:
+        events = view.list_events(after=0, limit=50)
+    by_entity = {ev.entity_id: ev for ev in events if ev.kind == "work.commented"}
+    assert by_entity[note_res.comment.id].summary == {
+        "ref": ref,
+        "comment_id": note_res.comment.id,
+    }
+    assert by_entity[handoff_res.comment.id].summary == {
+        "ref": ref,
+        "comment_id": handoff_res.comment.id,
+        "kind": "handoff",
+        "session": "ses_h1",
+        "engine_session_id": "eng-ses_h1",
+    }
