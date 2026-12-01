@@ -18,7 +18,9 @@ use crate::adapters::engine::EngineSession;
 use crate::adapters::transcripts::{self, Transcript};
 use crate::application::context::{AppContext, Built};
 use crate::application::services::sessions::resolve_target;
-use crate::core::session_economics::{meter, split_lines, SessionEconomics, TurnTiming};
+use crate::core::session_economics::{
+    meter, split_lines, token_usage, SessionEconomics, TokenUsage, TurnTiming,
+};
 use crate::core::{from_iso, py_repr, Clock, IdFactory};
 use crate::errors::VogtError;
 
@@ -43,6 +45,8 @@ struct Found<'a> {
     basis: Option<&'a str>,
     transcript: Option<&'a Transcript>,
     detail: Option<&'a str>,
+    /// Recorded token totals; `None` is unknown and reads as null (WI-5056).
+    usage: Option<TokenUsage>,
 }
 
 fn economics_in<C: Clock, I: IdFactory>(
@@ -78,6 +82,7 @@ fn economics_in<C: Clock, I: IdFactory>(
                 agent: session.conversation_agent.as_deref(),
                 conversation_id: session.conversation_id.as_deref(),
                 basis: Some("engine"),
+                usage: reported_usage(reported),
                 ..Found::default()
             },
         ));
@@ -140,6 +145,7 @@ fn economics_in<C: Clock, I: IdFactory>(
         basis: Some(transcript.basis.as_str()),
         transcript: Some(&transcript),
         detail,
+        usage: None,
     };
     let Ok(bytes) = std::fs::read(&transcript.path) else {
         return Ok(answer(
@@ -149,7 +155,27 @@ fn economics_in<C: Clock, I: IdFactory>(
     };
     let text = String::from_utf8_lossy(&bytes);
     let reading = meter(split_lines(&text), &transcript.agent);
-    Ok(answer(Some(&reading), located(None)))
+    let mut found = located(None);
+    found.usage = token_usage(split_lines(&text), &transcript.agent);
+    Ok(answer(Some(&reading), found))
+}
+
+/// The engine's token totals. Only a measured reading has any: otherwise the
+/// totals are unknown (null), because zero would say nothing was spent.
+fn reported_usage(reported: &Map<String, Value>) -> Option<TokenUsage> {
+    if reported.get("usage_measured") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    let int = |key: &str| reported.get(key).and_then(Value::as_i64).unwrap_or(0);
+    Some(TokenUsage {
+        input_tokens: int("input_tokens"),
+        cache_read_tokens: int("cache_read_tokens"),
+        cache_creation_tokens: int("cache_creation_tokens"),
+        model: reported
+            .get("model")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    })
 }
 
 /// The engine's reading as numbers. A counter that is not an integer (a bool,
@@ -214,6 +240,10 @@ fn result(
         "wall_clock_mean_ms": reading.wall_clock.mean_ms,
         "output_tokens": reading.output_tokens,
         "usage_measured": reading.usage_measured,
+        "input_tokens": found.usage.as_ref().map(|u| u.input_tokens),
+        "cache_read_tokens": found.usage.as_ref().map(|u| u.cache_read_tokens),
+        "cache_creation_tokens": found.usage.as_ref().map(|u| u.cache_creation_tokens),
+        "model": found.usage.as_ref().and_then(|u| u.model.as_deref()),
         "commits": null,
         "files_changed": null,
         "cost_usd": null,

@@ -9,7 +9,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
 
-use super::{date_time, integer, number, open_object, optional_date_time, optional_string};
+use super::{
+    date_time, integer, number, open_object, optional_date_time, optional_nested_int_map,
+    optional_string,
+};
 
 fn false_default() -> bool {
     false
@@ -401,6 +404,15 @@ pub struct UsageAccountView {
         extend("default" = 0)
     )]
     pub tokens_5h: i64,
+    /// Tokens the pool's transcripts record over the last `5h` and `7d` (input, output, cache_read, cache_creation), each message once; null (unknown, never zero) when the agent records no per-message usage. Transcript tails only, so a floor.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nested_int_map")]
+    pub token_windows:
+        Option<std::collections::BTreeMap<String, std::collections::BTreeMap<String, i64>>>,
+    /// Where `token_windows` came from: `transcript` or `unknown`.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_string")]
+    pub usage_source: Option<String>,
     /// The newest transcript entry read.
     #[serde(default)]
     #[schemars(schema_with = "optional_date_time")]
