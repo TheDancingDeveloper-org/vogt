@@ -449,6 +449,11 @@ pub struct SessionSummary {
     /// How many times the engine has told this session to carry on.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub autopilot_nudges: u32,
+    /// Set while the agent's provider refuses turns for a quota or usage
+    /// limit (WI-5057): autopilot leaves the session alone and the engine
+    /// wakes it at `resumes_at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_paused: Option<QuotaPause>,
     /// `oversight` for a session nominated to supervise others (WI-957, see
     /// `SessionSpec::role`); absent for an ordinary worker.
     #[serde(default, skip_serializing_if = "SessionRole::is_worker")]
@@ -1035,6 +1040,19 @@ pub struct BlockedReport {
     /// not on `since`. Empty only on a report from an older engine.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub key: String,
+}
+
+/// A session paused on its provider's quota or usage limit (WI-5057).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuotaPause {
+    /// The provider's message, as the screen showed it. Untrusted text.
+    pub message: String,
+    /// The quota pool that is spent: the agent, plus its tier when named.
+    pub pool: String,
+    /// When the provider says the limit lifts (RFC 3339).
+    pub resumes_at: String,
+    /// When the pause was noted (RFC 3339).
+    pub since: String,
 }
 
 /// `POST /api/sessions/{id}/blocked`: set (`blocked: true`, with a reason) or
