@@ -3101,6 +3101,20 @@ its `budget` line. A session with no reported conversation, or an agent whose
 transcript the engine cannot find, simply has no `economics`; the core then
 falls back to reading the transcript itself.
 
+Token telemetry (WI-5056). The same snapshot carries `input_tokens` (fresh,
+uncached), `cache_read_tokens`, `cache_creation_tokens` and `model`, each summed
+once per message id: Claude from `message.usage`, Codex from `total_token_usage`
+(cached input split out of `input_tokens`), agy from its step `tokens`. They are
+omitted when zero. `session.economics` returns them as `null` unless
+`usage_measured`, so an agent that records no usage (opencode, until it has a
+source) reads as unknown, never as zero. `usage.board` adds, per provider
+account, `token_windows` (`5h` and `7d` totals of input, output, cache_read and
+cache_creation) with `usage_source` (`transcript` or `unknown`) and the existing
+`observed_at`. The windows come from the transcript tails the board already
+reads, so they are a floor; only Claude accounts have them for now, others say
+`unknown`. Not yet done: a per-turn history, rollups by work item and role, quota
+signals beyond the existing windows, and the PWA view.
+
 The same snapshot is what the scrape records. The engine observes three
 histograms once, at the session's real end — when its process exits, or when
 a hibernated session's record is removed. A hibernation itself records

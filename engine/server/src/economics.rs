@@ -41,6 +41,12 @@ pub struct Meter {
     /// content-block entries, so the last reading per message id is the turn's.
     output_by_turn: HashMap<String, i64>,
     unkeyed_output: i64,
+    /// Input, cache-read and cache-creation tokens per turn, kept the same way
+    /// as `output_by_turn` (WI-5056).
+    input_by_turn: HashMap<String, (i64, i64, i64)>,
+    unkeyed_input: (i64, i64, i64),
+    /// The latest model a Claude turn named.
+    model: Option<String>,
     live_chars: i64,
     tools: HashMap<String, i64>,
     reads: HashMap<String, i64>,
@@ -70,6 +76,9 @@ struct CodexUsage {
     peak: i64,
     window: i64,
     output: i64,
+    /// Cumulative fresh input and cached input, when the rollout says (WI-5056).
+    input: i64,
+    cache_read: i64,
 }
 
 impl Meter {
@@ -85,6 +94,9 @@ impl Meter {
             peak: 0,
             output_by_turn: HashMap::new(),
             unkeyed_output: 0,
+            input_by_turn: HashMap::new(),
+            unkeyed_input: (0, 0, 0),
+            model: None,
             live_chars: 0,
             tools: HashMap::new(),
             reads: HashMap::new(),
@@ -136,6 +148,12 @@ impl Meter {
             match reading.total_output {
                 Some(total) => codex.output = total,
                 None => codex.output += reading.last_output,
+            }
+            if let Some((input, cached)) = reading.total_input {
+                // OpenAI counts cached tokens inside `input_tokens`; Claude
+                // does not, so the fresh share is what is kept as input.
+                codex.input = (input - cached).max(0);
+                codex.cache_read = cached;
             }
         }
 
@@ -193,12 +211,26 @@ impl Meter {
                 }
             }
             remember_tools(entry, &mut self.tool_names);
+            if let Some(model) = message
+                .and_then(|m| m.get("model"))
+                .and_then(Value::as_str)
+                .filter(|model| !model.is_empty())
+            {
+                self.model = Some(model.to_string());
+            }
             if let Some((turn_context, output)) = usage(entry) {
+                let split = usage_split(entry).unwrap_or_default();
                 match message_id {
                     Some(id) => {
                         self.output_by_turn.insert(id.to_string(), output);
+                        self.input_by_turn.insert(id.to_string(), split);
                     }
-                    None => self.unkeyed_output += output,
+                    None => {
+                        self.unkeyed_output += output;
+                        self.unkeyed_input.0 += split.0;
+                        self.unkeyed_input.1 += split.1;
+                        self.unkeyed_input.2 += split.2;
+                    }
                 }
                 self.context = turn_context;
                 self.peak = self.peak.max(turn_context);
@@ -254,16 +286,24 @@ impl Meter {
         }
         let mut output = self.output_by_turn.values().sum::<i64>() + self.unkeyed_output;
         let mut window = 0;
+        let mut input = self.unkeyed_input;
+        for split in self.input_by_turn.values() {
+            input.0 += split.0;
+            input.1 += split.1;
+            input.2 += split.2;
+        }
         if let Some(codex) = &self.codex {
             context = codex.context;
             peak = codex.peak;
             output = codex.output;
             window = codex.window;
+            input = (codex.input, codex.cache_read, 0);
         }
         if let Some(agy) = &self.agy {
             context = agy.context;
             peak = agy.peak;
             output = agy.tokens.output + agy.tokens.thinking;
+            input = (agy.tokens.input, agy.tokens.cache_read, 0);
         }
         let tool_result_bytes: BTreeMap<String, i64> = self
             .tools
@@ -283,6 +323,10 @@ impl Meter {
                 || self.codex.is_some()
                 || self.agy.is_some(),
             context_window_tokens: window,
+            input_tokens: input.0,
+            cache_read_tokens: input.1,
+            cache_creation_tokens: input.2,
+            model: self.model.clone(),
         }
     }
 }
@@ -520,6 +564,8 @@ struct CodexReading {
     window: i64,
     total_output: Option<i64>,
     last_output: i64,
+    /// `(input_tokens, cached_input_tokens)` from `total_token_usage`.
+    total_input: Option<(i64, i64)>,
 }
 
 /// A Codex `event_msg` `token_count` with usage info. `last_token_usage` is
@@ -543,6 +589,15 @@ fn codex_token_count(entry: &serde_json::Map<String, Value>) -> Option<CodexRead
             .and_then(Value::as_object)
             .map(|total| json_int(total.get("output_tokens"))),
         last_output: json_int(last.get("output_tokens")),
+        total_input: info
+            .get("total_token_usage")
+            .and_then(Value::as_object)
+            .map(|total| {
+                (
+                    json_int(total.get("input_tokens")),
+                    json_int(total.get("cached_input_tokens")),
+                )
+            }),
     })
 }
 
@@ -590,6 +645,20 @@ fn usage(entry: &serde_json::Map<String, Value>) -> Option<(i64, i64)> {
     .map(|key| json_int(usage.get(*key)))
     .sum();
     Some((context, json_int(usage.get("output_tokens"))))
+}
+
+/// `(fresh input, cache read, cache creation)` from an assistant entry's usage.
+fn usage_split(entry: &serde_json::Map<String, Value>) -> Option<(i64, i64, i64)> {
+    let usage = entry
+        .get("message")
+        .and_then(Value::as_object)?
+        .get("usage")
+        .and_then(Value::as_object)?;
+    Some((
+        json_int(usage.get("input_tokens")),
+        json_int(usage.get("cache_read_input_tokens")),
+        json_int(usage.get("cache_creation_input_tokens")),
+    ))
 }
 
 /// `int(value or 0)`: JSON null, a missing value and a non-number all read as 0.
@@ -1417,7 +1486,8 @@ mod tests {
             },
             output_tokens: 16,
             usage_measured: true,
-            context_window_tokens: 0,
+            input_tokens: 255,
+            ..SessionEconomics::default()
         }
     }
 
@@ -1436,7 +1506,7 @@ mod tests {
             },
             output_tokens: 0,
             usage_measured: false,
-            context_window_tokens: 0,
+            ..SessionEconomics::default()
         }
     }
 
@@ -1460,6 +1530,8 @@ mod tests {
             output_tokens: 65,
             usage_measured: true,
             context_window_tokens: 272_000,
+            input_tokens: 1500,
+            ..SessionEconomics::default()
         }
     }
 
@@ -1860,6 +1932,37 @@ mod tests {
         assert_eq!(reading.tool_result_bytes.get("Read"), Some(&8));
         assert_eq!(reading.tool_result_bytes.len(), 1);
         assert_eq!(reading.reads_repeated, 0);
+    }
+
+    /// WI-5056: input, cache and model are summed per turn, once per message id.
+    #[test]
+    fn claude_input_cache_and_model_sum_once_per_turn() {
+        let reading = feed_all(
+            "claude",
+            &[
+                r#"{"type":"assistant","message":{"id":"m1","model":"claude-opus-4","usage":{"input_tokens":5,"cache_read_input_tokens":100,"cache_creation_input_tokens":20,"output_tokens":1},"content":[]}}"#,
+                r#"{"type":"assistant","message":{"id":"m1","model":"claude-opus-4","usage":{"input_tokens":5,"cache_read_input_tokens":100,"cache_creation_input_tokens":20,"output_tokens":3},"content":[]}}"#,
+                r#"{"type":"assistant","message":{"id":"m2","model":"claude-sonnet-5","usage":{"input_tokens":7,"cache_read_input_tokens":130,"cache_creation_input_tokens":0,"output_tokens":2},"content":[]}}"#,
+            ],
+        );
+        assert_eq!(reading.input_tokens, 12);
+        assert_eq!(reading.cache_read_tokens, 230);
+        assert_eq!(reading.cache_creation_tokens, 20);
+        assert_eq!(reading.model.as_deref(), Some("claude-sonnet-5"));
+        assert!(reading.usage_measured);
+    }
+
+    /// WI-5056: a transcript with no usage leaves input unmeasured, so a reader
+    /// can say `unknown` rather than zero.
+    #[test]
+    fn unmetered_agent_reports_no_measured_usage() {
+        let reading = feed_all(
+            "opencode",
+            &[r#"{"type":"assistant","message":{"content":[]}}"#],
+        );
+        assert!(!reading.usage_measured);
+        assert_eq!(reading.input_tokens, 0);
+        assert!(reading.model.is_none());
     }
 
     /// Python: test_claude_output_tokens_count_once_per_turn_across_its_blocks

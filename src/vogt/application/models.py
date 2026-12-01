@@ -4319,6 +4319,19 @@ class UsageAccountView(Result):
         description="Tokens the transcripts record in the last 5h, each "
         "message once, cache reads excluded (Claude only).",
     )
+    token_windows: dict[str, dict[str, int]] | None = Field(
+        default=None,
+        description=(
+            "Tokens the pool's transcripts record over the last `5h` and "
+            "`7d` (input, output, cache_read, cache_creation), each message "
+            "once; null (unknown, never zero) when the agent records no "
+            "per-message usage. Transcript tails only, so a floor."
+        ),
+    )
+    usage_source: str | None = Field(
+        default=None,
+        description="Where `token_windows` came from: `transcript` or `unknown`.",
+    )
     observed_at: datetime | None = Field(
         default=None, description="The newest transcript entry read."
     )
@@ -6624,6 +6637,25 @@ class SessionEconomicsResult(Result):
     wall_clock_mean_ms: int = 0
     output_tokens: int = 0
     usage_measured: bool = False
+    input_tokens: int | None = Field(
+        default=None,
+        description=(
+            "Fresh (uncached) input tokens summed over every turn; null "
+            "(unknown) unless `usage_measured`, never zero for no data."
+        ),
+    )
+    cache_read_tokens: int | None = Field(
+        default=None,
+        description="Input tokens served from the prompt cache; null when unknown.",
+    )
+    cache_creation_tokens: int | None = Field(
+        default=None,
+        description="Input tokens written to the prompt cache; null when unknown.",
+    )
+    model: str | None = Field(
+        default=None,
+        description="The model the latest recorded turn named; null when unknown.",
+    )
     commits: int | None = Field(
         default=None,
         description=(

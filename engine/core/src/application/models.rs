@@ -1233,6 +1233,11 @@ pub(super) fn optional_string(_: &mut SchemaGenerator) -> Schema {
     json_schema!({ "anyOf": [{ "type": "string" }, { "type": "null" }] })
 }
 
+/// `dict[str, dict[str, int]] | None`: an object of integer maps, or null.
+pub(super) fn optional_nested_int_map(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({ "anyOf": [{ "type": "object", "additionalProperties": { "type": "object", "additionalProperties": { "type": "integer" } } }, { "type": "null" }] })
+}
+
 /// `dict[str, object] | None`: an object of any values, or null.
 pub(super) fn optional_open_object(_: &mut SchemaGenerator) -> Schema {
     json_schema!({ "anyOf": [{ "type": "object", "additionalProperties": true }, { "type": "null" }] })
