@@ -1302,6 +1302,27 @@ components:
         autopilot_nudges:
           type: integer
           description: How many times the engine has told it to carry on; absent when none.
+        quota_paused:
+          type: object
+          description: >-
+            Set while the provider refuses turns for a quota or usage limit
+            (WI-5057); autopilot leaves the session alone until `resumes_at`.
+          required:
+            - message
+            - pool
+            - resumes_at
+            - since
+          properties:
+            message:
+              type: string
+            pool:
+              type: string
+            resumes_at:
+              type: string
+              format: date-time
+            since:
+              type: string
+              format: date-time
         role:
           $ref: "#/components/schemas/SessionRole"
         work_item:
