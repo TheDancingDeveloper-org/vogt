@@ -56532,6 +56532,58 @@
             "title": "Usage Measured",
             "type": "boolean"
           },
+          "input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fresh (uncached) input tokens summed over every turn; null (unknown) unless `usage_measured`, never zero for no data.",
+            "title": "Input Tokens"
+          },
+          "cache_read_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Input tokens served from the prompt cache; null when unknown.",
+            "title": "Cache Read Tokens"
+          },
+          "cache_creation_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Input tokens written to the prompt cache; null when unknown.",
+            "title": "Cache Creation Tokens"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The model the latest recorded turn named; null when unknown.",
+            "title": "Model"
+          },
           "commits": {
             "anyOf": [
               {
@@ -67655,6 +67707,38 @@
                 "description": "Tokens the transcripts record in the last 5h, each message once, cache reads excluded (Claude only).",
                 "title": "Tokens 5H",
                 "type": "integer"
+              },
+              "token_windows": {
+                "anyOf": [
+                  {
+                    "additionalProperties": {
+                      "additionalProperties": {
+                        "type": "integer"
+                      },
+                      "type": "object"
+                    },
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Tokens the pool's transcripts record over the last `5h` and `7d` (input, output, cache_read, cache_creation), each message once; null (unknown, never zero) when the agent records no per-message usage. Transcript tails only, so a floor.",
+                "title": "Token Windows"
+              },
+              "usage_source": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Where `token_windows` came from: `transcript` or `unknown`.",
+                "title": "Usage Source"
               },
               "observed_at": {
                 "anyOf": [

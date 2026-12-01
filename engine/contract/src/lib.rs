@@ -590,6 +590,20 @@ pub struct SessionEconomics {
     /// `model_context_window`); 0 when unknown.
     #[serde(default, skip_serializing_if = "is_zero_i64")]
     pub context_window_tokens: i64,
+    /// Fresh (uncached) input tokens summed over every turn (WI-5056). Only
+    /// meaningful when `usage_measured`; readers report `unknown`, never zero,
+    /// otherwise.
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub input_tokens: i64,
+    /// Input tokens served from the prompt cache, summed over every turn.
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub cache_read_tokens: i64,
+    /// Input tokens written to the prompt cache, summed over every turn.
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub cache_creation_tokens: i64,
+    /// The model the latest recorded turn named, when the transcript names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 fn is_zero_i64(value: &i64) -> bool {

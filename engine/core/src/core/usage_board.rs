@@ -318,6 +318,77 @@ pub fn claude_reading(transcripts: &[String], now: Moment) -> AccountReading {
     }
 }
 
+/// Token totals over one window, by kind.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WindowTotals {
+    pub input: i64,
+    pub output: i64,
+    pub cache_read: i64,
+    pub cache_creation: i64,
+}
+
+/// A pool's recorded token use over the last 5h and 7d (WI-5056).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WindowUsage {
+    pub last_5h: WindowTotals,
+    pub last_7d: WindowTotals,
+}
+
+/// Sum a Claude pool's recorded usage over the last 5h and 7d from its
+/// transcripts, each message id once (Claude repeats a turn's usage on every
+/// content block, and the last reading wins). Only what the transcripts
+/// recorded: a transcript tail the reader did not reach is not counted, so
+/// callers say so in their `detail` rather than present a floor as a total.
+pub fn claude_window_usage(transcripts: &[String], now: Moment) -> WindowUsage {
+    let since_5h = now.unix_seconds() - 5 * 3600;
+    let since_7d = now.unix_seconds() - 7 * 24 * 3600;
+    let mut by_message: BTreeMap<String, (i64, WindowTotals)> = BTreeMap::new();
+    let mut unnamed: Vec<(i64, WindowTotals)> = Vec::new();
+    for text in transcripts {
+        for entry in lines(text) {
+            let Some(at) = entry.get("timestamp").and_then(parse_time) else {
+                continue;
+            };
+            if at.unix_seconds() < since_7d {
+                continue;
+            }
+            let Some(Value::Object(message)) = entry.get("message") else {
+                continue;
+            };
+            let Some(Value::Object(usage)) = message.get("usage") else {
+                continue;
+            };
+            let count = |key: &str| usage.get(key).and_then(Value::as_i64).unwrap_or(0);
+            let totals = WindowTotals {
+                input: count("input_tokens"),
+                output: count("output_tokens"),
+                cache_read: count("cache_read_input_tokens"),
+                cache_creation: count("cache_creation_input_tokens"),
+            };
+            match message.get("id").and_then(Value::as_str) {
+                Some(id) if !id.is_empty() => {
+                    by_message.insert(id.to_string(), (at.unix_seconds(), totals));
+                }
+                _ => unnamed.push((at.unix_seconds(), totals)),
+            }
+        }
+    }
+    let mut out = WindowUsage::default();
+    for (at, totals) in by_message.values().chain(unnamed.iter()) {
+        let add = |window: &mut WindowTotals| {
+            window.input += totals.input;
+            window.output += totals.output;
+            window.cache_read += totals.cache_read;
+            window.cache_creation += totals.cache_creation;
+        };
+        add(&mut out.last_7d);
+        if *at >= since_5h {
+            add(&mut out.last_5h);
+        }
+    }
+    out
+}
+
 fn later(left: Moment, right: Moment) -> bool {
     left.unix_seconds() > right.unix_seconds()
         || (left.unix_seconds() == right.unix_seconds() && left.nanos() > right.nanos())
