@@ -110,6 +110,9 @@ pub struct AppState {
     pub worktree_sweep: Arc<crate::worktree_sweep::WorktreeSweepState>,
     /// The process-lifetime background tasks spawned at boot (WI-4650).
     pub boot_tasks: Arc<crate::boot_tasks::BootTasks>,
+    /// Event-driven oversight wake counters and rolling turns/hour telemetry
+    /// (WI-5058).
+    pub oversight_telemetry: Arc<crate::oversight_wake::OversightTelemetry>,
 }
 
 async fn build_state(cfg: Config) -> Arc<AppState> {
@@ -286,6 +289,7 @@ async fn build_state(cfg: Config) -> Arc<AppState> {
             crate::worktree_sweep::SweepMode::from_env(),
         )),
         boot_tasks: Default::default(),
+        oversight_telemetry: Arc::new(crate::oversight_wake::OversightTelemetry::default()),
     })
 }
 

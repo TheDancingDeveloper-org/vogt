@@ -2720,13 +2720,42 @@ where
             let outcome = record.outcome.to_string();
             let comment_id = comment.id.clone();
             let payload = serde_json::to_value(&comment).unwrap_or(Value::Null);
+            let mut summary = json!({"ref": item.reference, "comment_id": comment_id});
+            if comment.kind == "handoff" {
+                if let Some(map) = summary.as_object_mut() {
+                    map.insert("kind".to_string(), json!("handoff"));
+                    let session_ref = comment
+                        .handoff
+                        .as_ref()
+                        .and_then(|h| h.get("session"))
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .or_else(|| {
+                            actor
+                                .identity_ref
+                                .strip_prefix("agent:session:")
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string)
+                        });
+                    if let Some(session_ref) = session_ref {
+                        map.insert("session".to_string(), json!(session_ref));
+                        if let Some(coding) = txn.session_by_id(&session_ref)? {
+                            map.insert(
+                                "engine_session_id".to_string(),
+                                json!(coding.engine_session_id),
+                            );
+                        }
+                    }
+                }
+            }
             Ok(WriteOutcome::new(
                 (comment, outcome),
                 "comment",
                 &comment_id,
                 payload,
                 WORK_COMMENTED,
-                json!({"ref": item.reference, "comment_id": comment_id}),
+                summary,
             ))
         })?;
     Ok(json!({
