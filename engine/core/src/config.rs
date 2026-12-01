@@ -190,6 +190,166 @@ impl UsageAccount {
     }
 }
 
+/// Tiers a provider pool can map to explicit model ids (WI-5061).
+pub const POOL_TIERS: [&str; 3] = ["small", "mid", "high"];
+
+/// Routing purposes a provider pool can declare in `purposes` (WI-5061).
+pub const POOL_PURPOSES: [&str; 7] = [
+    "implement",
+    "implement-careful",
+    "review",
+    "mechanical",
+    "investigate",
+    "design",
+    "oversight",
+];
+
+/// One provider/account pool the budget-aware dispatcher routes across (WI-5061).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderPool {
+    pub name: String,
+    pub provider: String,
+    pub account: Option<String>,
+    pub template: Option<String>,
+    pub family: Option<String>,
+    pub models: Vec<String>,
+    pub tiers: BTreeMap<String, String>,
+    pub limit_5h_tokens: Option<i64>,
+    pub limit_7d_tokens: Option<i64>,
+    pub max_concurrent: Option<i64>,
+    pub purposes: Vec<String>,
+    pub priority: i64,
+}
+
+impl ProviderPool {
+    fn from_value(value: &Value) -> Result<Self, String> {
+        let obj = value
+            .as_object()
+            .ok_or_else(|| "a provider pool must be a table".to_string())?;
+        for key in obj.keys() {
+            match key.as_str() {
+                "name" | "provider" | "account" | "template" | "family" | "models" | "tiers"
+                | "limit_5h_tokens" | "limit_7d_tokens" | "max_concurrent" | "purposes"
+                | "priority" => {}
+                other => return Err(format!("provider pool: unknown key {other:?}")),
+            }
+        }
+        let name = match obj.get("name") {
+            Some(Value::String(text)) if !text.is_empty() => text.clone(),
+            Some(Value::String(_)) => return Err("provider pool name must not be empty".into()),
+            Some(_) => return Err("provider pool name must be a string".into()),
+            None => return Err("provider pool missing name".into()),
+        };
+        let provider = match obj.get("provider") {
+            Some(Value::String(text))
+                if matches!(text.as_str(), "claude" | "codex" | "opencode" | "agy") =>
+            {
+                text.clone()
+            }
+            Some(Value::String(other)) => {
+                return Err(format!(
+                    "provider pool {name:?}: provider must be 'claude', 'codex', 'opencode' or 'agy', not {other:?}"
+                ))
+            }
+            Some(_) => return Err(format!("provider pool {name:?}: provider must be a string")),
+            None => return Err(format!("provider pool {name:?}: missing provider")),
+        };
+        let opt_nonempty = |key: &str| -> Result<Option<String>, String> {
+            match obj.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(text)) if !text.is_empty() => Ok(Some(text.clone())),
+                Some(Value::String(_)) => {
+                    Err(format!("provider pool {name:?}: {key} must not be empty"))
+                }
+                Some(_) => Err(format!("provider pool {name:?}: {key} must be a string")),
+            }
+        };
+        let account = opt_nonempty("account")?;
+        let template = opt_nonempty("template")?;
+        let family = opt_nonempty("family")?;
+        let models = match obj.get("models") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(value) => {
+                let list = expect_string_list("models", value)?;
+                if list.iter().any(|item| item.trim().is_empty()) {
+                    return Err(format!(
+                        "provider pool {name:?}: models must not contain empty names"
+                    ));
+                }
+                list
+            }
+        };
+        let tiers = match obj.get("tiers") {
+            None | Some(Value::Null) => BTreeMap::new(),
+            Some(Value::Object(map)) => {
+                let mut out = BTreeMap::new();
+                for (tier, model) in map {
+                    if !POOL_TIERS.contains(&tier.as_str()) {
+                        return Err(format!(
+                            "provider pool {name:?}: unknown tier {tier:?}; tiers must be one of {}",
+                            POOL_TIERS.join(", ")
+                        ));
+                    }
+                    let model = model.as_str().ok_or_else(|| {
+                        format!("provider pool {name:?}: tiers.{tier} must be a string")
+                    })?;
+                    if model.trim().is_empty() {
+                        return Err(format!(
+                            "provider pool {name:?}: tiers.{tier} must not be empty"
+                        ));
+                    }
+                    out.insert(tier.clone(), model.to_string());
+                }
+                out
+            }
+            Some(_) => return Err(format!("provider pool {name:?}: tiers must be a table")),
+        };
+        let opt_pos_int = |key: &str| -> Result<Option<i64>, String> {
+            match obj.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(value) => Ok(Some(expect_int(key, value, 1, None)?)),
+            }
+        };
+        let limit_5h_tokens = opt_pos_int("limit_5h_tokens")?;
+        let limit_7d_tokens = opt_pos_int("limit_7d_tokens")?;
+        let max_concurrent = opt_pos_int("max_concurrent")?;
+        let purposes = match obj.get("purposes") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(value) => {
+                let list = expect_string_list("purposes", value)?;
+                for purpose in &list {
+                    if !POOL_PURPOSES.contains(&purpose.as_str()) {
+                        return Err(format!(
+                            "provider pool {name:?}: unknown pool purpose {purpose:?}; purposes are {}",
+                            POOL_PURPOSES.join(", ")
+                        ));
+                    }
+                }
+                list
+            }
+        };
+        let priority = match obj.get("priority") {
+            None | Some(Value::Null) => 0,
+            Some(value) => as_int(value)
+                .ok_or_else(|| format!("provider pool {name:?}: priority must be an integer"))?,
+        };
+        Ok(Self {
+            name,
+            provider,
+            account,
+            template,
+            family,
+            models,
+            tiers,
+            limit_5h_tokens,
+            limit_7d_tokens,
+            max_concurrent,
+            purposes,
+            priority,
+        })
+    }
+}
+
 /// One LiteLLM key `usage.board` reports spend for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsageKey {
@@ -327,6 +487,7 @@ pub struct VogtConfig {
     pub usage_litellm_url: Option<String>,
     pub usage_litellm_keys: Vec<UsageKey>,
     pub usage_daily_spend_alert_usd: Option<String>,
+    pub provider_pools: Vec<ProviderPool>,
     pub marker_file_extensions: Vec<String>,
     pub branch_binding_patterns: Vec<String>,
     pub branch_binding_template: String,
@@ -471,6 +632,7 @@ impl Default for VogtConfig {
             usage_litellm_url: None,
             usage_litellm_keys: Vec::new(),
             usage_daily_spend_alert_usd: None,
+            provider_pools: Vec::new(),
             marker_file_extensions: vec![
                 ".py".to_string(),
                 ".rs".to_string(),
@@ -740,6 +902,7 @@ fn parse_env_value(field: &FieldDoc, raw: &str) -> Result<Value, String> {
         | Kind::DeployLanes
         | Kind::UsageAccounts
         | Kind::UsageKeys
+        | Kind::ProviderPools
         | Kind::PathMap
         | Kind::StringMap
         | Kind::IntMap
@@ -972,6 +1135,7 @@ fn apply_field(config: &mut VogtConfig, field: &FieldDoc, value: &Value) -> Resu
         Kind::DeployLanes => config.deploy_lanes = expect_lanes(value)?,
         Kind::UsageAccounts => config.usage_accounts = expect_usage_accounts(value)?,
         Kind::UsageKeys => config.usage_litellm_keys = expect_usage_keys(value)?,
+        Kind::ProviderPools => config.provider_pools = expect_provider_pools(value)?,
         Kind::OptNumber => {
             config.usage_daily_spend_alert_usd = opt_nonneg_number(name, value)?;
         }
@@ -1053,6 +1217,22 @@ fn expect_usage_keys(value: &Value) -> Result<Vec<UsageKey>, String> {
         .as_array()
         .ok_or_else(|| "usage_litellm_keys must be a list".to_string())?;
     items.iter().map(UsageKey::from_value).collect()
+}
+
+fn expect_provider_pools(value: &Value) -> Result<Vec<ProviderPool>, String> {
+    let items = value
+        .as_array()
+        .ok_or_else(|| "provider_pools must be a list".to_string())?;
+    let mut out = Vec::with_capacity(items.len());
+    let mut seen = std::collections::BTreeSet::new();
+    for item in items {
+        let pool = ProviderPool::from_value(item)?;
+        if !seen.insert(pool.name.clone()) {
+            return Err(format!("duplicate provider_pools name {:?}", pool.name));
+        }
+        out.push(pool);
+    }
+    Ok(out)
 }
 
 fn opt_nonneg_number(name: &str, value: &Value) -> Result<Option<String>, String> {
@@ -1201,6 +1381,7 @@ enum Kind {
     IntMap,
     UsageAccounts,
     UsageKeys,
+    ProviderPools,
     OptNumber,
     OptInt { min: i64 },
 }
@@ -1482,6 +1663,16 @@ const FIELD_CATALOGUE: &[FieldDoc] = &[
         description: "Default day-spend alert threshold, in USD, for every LiteLLM key without its own `daily_alert_usd`. Unset, no alert is raised.",
         kind: Kind::OptNumber,
         example: "null",
+    },
+    FieldDoc {
+        name: "provider_pools",
+        env_var: "VOGT_PROVIDER_POOLS",
+        type_label: "list of `ProviderPool` tables",
+        default_label: "*(empty)*",
+        policy: DefaultPolicy::Behaviour,
+        description: "Provider pools the budget-aware dispatcher routes across (WI-5061), each a table with `name`, `provider` (`claude`, `codex`, `opencode` or `agy`), optional `account`, `template`, `family`, `models`, `tiers` (`small`/`mid`/`high`), `limit_5h_tokens`, `limit_7d_tokens`, `max_concurrent` (per-pool WIP limit), `purposes` and `priority`. Empty leaves session starts on the legacy dispatch profile defaults.",
+        kind: Kind::ProviderPools,
+        example: "[]",
     },
     FieldDoc {
         name: "marker_file_extensions",
@@ -1892,6 +2083,7 @@ const FIELD_NAMES: &[&str] = &[
     "usage_litellm_url",
     "usage_litellm_keys",
     "usage_daily_spend_alert_usd",
+    "provider_pools",
     "marker_file_extensions",
     "branch_binding_patterns",
     "branch_binding_template",
@@ -2475,6 +2667,55 @@ mod tests {
             ["setting \"cold_wake_compaction\" is ignored by this build; tracked by WI-2588"]
         );
         assert!(!warnings.join("\n").contains("do-not-print-me"));
+    }
+
+    #[test]
+    fn provider_pools_validates_and_loads() {
+        let _guard = clean();
+        let mut overrides = Map::new();
+        overrides.insert(
+            "provider_pools".to_string(),
+            serde_json::json!([
+                {
+                    "name": "agy-1",
+                    "provider": "agy",
+                    "account": "agy1",
+                    "models": ["gemini-2.5-flash", "gemini-2.5-pro"],
+                    "tiers": {"small": "gemini-2.5-flash", "mid": "gemini-2.5-pro"},
+                    "limit_5h_tokens": 2_000_000,
+                    "limit_7d_tokens": 20_000_000,
+                    "max_concurrent": 2,
+                    "purposes": ["implement", "mechanical", "oversight"],
+                    "priority": 1
+                },
+                {
+                    "name": "claude-main",
+                    "provider": "claude",
+                    "account": "acct1",
+                    "models": ["haiku", "sonnet", "opus"],
+                    "max_concurrent": 3
+                }
+            ]),
+        );
+        let cfg = load_config(&overrides).expect("valid pools");
+        assert_eq!(cfg.provider_pools.len(), 2);
+        assert_eq!(cfg.provider_pools[0].name, "agy-1");
+        assert_eq!(cfg.provider_pools[0].max_concurrent, Some(2));
+        assert_eq!(cfg.provider_pools[0].limit_5h_tokens, Some(2_000_000));
+        assert_eq!(cfg.provider_pools[0].limit_7d_tokens, Some(20_000_000));
+
+        // Duplicate name, invalid tier, unknown purpose, zero WIP are refused.
+        for bad in [
+            serde_json::json!([{"name": "dup", "provider": "agy"}, {"name": "dup", "provider": "claude"}]),
+            serde_json::json!([{"name": "bad-tier", "provider": "agy", "tiers": {"huge": "x"}}]),
+            serde_json::json!([{"name": "bad-purpose", "provider": "agy", "purposes": ["ship"]}]),
+            serde_json::json!([{"name": "zero-wip", "provider": "agy", "max_concurrent": 0}]),
+            serde_json::json!([{"name": "zero-limit", "provider": "agy", "limit_5h_tokens": 0}]),
+        ] {
+            let mut bad_ov = Map::new();
+            bad_ov.insert("provider_pools".to_string(), bad);
+            assert!(load_config(&bad_ov).is_err());
+        }
     }
 
     #[test]

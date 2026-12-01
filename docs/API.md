@@ -646,10 +646,22 @@ docker exec <core-container> \
   per-caller settings: only a person sets them (an agent gets `403
   person_required`), and `session.start` reads the newest person's write.
   `dispatch.profiles` is `{"<purpose>": {field: value}}` and overrides only
-  the fields it names (`template`, `model`, `effort`, `budget_turns`,
-  `budget_turns_by_model`, `budget_wall_clock_minutes`, `worktree`,
-  `repo_map`, `autopilot`, `read_only`). `budget_turns_by_model` sizes the
-  turn budget by the model the start runs (`implement` gives `haiku` 200).
+  the fields it names (`template`, `model`, `models_by_template`, `effort`,
+  `budget_turns`, `budget_turns_by_model`, `budget_wall_clock_minutes`,
+  `worktree`, `repo_map`, `autopilot`, `read_only`). `models_by_template`
+  maps per-template default models when a caller overrides `template` to
+  another agent (WI-5050); without an entry for the overridden agent, the
+  profile's model is not injected across incompatible agent CLIs.
+  `budget_turns_by_model` sizes the turn budget by the model the start runs
+  (`implement` gives `haiku` 200). When deployment config sets
+  `provider_pools` (WI-5061), `session.start` without both explicit `template`
+  and `model` picks a pool with headroom using telemetry (5h/7d windows,
+  `max_concurrent` WIP limits, and active `quota_paused` signals), routes
+  `mechanical` to a small model, `implement` to mid tier, `review` to a
+  different model family from the item's author, and `role="oversight"` to a
+  configured `oversight` pool, audits `pool` and `pool_decision` on
+  `session.started`, and refuses with a per-pool explanation when no pool has
+  headroom.
   `dispatch.max_workers_per_overseer` (default 5),
   `dispatch.escalate_after_failed_reviews` (2),
   `dispatch.review_by_oversight_only` (true) and

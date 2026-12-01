@@ -130,3 +130,140 @@ def test_the_budget_restart_cap_defaults_to_one_and_can_be_off() -> None:
     off = dispatch.resolve({dispatch.BUDGET_RESTARTS_KEY: {"value": 0}})
     assert off.budget_restarts_per_item == 0
     assert dispatch.validate(dispatch.BUDGET_RESTARTS_KEY, {"value": 0}) == {"value": 0}
+
+
+def test_models_by_template_validates_and_merges() -> None:
+    table = dispatch.resolve(
+        {
+            dispatch.PROFILES_KEY: {
+                "implement": {"models_by_template": {"agy": "gemini-2.5-pro"}}
+            }
+        }
+    )
+    assert table.profiles["implement"].models_by_template == {"agy": "gemini-2.5-pro"}
+    with pytest.raises(dispatch.DispatchError):
+        dispatch.validate(
+            dispatch.PROFILES_KEY,
+            {"implement": {"models_by_template": {"agy": ""}}},
+        )
+
+
+def test_pool_dispatch_routes_by_purpose_headroom_wip_and_quota_pause() -> None:
+    """WI-5061: pure pool routing across purposes, WIP, 5h/7d headroom, failover."""
+    from datetime import UTC, datetime, timedelta
+
+    from vogt.core import pool_dispatch
+
+    now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+    claude = pool_dispatch.PoolSpec(
+        name="claude-main",
+        provider="claude",
+        account="acct1",
+        models=("haiku", "sonnet", "opus"),
+        limit_5h_tokens=1_000_000,
+        limit_7d_tokens=10_000_000,
+        max_concurrent=2,
+        purposes=("mechanical", "implement", "review"),
+    )
+    agy1 = pool_dispatch.PoolSpec(
+        name="agy-1",
+        provider="agy",
+        account="agy1",
+        models=("gemini-2.5-flash", "gemini-2.5-pro"),
+        limit_5h_tokens=1_000_000,
+        max_concurrent=1,
+        purposes=("mechanical", "implement", "review", "oversight"),
+    )
+    agy2 = pool_dispatch.PoolSpec(
+        name="agy-2",
+        provider="agy",
+        account="agy2",
+        models=("gemini-2.5-flash", "gemini-2.5-pro"),
+        limit_5h_tokens=1_000_000,
+        max_concurrent=1,
+        purposes=("mechanical", "implement", "review", "oversight"),
+    )
+    pools = (claude, agy1, agy2)
+
+    # mechanical -> small model
+    picked = pool_dispatch.select_pool(
+        pools,
+        (),
+        pool_dispatch.PoolRequest(
+            now=now, purpose="mechanical", explicit_template="claude"
+        ),
+    )
+    assert isinstance(picked, pool_dispatch.SelectedPool)
+    assert picked.tier == "small"
+    assert picked.model == "haiku"
+
+    # implement -> mid tier, picks highest headroom pool from telemetry
+    picked = pool_dispatch.select_pool(
+        pools,
+        (
+            pool_dispatch.PoolTelemetry(
+                pool_name="claude-main", tokens_5h=900_000, usage_source="transcript"
+            ),
+            pool_dispatch.PoolTelemetry(
+                pool_name="agy-1", tokens_5h=600_000, usage_source="transcript"
+            ),
+            pool_dispatch.PoolTelemetry(
+                pool_name="agy-2", tokens_5h=100_000, usage_source="transcript"
+            ),
+        ),
+        pool_dispatch.PoolRequest(now=now, purpose="implement"),
+    )
+    assert isinstance(picked, pool_dispatch.SelectedPool)
+    assert picked.pool == "agy-2"
+    assert picked.tier == "mid"
+    assert picked.model == "gemini-2.5-pro"
+    assert picked.headroom_pct == 90.0
+
+    # review -> different family from author (author was google -> picks anthropic)
+    picked = pool_dispatch.select_pool(
+        pools,
+        (),
+        pool_dispatch.PoolRequest(now=now, purpose="review", author_family="google"),
+    )
+    assert isinstance(picked, pool_dispatch.SelectedPool)
+    assert picked.pool == "claude-main"
+    assert picked.family == "anthropic"
+    assert picked.model == "opus"
+
+    # oversight -> configured oversight pool with headroom (never claude-main)
+    picked = pool_dispatch.select_pool(
+        pools,
+        (
+            pool_dispatch.PoolTelemetry(
+                pool_name="agy-1",
+                quota_paused_until=now + timedelta(minutes=45),
+                quota_paused_message="Individual quota reached",
+            ),
+        ),
+        pool_dispatch.PoolRequest(now=now, role="oversight"),
+    )
+    assert isinstance(picked, pool_dispatch.SelectedPool)
+    assert picked.pool == "agy-2"
+    assert any("quota_paused" in rej.reason for rej in picked.rejected)
+
+    # All pools exhausted (WIP + quota_paused + 7d limit) -> refuses clearly
+    refused = pool_dispatch.select_pool(
+        pools,
+        (
+            pool_dispatch.PoolTelemetry(
+                pool_name="claude-main",
+                tokens_7d=10_000_000,
+                usage_source="transcript",
+            ),
+            pool_dispatch.PoolTelemetry(
+                pool_name="agy-1",
+                quota_paused_until=now + timedelta(minutes=30),
+            ),
+            pool_dispatch.PoolTelemetry(pool_name="agy-2", active_sessions=1),
+        ),
+        pool_dispatch.PoolRequest(now=now, purpose="implement"),
+    )
+    assert isinstance(refused, pool_dispatch.PoolRefusal)
+    assert "claude-main" in refused.reason and "7d token limit" in refused.reason
+    assert "agy-1" in refused.reason and "quota_paused" in refused.reason
+    assert "agy-2" in refused.reason and "max_concurrent" in refused.reason

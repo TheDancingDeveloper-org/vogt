@@ -97,6 +97,7 @@ mod lifecycle;
 mod list;
 mod manage;
 mod models;
+pub(crate) mod pools;
 mod screen;
 mod start;
 mod subject;

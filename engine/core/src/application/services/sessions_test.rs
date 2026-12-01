@@ -2648,3 +2648,278 @@ fn a_live_session_with_no_known_template_resumes_as_before() {
     assert!(seen.contains(r#""resume":"conv-123""#), "{seen}");
     assert!(!seen.contains(r#""template""#), "{seen}");
 }
+
+#[test]
+fn agy_template_with_implement_purpose_does_not_inject_claude_alias() {
+    // WI-5050: template="agy" + purpose="implement" must keep profile budget/
+    // autopilot defaults and never inject Claude's "sonnet" alias.
+    let script = script_with(vec![(
+        200,
+        r#"{"id":"eng-agy-1","name":"beta","cwd":"/work/tree"}"#.to_string(),
+    )]);
+    let built = opened(Some(Arc::clone(&script)));
+    insert_project(&built, "beta");
+    let Built::StepSequential(ctx) = &built else {
+        unreachable!();
+    };
+    let mut params = with_purpose(start_params(Some("beta"), None, "wi-5050"), "implement");
+    params.template = Some("agy".to_string());
+    params.task = Some("do the work".to_string());
+    let started = start_session(ctx, &params).expect("agy + implement must succeed");
+    assert_eq!(started.session.template.as_deref(), Some("agy"));
+    assert_eq!(started.session.model, None);
+    let sent = script.seen.lock().unwrap().join("\n");
+    assert!(sent.contains(r#""template":"agy""#), "{sent}");
+    assert!(!sent.contains(r#""model":"sonnet""#), "{sent}");
+    assert!(sent.contains(r#""turns":120"#), "{sent}");
+
+    // An explicit incompatible Claude alias on agy is still refused.
+    let mut bad = with_purpose(start_params(Some("beta"), None, "wi-5050"), "implement");
+    bad.template = Some("agy".to_string());
+    bad.model = Some("sonnet".to_string());
+    let err = start_session(ctx, &bad).unwrap_err();
+    assert!(matches!(err, VogtError::PolicyRefused(_)), "{err:?}");
+    assert!(err.message().contains("Claude Code alias 'sonnet'"));
+}
+
+#[test]
+fn pool_dispatcher_routes_purposes_respects_wip_quota_and_cross_family_review() {
+    // WI-5061: deployment config declares pools with models, 5h/7d limits and
+    // per-pool WIP caps; session_start routes mechanical/implement/review/
+    // oversight, uses telemetry + quota_paused failover, audits, and refuses
+    // clearly when no pool has headroom.
+    let dir = std::env::temp_dir().join(format!("vogt-pool-{}", unique()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Seed Claude transcript telemetry for acct1 showing 900k/1M tokens used in 5h.
+    let claude_dir = dir.join("claude-acct1");
+    let proj_dir = claude_dir.join("projects").join("p1");
+    std::fs::create_dir_all(&proj_dir).unwrap();
+    let transcript_ts = moment().to_json();
+    let line = json!({
+        "timestamp": transcript_ts,
+        "message": {
+            "id": "msg-1",
+            "usage": {
+                "input_tokens": 500_000,
+                "output_tokens": 400_000,
+                "cache_read_input_tokens": 0,
+                "cache_creation_input_tokens": 0
+            }
+        }
+    });
+    std::fs::write(proj_dir.join("session.jsonl"), format!("{line}\n")).unwrap();
+
+    let pools = vec![
+        crate::config::ProviderPool {
+            name: "agy-1".to_string(),
+            provider: "agy".to_string(),
+            account: Some("agy1".to_string()),
+            template: None,
+            family: None,
+            models: vec!["gemini-2.5-flash".into(), "gemini-2.5-pro".into()],
+            tiers: std::collections::BTreeMap::new(),
+            limit_5h_tokens: Some(1_000_000),
+            limit_7d_tokens: None,
+            max_concurrent: Some(1),
+            purposes: vec![
+                "mechanical".into(),
+                "implement".into(),
+                "review".into(),
+                "oversight".into(),
+            ],
+            priority: 0,
+        },
+        crate::config::ProviderPool {
+            name: "agy-2".to_string(),
+            provider: "agy".to_string(),
+            account: Some("agy2".to_string()),
+            template: None,
+            family: None,
+            models: vec!["gemini-2.5-flash".into(), "gemini-2.5-pro".into()],
+            tiers: std::collections::BTreeMap::new(),
+            limit_5h_tokens: Some(1_000_000),
+            limit_7d_tokens: None,
+            max_concurrent: Some(1),
+            purposes: vec![
+                "mechanical".into(),
+                "implement".into(),
+                "review".into(),
+                "oversight".into(),
+            ],
+            priority: 0,
+        },
+        crate::config::ProviderPool {
+            name: "claude-main".to_string(),
+            provider: "claude".to_string(),
+            account: Some("acct1".to_string()),
+            template: None,
+            family: None,
+            models: vec!["haiku".into(), "sonnet".into(), "opus".into()],
+            tiers: std::collections::BTreeMap::new(),
+            limit_5h_tokens: Some(1_000_000),
+            limit_7d_tokens: Some(10_000_000),
+            max_concurrent: Some(2),
+            purposes: vec!["mechanical".into(), "implement".into(), "review".into()],
+            priority: 0,
+        },
+    ];
+
+    let paused_live = json!({
+        "sessions": [{
+            "id": "eng-paused",
+            "name": "paused",
+            "activity": "idle",
+            "cwd": "/work/tree",
+            "alive": true,
+            "template": "agy",
+            "account": "agy1",
+            "quota_paused": {
+                "message": "Individual quota reached",
+                "pool": "agy",
+                "resumes_at": "2099-01-01T00:00:00Z",
+                "since": "2026-01-03T00:00:00Z"
+            }
+        }],
+        "hidden_count": 0
+    })
+    .to_string();
+    let agy2_busy_live = json!({
+        "sessions": [
+            {
+                "id": "eng-paused",
+                "name": "paused",
+                "activity": "idle",
+                "cwd": "/work/tree",
+                "alive": true,
+                "template": "agy",
+                "account": "agy1",
+                "quota_paused": {
+                    "message": "Individual quota reached",
+                    "pool": "agy",
+                    "resumes_at": "2099-01-01T00:00:00Z",
+                    "since": "2026-01-03T00:00:00Z"
+                }
+            },
+            {
+                "id": "eng-impl",
+                "name": "impl",
+                "activity": "running",
+                "cwd": "/work/tree",
+                "alive": true,
+                "template": "agy",
+                "account": "agy2"
+            }
+        ],
+        "hidden_count": 0
+    })
+    .to_string();
+
+    // Answers popped in LIFO order:
+    // 1) implement start: list_sessions -> create_session
+    // 2) review start: list_sessions -> create_session
+    // 3) mechanical start: list_sessions -> create_session
+    // 4) oversight start: list_sessions (refused before create_session)
+    let script = script_with(vec![
+        (200, agy2_busy_live.clone()),
+        (
+            200,
+            r#"{"id":"eng-mech","name":"mech","cwd":"/work/tree"}"#.to_string(),
+        ),
+        (200, agy2_busy_live.clone()),
+        (
+            200,
+            r#"{"id":"eng-rev","name":"rev","cwd":"/work/tree"}"#.to_string(),
+        ),
+        (200, agy2_busy_live),
+        (
+            200,
+            r#"{"id":"eng-impl","name":"impl","cwd":"/work/tree"}"#.to_string(),
+        ),
+        (200, paused_live),
+    ]);
+    let config = crate::config::VogtConfig {
+        data_dir: dir.join("data"),
+        provider_pools: pools,
+        usage_accounts: vec![crate::config::UsageAccount {
+            name: "acct1".to_string(),
+            agent: "claude".to_string(),
+            dir: claude_dir,
+        }],
+        ..crate::config::VogtConfig::default()
+    };
+    let principal = Principal::new("local:test-user", ActorKind::Human, "Test").unwrap();
+    let built = build_context(
+        config,
+        Some(principal.clone()),
+        Some(StepClock::new(moment())),
+        Some(SequentialIds::new(None).unwrap()),
+        None,
+        Some(engine(Arc::clone(&script))),
+        None,
+        None,
+    )
+    .unwrap();
+    let Built::StepSequential(ctx) = &built else {
+        unreachable!();
+    };
+    ctx.declared.migrate().unwrap();
+    ctx.declared.bootstrap(&principal).unwrap();
+    ctx.observed.migrate().unwrap();
+    insert_project(&built, "beta");
+    insert_work_item(&built, "beta", "WI-1");
+
+    // 1. implement without explicit model/template: agy-1 is quota_paused,
+    // claude-main has 10% headroom, agy-2 has unknown/unspent -> picks agy-2 + mid model.
+    let mut impl_p = with_purpose(
+        start_params(None, Some("build feature"), "build"),
+        "implement",
+    );
+    impl_p.work_item = Some("WI-1".to_string());
+    let impl_res = start_session(ctx, &impl_p).expect("implement start");
+    assert_eq!(impl_res.session.template.as_deref(), Some("agy"));
+    assert_eq!(impl_res.session.model.as_deref(), Some("gemini-2.5-pro"));
+    let events = ctx
+        .declared
+        .read()
+        .unwrap()
+        .list_events(0, 50, None)
+        .unwrap();
+    let started_ev = events
+        .iter()
+        .find(|ev| ev.kind == "session.started")
+        .expect("session.started event");
+    assert_eq!(
+        started_ev.summary.get("pool").and_then(|v| v.as_str()),
+        Some("agy-2")
+    );
+
+    // 2. review of WI-1 (authored by google/agy) routes to anthropic/claude-main.
+    let mut rev_p = start_params(None, None, "review it");
+    rev_p.review_of = Some("WI-1".to_string());
+    let rev_res = start_session(ctx, &rev_p).expect("review start");
+    assert_eq!(rev_res.session.template.as_deref(), Some("claude"));
+    assert_eq!(rev_res.session.model.as_deref(), Some("opus"));
+
+    // 3. mechanical routes to small model on the only pool with headroom (claude-main -> haiku).
+    let mut mech_p = with_purpose(start_params(Some("beta"), None, "lint"), "mechanical");
+    mech_p.task = Some("format files".to_string());
+    let mech_res = start_session(ctx, &mech_p).expect("mechanical start");
+    assert_eq!(mech_res.session.template.as_deref(), Some("claude"));
+    assert_eq!(mech_res.session.model.as_deref(), Some("haiku"));
+
+    // 4. oversight has only agy-1 (quota_paused) and agy-2 (at max_concurrent=1) -> refused clearly.
+    let mut over_p = start_params(Some("beta"), None, "supervise");
+    over_p.role = "oversight".to_string();
+    let err = start_session(ctx, &over_p).unwrap_err();
+    assert!(matches!(err, VogtError::InvalidRequest(_)), "{err:?}");
+    assert!(err.message().contains("agy-1"), "{}", err.message());
+    assert!(err.message().contains("quota_paused"), "{}", err.message());
+    assert!(err.message().contains("agy-2"), "{}", err.message());
+    assert!(
+        err.message().contains("max_concurrent"),
+        "{}",
+        err.message()
+    );
+}

@@ -429,12 +429,47 @@ where
 {
     let reason = refuse_unauthorised_start(ctx, params)?;
     let engine = engine_of(ctx)?;
-    let admitted = admit_start(ctx, engine, params)?;
-    let params = &admitted.params;
-    backfill_default_branch(ctx, params)?;
+    let mut admitted = admit_start(ctx, engine, params)?;
+    backfill_default_branch(ctx, &admitted.params)?;
     let mut writing = write_of(ctx);
-    let prepared = prepare_start(ctx, &writing, &admitted)?;
-    let (started, engine_spawn_ms) = spawn_session(engine, &prepared, params)?;
+    let mut prepared = prepare_start(ctx, &writing, &admitted)?;
+    let (started, engine_spawn_ms) = match spawn_session(engine, &prepared, &admitted.params) {
+        Ok(ok) => ok,
+        Err(error) => {
+            // Fail over once if the engine rejected the pool-selected account
+            // at capacity (429) and the caller did not pin that account.
+            let is_capacity =
+                matches!(&error, VogtError::InvalidRequest(msg) if msg.contains("at capacity"));
+            if is_capacity && params.account.is_none() {
+                if let Some(prev) = admitted.pool_decision.clone() {
+                    if let Ok(Some(next)) = pools::route_session_start(
+                        ctx,
+                        engine,
+                        params,
+                        admitted.params.purpose.as_deref(),
+                        std::slice::from_ref(&prev.pool),
+                    ) {
+                        pools::apply_selected_pool(
+                            &mut admitted.params,
+                            &next,
+                            false,
+                            admitted.overrides.contains(&"effort"),
+                        );
+                        admitted.failover_from = Some(prev.pool);
+                        admitted.pool_decision = Some(next);
+                        prepared = prepare_start(ctx, &writing, &admitted)?;
+                        spawn_session(engine, &prepared, &admitted.params)?
+                    } else {
+                        return Err(error);
+                    }
+                } else {
+                    return Err(error);
+                }
+            } else {
+                return Err(error);
+            }
+        }
+    };
     *engine_started = true;
     let stored = record_started(
         ctx,
@@ -501,6 +536,8 @@ struct Admitted {
     decision: dispatch_profiles::Decision,
     dispatch_notes: Vec<String>,
     escalated: Option<String>,
+    pool_decision: Option<crate::core::pool_dispatch::SelectedPool>,
+    failover_from: Option<String>,
 }
 
 /// Resolve the caller, the profile and the model policy, and judge the start
@@ -530,9 +567,41 @@ where
     // Resolved after the guards above: a profile carries neither a role nor a
     // permission posture, so naming a purpose cannot raise a start past what
     // the caller could ask for directly (WI-1323).
-    let (resolved, read_only, overrides) = resolve_purpose(ctx, &escalated_params)?;
-    // After the purpose, before the model policy: a resume that names a
-    // session brings its template, and the policy judges that template.
+    let (mut resolved, read_only, overrides) = resolve_purpose(ctx, &escalated_params)?;
+    // Budget-aware pool selection (WI-5061): when deployment config declares
+    // `provider_pools` and the caller did not pin both template and model,
+    // pick a pool with headroom using telemetry (or refuse clearly).
+    let pool_decision = pools::route_session_start(
+        ctx,
+        engine,
+        &escalated_params,
+        resolved.purpose.as_deref(),
+        &[],
+    )?;
+    if let Some(selected) = &pool_decision {
+        pools::apply_selected_pool(
+            &mut resolved,
+            selected,
+            params.account.is_some(),
+            overrides.contains(&"effort"),
+        );
+        if let Some(purpose) = resolved.purpose.as_deref() {
+            if !overrides.contains(&"budget") {
+                if let Some(profile) = settings.profile(purpose) {
+                    let turns = profile.turns_for(resolved.model.as_deref());
+                    resolved.budget = (turns.is_some()
+                        || profile.budget_wall_clock_minutes.is_some())
+                    .then(|| SessionBudget {
+                        turns,
+                        wall_clock_minutes: profile.budget_wall_clock_minutes,
+                        ..SessionBudget::default()
+                    });
+                }
+            }
+        }
+    }
+    // After the purpose and pool selection, before the model policy: a resume
+    // that names a session brings its template, and the policy judges it.
     let resolved = resolve_resume(ctx, engine, resolved)?;
     refuse_forbidden_model(ctx, &resolved)?;
     refuse_task_without_agent(&resolved)?;
@@ -545,6 +614,7 @@ where
         &settings,
         started_by_session.as_deref(),
         started_by_kind.as_deref(),
+        pool_decision.is_some(),
     )?;
     if enforcing && override_reason.is_none() && !decision.violations.is_empty() {
         // Refused before the engine is asked: no terminal is started.
@@ -581,6 +651,8 @@ where
         decision,
         dispatch_notes,
         escalated,
+        pool_decision,
+        failover_from: None,
     })
 }
 
@@ -808,6 +880,12 @@ where
         audit_worktree: prepared.audit_worktree,
         audit_repo_map: prepared.audit_repo_map,
         engine_spawn_ms,
+        pool_decision: admitted
+            .pool_decision
+            .as_ref()
+            .map(|sel| serde_json::to_value(sel).expect("pool decision serialises")),
+        pool_name: admitted.pool_decision.as_ref().map(|sel| sel.pool.clone()),
+        failover_from: admitted.failover_from.clone(),
     };
     audited_write(writing, SESSION_START, reason, move |txn, caller| {
         write_start(txn, caller, record)
@@ -857,6 +935,9 @@ struct StartRecord {
     audit_worktree: Option<bool>,
     audit_repo_map: Option<bool>,
     engine_spawn_ms: i64,
+    pool_decision: Option<Value>,
+    pool_name: Option<String>,
+    failover_from: Option<String>,
 }
 
 /// The audited write of a started session: actor, token and session rows, the
@@ -960,7 +1041,7 @@ fn insert_started_rows(
 /// The `session.started` event's summary: where the start's audited facts are
 /// recorded.
 fn started_summary(record: &StartRecord, declared_branch: Option<String>) -> Value {
-    json!({
+    let mut summary = json!({
         "work_item": record.work_item_ref,
         "branch": declared_branch,
         "project": record.project_slug,
@@ -989,7 +1070,15 @@ fn started_summary(record: &StartRecord, declared_branch: Option<String>) -> Val
         "override_reason": record.audit_override,
         "escalated_to": record.audit_escalated,
         "engine_spawn_ms": record.engine_spawn_ms,
-    })
+    });
+    if let (Some(pool_decision), Value::Object(map)) = (&record.pool_decision, &mut summary) {
+        map.insert("pool".to_string(), json!(record.pool_name));
+        map.insert("pool_decision".to_string(), pool_decision.clone());
+        if let Some(from) = &record.failover_from {
+            map.insert("failover_from".to_string(), json!(from));
+        }
+    }
+    summary
 }
 
 /// The cleaned `override` text, refused unless oversight sent it (WI-1329).
@@ -1061,6 +1150,7 @@ fn dispatch_check<C, I>(
     settings: &dispatch_profiles::DispatchSettings,
     started_by_session: Option<&str>,
     started_by_kind: Option<&str>,
+    dispatcher_selected_model: bool,
 ) -> Result<dispatch_profiles::Decision, VogtError>
 where
     C: Clock,
@@ -1079,6 +1169,7 @@ where
             purpose: params.purpose.as_deref(),
             review: params.purpose.as_deref() == Some("review") || params.review_of.is_some(),
             model: params.model.as_deref(),
+            dispatcher_selected_model,
             caller_role: started_by_kind,
             live_workers,
         },
@@ -1228,10 +1319,29 @@ where
     {
         filled.template = Some("claude".to_string());
     }
+    let target_tag = filled.template.as_deref().map(resolved_template_tag);
+    let profile_tag = resolved_template_tag(&profile.template);
     if !caller("model") {
-        filled.model = Some(profile.model.clone());
+        // WI-5050: when the caller overrides `template` to a different agent
+        // (e.g. `template="agy"` with `purpose="implement"`), do not inject an
+        // incompatible Claude model alias from the profile; use a per-template
+        // default if configured, otherwise leave the agent's own default.
+        if target_tag.as_deref() == Some(profile_tag.as_str()) {
+            filled.model = Some(profile.model.clone());
+        } else {
+            let mapped = filled
+                .template
+                .as_deref()
+                .and_then(|name| profile.models_by_template.get(name))
+                .or_else(|| {
+                    target_tag
+                        .as_deref()
+                        .and_then(|tag| profile.models_by_template.get(tag))
+                });
+            filled.model = mapped.cloned();
+        }
     }
-    if !caller("effort") {
+    if !caller("effort") && target_tag.as_deref() != Some("opencode") {
         filled.effort = profile.effort.clone();
     }
     if !caller("budget") {

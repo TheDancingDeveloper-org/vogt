@@ -152,3 +152,51 @@ def test_generated_docs_are_byte_identical_across_interpreters() -> None:
     for content in rendered.values():
         assert "pathlib" not in content
         assert "| Union |" not in content
+
+
+def test_provider_pools_validates_and_loads_from_overrides() -> None:
+    """WI-5061: provider_pools declares provider+account, models, limits, WIP."""
+    from pydantic import ValidationError
+
+    cfg = load_config(
+        provider_pools=[
+            {
+                "name": "agy-1",
+                "provider": "agy",
+                "account": "agy1",
+                "models": ["gemini-2.5-flash", "gemini-2.5-pro"],
+                "tiers": {"small": "gemini-2.5-flash", "mid": "gemini-2.5-pro"},
+                "limit_5h_tokens": 2_000_000,
+                "limit_7d_tokens": 20_000_000,
+                "max_concurrent": 2,
+                "purposes": ["implement", "mechanical", "oversight"],
+                "priority": 1,
+            },
+            {
+                "name": "claude-main",
+                "provider": "claude",
+                "account": "acct1",
+                "models": ["haiku", "sonnet", "opus"],
+                "max_concurrent": 3,
+            },
+        ]
+    )
+    assert len(cfg.provider_pools) == 2
+    assert cfg.provider_pools[0].name == "agy-1"
+    assert cfg.provider_pools[0].max_concurrent == 2
+    assert cfg.provider_pools[0].limit_5h_tokens == 2_000_000
+    assert cfg.provider_pools[0].limit_7d_tokens == 20_000_000
+
+    # Duplicate names, invalid tier, unknown purpose, zero max_concurrent refused.
+    for bad in (
+        [
+            {"name": "dup", "provider": "agy"},
+            {"name": "dup", "provider": "claude"},
+        ],
+        [{"name": "bad-tier", "provider": "agy", "tiers": {"huge": "x"}}],
+        [{"name": "bad-purpose", "provider": "agy", "purposes": ["ship"]}],
+        [{"name": "zero-wip", "provider": "agy", "max_concurrent": 0}],
+        [{"name": "zero-limit", "provider": "agy", "limit_5h_tokens": 0}],
+    ):
+        with pytest.raises(ValidationError):
+            load_config(provider_pools=bad)

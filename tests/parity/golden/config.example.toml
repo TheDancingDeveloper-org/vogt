@@ -108,6 +108,10 @@
 # default policy: behaviour
 # usage_daily_spend_alert_usd = null
 
+# Provider pools the budget-aware dispatcher routes across (WI-5061), each a table with `name`, `provider` (`claude`, `codex`, `opencode` or `agy`), optional `account`, `template`, `family`, `models`, `tiers` (`small`/`mid`/`high`), `limit_5h_tokens`, `limit_7d_tokens`, `max_concurrent` (per-pool WIP limit), `purposes` and `priority`. Empty leaves session starts on the legacy dispatch profile defaults.
+# default policy: behaviour
+# provider_pools = []
+
 # File types the marker collector reads. Configuration rather than a hard-coded list, because which extensions hold source is a workspace's business, not Vogt's.
 # default policy: behaviour
 # marker_file_extensions = [".py", ".rs", ".ts", ".tsx", ".js", ".jsx", ".go", ".java", ".rb", ".sh", ".sql", ".toml", ".yaml", ".yml", ".md"]

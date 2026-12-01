@@ -132,7 +132,7 @@ from vogt.application.models import (
     WhyParams,
     WhyResult,
 )
-from vogt.application.services import _resolve
+from vogt.application.services import _resolve, pool_routing
 from vogt.application.services._brief import (
     AUTOPILOT,
     ComposedBrief,
@@ -296,7 +296,32 @@ def start_session(ctx: AppContext, params: StartSessionParams) -> SessionResult:
             "checkout, cwd opens one that already exists"
         )
         raise InvalidRequest(msg)
+    original_params = params
     params, overrides, read_only = _resolve_purpose(ctx, params)
+    selected_pool = pool_routing.route_session_start(
+        ctx, engine, original_params, params.purpose
+    )
+    if selected_pool is not None:
+        params = pool_routing.apply_selected_pool(
+            params,
+            selected_pool,
+            caller_set_account=original_params.account is not None,
+            caller_set_effort="effort" in overrides,
+        )
+        if params.purpose is not None and "budget" not in overrides:
+            with ctx.declared.read() as view:
+                profile = dispatch_settings(view).profiles[params.purpose]
+            turns = profile.turns_for(params.model)
+            params = params.model_copy(
+                update={
+                    "budget": SessionBudgetParams(
+                        turns=turns,
+                        wall_clock_minutes=profile.budget_wall_clock_minutes,
+                    )
+                    if turns or profile.budget_wall_clock_minutes
+                    else None
+                }
+            )
     worktree_from_profile = params.purpose is not None and "worktree" not in overrides
     if params.cwd and params.worktree:
         params = params.model_copy(update={"worktree": None})
@@ -530,6 +555,16 @@ def start_session(ctx: AppContext, params: StartSessionParams) -> SessionResult:
                 # How long the engine took to start it (WI-927); the launch
                 # inside it is timed by the engine's own launch report.
                 "engine_spawn_ms": engine_spawn_ms,
+                **(
+                    {
+                        "pool": selected_pool.pool,
+                        "pool_decision": pool_routing.selected_pool_audit(
+                            selected_pool
+                        ),
+                    }
+                    if selected_pool is not None
+                    else {}
+                ),
             },
         )
 
@@ -4856,12 +4891,30 @@ def _resolve_purpose(
     with ctx.declared.read() as view:
         profile = dispatch_settings(view).profiles[params.purpose]
     given = params.model_fields_set
+    effective_template = params.template if "template" in given else profile.template
+    target_tag = _resolved_template_tag(effective_template)
+    profile_tag = _resolved_template_tag(profile.template)
+    # WI-5050: when the caller overrides `template` to a different agent (e.g.
+    # `template="agy"` with `purpose="implement"`), do not inject an
+    # incompatible Claude model alias from the profile; use a per-template
+    # default if configured, otherwise leave the agent's own default.
+    resolved_model: str | None
+    if "model" in given:
+        resolved_model = params.model
+    elif target_tag == profile_tag:
+        resolved_model = profile.model
+    else:
+        resolved_model = profile.models_by_template.get(effective_template or "") or (
+            profile.models_by_template.get(target_tag)
+            if target_tag is not None
+            else None
+        )
     # Sized by the model the start will run, the caller's or the profile's.
-    turns = profile.turns_for(params.model if "model" in given else profile.model)
+    turns = profile.turns_for(resolved_model)
     supplied: dict[str, object] = {
         "template": profile.template,
-        "model": profile.model,
-        "effort": profile.effort,
+        "model": resolved_model,
+        "effort": None if target_tag == "opencode" else profile.effort,
         "budget": SessionBudgetParams(
             turns=turns,
             wall_clock_minutes=profile.budget_wall_clock_minutes,
