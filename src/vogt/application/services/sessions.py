@@ -750,6 +750,17 @@ def set_pod_placement_policy(
             "no session engine is configured (VOGT_ENGINE_URL is unset)"
         )
     policy = ctx.engine.set_pod_placement_policy(params.policy, person=True)
+    # After the engine accepted it: the policy lives in the engine, so the
+    # audit row records what was set (its keys, never the values) and why.
+    audited_action(
+        ctx,
+        operation="pod_placement.set",
+        reason=params.reason,
+        entity_kind="pod_placement",
+        entity_id="policy",
+        outcome={"keys": sorted(params.policy)},
+        event_kind="pod_placement.policy",
+    )
     return PodPlacementPolicyResult(policy=policy)
 
 
