@@ -76,4 +76,42 @@ describe("TerminalSizeTracker (WI-1089)", () => {
     expect(t.fit(PHONE)).toBe(false);
     expect(t.fit({ cols: 66, rows: 24 })).toBe(true);
   });
+
+  it("keeps ownership across a multi-frame mobile keyboard resize burst (WI-5066)", () => {
+    const phone = new TerminalSizeTracker();
+    phone.fit(PHONE);
+    phone.announce(PHONE, true);
+
+    // Simulate a 12-frame soft-keyboard animation shrinking rows 40 -> 28.
+    const frames: { cols: number; rows: number }[] = [];
+    for (let rows = 39; rows >= 28; rows -= 1) {
+      const next = { cols: 66, rows };
+      frames.push(next);
+      phone.fit(next);
+      expect(phone.request()).toEqual(next);
+    }
+
+    // Late echoes of the earliest frames must still be recognized as ours,
+    // never flipping ownership or flashing "Fit to this screen".
+    for (const echoed of frames) {
+      phone.announce(echoed, false);
+      expect(phone.owner).toBe(true);
+      expect(phone.foreign()).toBeNull();
+    }
+    expect(phone.target()).toEqual({ cols: 66, rows: 28 });
+  });
+
+  it("deduplicates identical in-flight requests and allows re-sending after clearPending (WI-5066)", () => {
+    const phone = new TerminalSizeTracker();
+    phone.fit(PHONE);
+    phone.announce(DESK, true);
+
+    expect(phone.request()).toEqual(PHONE);
+    // Already in flight: repeated refits before the echo do not spam resize frames.
+    expect(phone.request()).toBeNull();
+
+    // After a socket reconnect, clearPending allows sending the fitted size again.
+    phone.clearPending();
+    expect(phone.request()).toEqual(PHONE);
+  });
 });

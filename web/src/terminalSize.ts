@@ -21,8 +21,26 @@ export interface TermSize {
   rows: number;
 }
 
-/** Requests remembered as ours, so a late echo of one is not read as a takeover. */
-const PENDING_REQUESTS = 4;
+/**
+ * Requests remembered as ours, so a late echo of one is not read as a takeover.
+ * Sized for a full mobile soft-keyboard animation (~15-30 frames) without
+ * evicting the earliest in-flight size before its echo returns (WI-5066).
+ */
+const PENDING_REQUESTS = 32;
+
+/**
+ * Delay before sending a fitted size from a layout/viewport resize, so a
+ * multi-frame soft-keyboard animation sends one settled resize instead of a
+ * burst of intermediate SIGWINCHes (WI-5066).
+ */
+export const RESIZE_SEND_DEBOUNCE_MS = 120;
+
+/**
+ * Delay before showing the "Fit to this screen" chip after a foreign size is
+ * announced, suppressing transient flashes during resize/keyboard settle
+ * (WI-5066).
+ */
+export const FOREIGN_SIZE_DEBOUNCE_MS = 350;
 
 export const sameSize = (a: TermSize | null, b: TermSize | null): boolean =>
   a !== null && b !== null && a.cols === b.cols && a.rows === b.rows;
@@ -59,16 +77,23 @@ export class TerminalSizeTracker {
 
   /**
    * The size to ask the PTY for now, or null when this pane does not own the
-   * size or already has what it fits.
+   * size, already has what it fits, or already has that exact size in flight.
    */
   request(): TermSize | null {
     if (!this.owner || this.fitted === null) return null;
     if (sameSize(this.pty, this.fitted)) return null;
     const size = this.fitted;
+    const last = this.requested[this.requested.length - 1] ?? null;
+    if (sameSize(last, size)) return null;
     if (!this.requested.some((r) => sameSize(r, size))) {
       this.requested = [...this.requested, size].slice(-PENDING_REQUESTS);
     }
     return size;
+  }
+
+  /** Drop in-flight requests when a fresh socket opens so it can send again. */
+  clearPending(): void {
+    this.requested = [];
   }
 
   /**
