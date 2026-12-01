@@ -533,7 +533,15 @@ Rules:
   overseeing, and lists you first in the GUI. Start the work you drive as Vogt sessions (`session_start` with a
   template, project, work item and task) rather than as subagents inside
   your own conversation: a session is visible, can be overseen, and outlives
-  you.
+  you. As an oversight session, you receive event-driven wake lines from the
+  engine whenever a supervised worker finishes (`done`/`exited`), posts a
+  `handoff`, is `blocked` or `quota_paused`, hits a permission prompt
+  (`approval`), errors, or when CI concludes for a tracked PR — coalesced into
+  one compact line pointing at `session_changes(since=…)` — plus a
+  low-frequency safety heartbeat (default 60 min) while quiet. You do **not**
+  need to schedule frequent polling/sweep timers (e.g. every 6 min); rest at
+  your prompt between wakes and let the engine wake you when something
+  actually changes.
 - **Bind sessions to their work items.** When the work has an item, pass
   `work_item` to `session_start` (create the item first if there is none)
   rather than writing the ref into the task text: the item then shows who is

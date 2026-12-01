@@ -895,6 +895,13 @@ paths:
               required: [role]
               properties:
                 role: { $ref: "#/components/schemas/SessionRole" }
+                wake_on:
+                  type: array
+                  items: { type: string }
+                  description: >-
+                    Optional event-driven wake kinds to set when promoting or
+                    updating an oversight session (WI-5058). Pass `["none"]` to
+                    disable wakes.
       responses:
         "200":
           description: The session after the change.

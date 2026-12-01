@@ -1287,6 +1287,15 @@ pub fn spawn_economics_tailer(state: Arc<AppState>, home: PathBuf, tick: Duratio
                     watch.offset = tail.offset;
                 }
                 session.store_economics_tail(tail, snapshot.clone());
+                if session.role() == vogt_engine_contract::SessionRole::Oversight {
+                    if let Some(ref snap) = snapshot {
+                        state.oversight_telemetry.record_oversight_turns(
+                            &session,
+                            snap.turns,
+                            Instant::now(),
+                        );
+                    }
+                }
                 // The hibernation record is what a later removal counts, so it
                 // has to carry the snapshot the session ends with.
                 if let Some(json) = json.clone() {
@@ -1298,6 +1307,9 @@ pub fn spawn_economics_tailer(state: Arc<AppState>, home: PathBuf, tick: Duratio
                     }
                 }
             }
+            state
+                .oversight_telemetry
+                .refresh_gauges(&state.sessions, Instant::now());
         }
     });
 }

@@ -214,6 +214,10 @@ async fn tend_quota_pause(session: &Arc<Session>, bus: &crate::events::EventBus)
         }
     }
     session.set_quota_pause(None);
+    bus.publish(ServerEvent::SessionQuotaPaused {
+        id: session.id,
+        pause: None,
+    });
     if session
         .blocked()
         .is_some_and(|b| b.reason.contains("quota paused"))
@@ -498,6 +502,10 @@ pub async fn run_once(registry: &SessionRegistry, bus: &crate::events::EventBus,
                 // Autopilot stays on: the session resumes by itself. The one
                 // notice goes out on the transition only.
                 if session.set_quota_pause(Some(pause.clone())) {
+                    bus.publish(ServerEvent::SessionQuotaPaused {
+                        id: session.id,
+                        pause: Some(pause.clone()),
+                    });
                     if let Err(e) = session.set_blocked(Some(quota_report(&pause)), bus) {
                         tracing::warn!(
                             session = %session.id,

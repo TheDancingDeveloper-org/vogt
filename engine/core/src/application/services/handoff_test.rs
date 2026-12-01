@@ -493,3 +493,70 @@ fn from_handoff_refuses_an_item_with_no_handoff() {
     );
     assert!(script.seen.lock().unwrap().is_empty());
 }
+
+#[test]
+fn handoff_comment_event_summary_names_kind_and_session() {
+    let built = built();
+    let reference = item(&built, "WI-1", "Handoff event", "");
+    let Built::StepSequential(ctx) = &built else {
+        unreachable!("opened() builds a step clock");
+    };
+    {
+        let mut txn = ctx.declared.write().unwrap();
+        let actor = crate::core::Actor {
+            id: "act_h1".to_string(),
+            kind: crate::core::ActorKind::Agent,
+            display_name: "Worker h1".to_string(),
+            identity_ref: "agent:session:ses_h1".to_string(),
+            disabled: false,
+            created_at: moment(),
+        };
+        txn.insert_actor(&actor).unwrap();
+        txn.insert_session(&crate::core::CodingSession {
+            id: "ses_h1".to_string(),
+            engine_session_id: "11111111-1111-1111-1111-111111111111".to_string(),
+            project_id: "prj_vogt".to_string(),
+            work_item_id: Some("wrk_WI-1".to_string()),
+            actor_id: actor.id,
+            cwd: "/tmp/vogt".to_string(),
+            template: Some("claude".to_string()),
+            model: None,
+            effort: None,
+            reason: WHY.to_string(),
+            purpose: Some("implement".to_string()),
+            started_by_session: None,
+            started_by_kind: None,
+            started_at: moment(),
+            stopped_at: None,
+        })
+        .unwrap();
+        txn.commit().unwrap();
+    }
+    let noted = note(&built, &reference, "plain note");
+    let handed = handoff(
+        &built,
+        &reference,
+        "done",
+        fields(json!({"session": "ses_h1"})),
+    );
+    let note_id = noted["comment"]["id"].as_str().unwrap();
+    let handoff_id = handed["comment"]["id"].as_str().unwrap();
+    let view = ctx.declared.read().unwrap();
+    let events = view.list_events(0, 50, None).unwrap();
+    let note_ev = events.iter().find(|e| e.entity_id == note_id).unwrap();
+    assert_eq!(
+        note_ev.summary,
+        json!({"ref": "WI-1", "comment_id": note_id})
+    );
+    let handoff_ev = events.iter().find(|e| e.entity_id == handoff_id).unwrap();
+    assert_eq!(
+        handoff_ev.summary,
+        json!({
+            "ref": "WI-1",
+            "comment_id": handoff_id,
+            "kind": "handoff",
+            "session": "ses_h1",
+            "engine_session_id": "11111111-1111-1111-1111-111111111111",
+        })
+    );
+}
