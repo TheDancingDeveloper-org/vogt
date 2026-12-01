@@ -223,9 +223,27 @@ profile for that purpose fills `template`, `model`, `effort`, `budget`,
 | `investigate`, `design` | claude | opus | low | 60 turns | autopilot |
 
 A field you pass yourself wins, and the `session.started` event lists it
-under `overrides`. A profile never sets `role` or `permission_mode`: it is
-applied after the checks that stop an agent starting an overseer or granting
-`bypass`. `worktree` is recorded but not yet acted on (WI-1298).
+under `overrides`. When you override `template` to a different agent than the
+profile's default (for example `template: "agy"` with `purpose: "implement"`,
+WI-5050), Vogt uses `models_by_template` if configured and otherwise leaves
+`model` unset rather than injecting an incompatible Claude alias. A profile
+never sets `role` or `permission_mode`: it is applied after the checks that
+stop an agent starting an overseer or granting `bypass`.
+
+**Budget-aware provider pools (WI-5061).** When deployment config declares
+`provider_pools` (each with `provider`, optional `account`, `models`/`tiers`,
+`limit_5h_tokens`/`limit_7d_tokens`, `max_concurrent` WIP limit, `purposes`
+and `priority`), `session_start` without an explicit `template` + `model`
+pair selects a pool with headroom from telemetry (`usage_accounts` transcripts
+and live engine sessions): `mechanical` routes to the small tier, `implement`
+to mid tier, `review` to a different provider/model family than the work
+item's author session, and `role: "oversight"` to an eligible `oversight`
+pool. Pools with active `quota_paused` sessions, reached 5h/7d limits, or full
+`max_concurrent` slots are skipped; when none have headroom, `session_start`
+refuses with a clear reason naming every pool. Pool choices are audited under
+`pool` and `pool_decision` on `session.started`, and the scheduled
+`quota_failover` pass moves `quota_paused` work-item sessions onto another
+pool with headroom (auditing `session.quota_failover`).
 
 The table is the deployment's, not yours. A person overrides fields with
 `preference_set` on `dispatch.profiles` (for example

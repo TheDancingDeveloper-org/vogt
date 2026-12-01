@@ -1507,6 +1507,8 @@ pub struct EngineSession {
     pub account: Option<String>,
     /// The non-default pod placement it was started with (WI-5002).
     pub pod_placement: Option<vogt_engine_contract::EffectivePodPlacement>,
+    /// Active provider quota pause when the engine detected a quota wall (WI-5057).
+    pub quota_paused: Option<vogt_engine_contract::QuotaPause>,
     /// When an autopilot session declared itself done this turn.
     pub done_at: Option<String>,
     /// The engine tailer's own economics reading, when it sent an object.
