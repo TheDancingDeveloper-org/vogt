@@ -115,7 +115,14 @@ public class MainActivity extends BridgeActivity {
             Insets bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
             );
-            publishInsetCssVars(webView, bars);
+            // When the IME is visible, adjustResize places the WebView above the
+            // keyboard rather than behind the bottom system bar; publishing the
+            // bottom bar inset would leave a dead band above the keyboard.
+            boolean imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime());
+            Insets effective = imeVisible
+                ? Insets.of(bars.left, bars.top, bars.right, 0)
+                : bars;
+            publishInsetCssVars(webView, effective);
             return insets;
         });
         ViewCompat.requestApplyInsets(webView);
