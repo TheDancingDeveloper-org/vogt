@@ -12,6 +12,7 @@
 // inverse proportion and cancels out; a keyboard shrinks the product.
 
 export interface VisualViewportLike {
+  width?: number;
   height: number;
   scale: number;
 }
@@ -24,6 +25,33 @@ export function keyboardInsetFor(
   if (!viewport) return 0;
   const scale = viewport.scale > 0 ? viewport.scale : 1;
   return Math.max(0, Math.round(innerHeight - viewport.height * scale));
+}
+
+/**
+ * Apply visual-viewport CSS variables and `data-keyboard-open` to the root
+ * element. `html[data-keyboard-open="true"] body` drops bottom safe-area
+ * padding while the soft keyboard covers the bottom edge of the screen
+ * (WI-5067).
+ */
+export function applyVisualViewportInsets(
+  root: HTMLElement,
+  innerWidth: number,
+  innerHeight: number,
+  viewport: VisualViewportLike | null | undefined,
+): number {
+  const width = viewport?.width ?? innerWidth;
+  const height = viewport?.height ?? innerHeight;
+  const keyboardInset = keyboardInsetFor(innerHeight, viewport);
+
+  root.style.setProperty("--app-width", `${width}px`);
+  root.style.setProperty("--app-height", `${height}px`);
+  root.style.setProperty("--keyboard-inset", `${keyboardInset}px`);
+  if (keyboardInset > 0) {
+    root.dataset.keyboardOpen = "true";
+  } else {
+    delete root.dataset.keyboardOpen;
+  }
+  return height;
 }
 
 /**

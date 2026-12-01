@@ -407,6 +407,13 @@ body {
   overscroll-behavior: none;
 }
 
+/* While the soft keyboard is up it covers the bottom edge of the screen, so
+   reserving bottom safe-area padding on `body` would leave a dead band above
+   the keyboard. */
+html[data-keyboard-open="true"] body {
+  padding-bottom: 0;
+}
+
 #root {
   width: 100%;
   height: 100%;
@@ -12082,7 +12089,11 @@ a.vogt-projects-tag:hover {
   .terminal-mobile-slide { position: absolute; inset: 0; display: flex; min-width: 0; min-height: 0; background: var(--term-bg); transition: transform 280ms cubic-bezier(.22, .61, .36, 1); will-change: transform; }
   .terminal-mobile-stage.dragging .terminal-mobile-slide { transition: none; }
   .terminal-mobile-slide-destination { pointer-events: none; }
-  .terminal-mobile-input-dock { position: relative; z-index: 4; display: flex; flex: 0 0 auto; flex-direction: column; margin-bottom: var(--keyboard-inset); padding-bottom: var(--safe-bottom); background: var(--bg-elev); }
+  /* Normal-flow flex child inside `html { height: var(--app-height) }` and
+     `body { padding-bottom: max(var(--safe-bottom), 0px) }`: do not add
+     `--keyboard-inset` or `--safe-bottom` here or both are double-counted
+     above the Android keyboard (WI-5067). */
+  .terminal-mobile-input-dock { position: relative; z-index: 4; display: flex; flex: 0 0 auto; flex-direction: column; background: var(--bg-elev); }
   .terminal-composer { position: relative; display: flex; flex-wrap: nowrap; gap: 8px; padding: 6px 8px; }
   .terminal-composer textarea { min-height: 44px; max-height: 92px; padding: 10px 12px; border-radius: 12px; resize: none; }
   .terminal-composer .terminal-composer-line,
@@ -12136,7 +12147,7 @@ a.vogt-projects-tag:hover {
   .assistant-pending-actions .assistant-approve { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
   .assistant-countdown { flex: 1 0 100%; }
   .assistant-pending-audit { margin: 0; color: var(--activity-idle); font-size: 11px; }
-  .assistant-form { flex-wrap: nowrap; gap: 8px; padding: 10px 12px calc(10px + var(--safe-bottom)); border-top: 1px solid var(--bg-tab); }
+  .assistant-form { flex-wrap: nowrap; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--bg-tab); }
   .assistant-input { min-height: 44px; padding: 11px 16px; border-radius: 22px; font-size: 16px; resize: none; }
   .assistant-form button { display: grid; place-items: center; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; }
   .assistant-form button[type="submit"] { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }

@@ -4,7 +4,10 @@ import { APP_ROUTES } from "./routes";
 import "./styles.css";
 import { initializeRuntimeTransport } from "./runtimeTransport";
 import { dialogIsOpen } from "./Dialog";
-import { keyboardInsetFor, viewportScrollChangesRows } from "./viewportInsets";
+import {
+  applyVisualViewportInsets,
+  viewportScrollChangesRows,
+} from "./viewportInsets";
 import { readTerminalFontSize } from "./terminalFont";
 import { installNativeBackButton } from "./nativeBack";
 
@@ -27,19 +30,11 @@ const [
 function installVisualViewportSizing() {
   let appliedHeight: number | null = null;
   const apply = () => {
-    const viewport = window.visualViewport;
-    const width = viewport?.width ?? window.innerWidth;
-    const height = viewport?.height ?? window.innerHeight;
-    appliedHeight = height;
-    // Scale-aware: a pinch-zoomed viewport is a crop, not a keyboard
-    // (viewportInsets.ts).
-    const keyboardInset = keyboardInsetFor(window.innerHeight, viewport);
-
-    document.documentElement.style.setProperty("--app-width", `${width}px`);
-    document.documentElement.style.setProperty("--app-height", `${height}px`);
-    document.documentElement.style.setProperty(
-      "--keyboard-inset",
-      `${keyboardInset}px`,
+    appliedHeight = applyVisualViewportInsets(
+      document.documentElement,
+      window.innerWidth,
+      window.innerHeight,
+      window.visualViewport,
     );
     window.dispatchEvent(new CustomEvent("vogt:viewport-resize"));
   };

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { keyboardInsetFor, viewportScrollChangesRows } from "../viewportInsets";
+import {
+  applyVisualViewportInsets,
+  keyboardInsetFor,
+  viewportScrollChangesRows,
+} from "../viewportInsets";
 
 // The phone's bottom bar and the terminal dock sit on `--keyboard-inset`.
 // A reader who pinch-zooms must not get a phantom keyboard (WI-79).
@@ -36,5 +40,51 @@ describe("viewportScrollChangesRows", () => {
   it("refits once the height moves by a row", () => {
     expect(viewportScrollChangesRows(800, 787, 13)).toBe(true);
     expect(viewportScrollChangesRows(440, 800, 13)).toBe(true);
+  });
+});
+
+describe("applyVisualViewportInsets (WI-5067)", () => {
+  it("marks data-keyboard-open when the soft keyboard shrinks the visual viewport", () => {
+    const root = document.createElement("html");
+    const height = applyVisualViewportInsets(root, 412, 915, {
+      width: 412,
+      height: 555,
+      scale: 1,
+    });
+    expect(height).toBe(555);
+    expect(root.style.getPropertyValue("--app-width")).toBe("412px");
+    expect(root.style.getPropertyValue("--app-height")).toBe("555px");
+    expect(root.style.getPropertyValue("--keyboard-inset")).toBe("360px");
+    expect(root.dataset.keyboardOpen).toBe("true");
+  });
+
+  it("clears data-keyboard-open when the keyboard closes so safe-area padding is preserved", () => {
+    const root = document.createElement("html");
+    applyVisualViewportInsets(root, 412, 915, {
+      width: 412,
+      height: 555,
+      scale: 1,
+    });
+    expect(root.dataset.keyboardOpen).toBe("true");
+
+    applyVisualViewportInsets(root, 412, 915, {
+      width: 412,
+      height: 915,
+      scale: 1,
+    });
+    expect(root.style.getPropertyValue("--app-height")).toBe("915px");
+    expect(root.style.getPropertyValue("--keyboard-inset")).toBe("0px");
+    expect(root.dataset.keyboardOpen).toBeUndefined();
+  });
+
+  it("does not mark data-keyboard-open on pinch-zoom without a keyboard", () => {
+    const root = document.createElement("html");
+    applyVisualViewportInsets(root, 412, 915, {
+      width: 317,
+      height: 704,
+      scale: 1.3,
+    });
+    expect(root.style.getPropertyValue("--keyboard-inset")).toBe("0px");
+    expect(root.dataset.keyboardOpen).toBeUndefined();
   });
 });
