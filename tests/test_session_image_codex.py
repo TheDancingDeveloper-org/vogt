@@ -90,6 +90,7 @@ def test_session_image_installs_pinned_go_toolchain_and_safe_defaults() -> None:
     for expected in (
         "GOPATH=/cache/go",
         "GOMODCACHE=/cache/go/pkg/mod",
+        "GOTMPDIR=/cache/go/tmp",
         "GOCACHE=/cache/go-build",
         "GOLANGCI_LINT_CACHE=/cache/golangci-lint",
         "GOTOOLCHAIN=local",

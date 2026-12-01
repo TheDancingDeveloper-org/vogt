@@ -211,7 +211,9 @@ sha256s recorded beside it, unpacked to `/usr/local/go` and linked as
 for a newer toolchain fails by name rather than fetching one. `engine/Dockerfile.pod`
 also installs a pinned, sha256-verified `golangci-lint` binary into
 `/usr/local/bin/golangci-lint`, points `GOPATH`, `GOMODCACHE`, `GOCACHE` and
-`GOLANGCI_LINT_CACHE` at the per-pod `/cache` volume, and sets `GOMAXPROCS=2`
+`GOLANGCI_LINT_CACHE` at the per-pod `/cache` volume, and sets `GOTMPDIR=/cache/go/tmp`
+because `/tmp` is mounted `noexec` in a session pod, so `go test` could not exec its
+test binary there (WI-5046 follow-up); `GOTMPDIR` must stay on an exec-capable mount. It also sets `GOMAXPROCS=2`
 as a safe baseline for 6 GiB pods. The engine's pod builder further derives
 `GOMAXPROCS` (1 per 3 GiB, capped at the CPU limit) and `GOMEMLIMIT` (60% of
 the pod memory limit split across `GOMAXPROCS`; on a 6 GiB pod `GOMAXPROCS=2`
