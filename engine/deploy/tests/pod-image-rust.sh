@@ -72,6 +72,10 @@ esac
 gh --version
 g version
 g grep --help >/dev/null
+test -x /usr/local/bin/vogt-git-askpass
+test -x /usr/local/bin/git-forgejo
+[ "$(GH_TOKEN=dummy /usr/local/bin/vogt-git-askpass "Password for 'https://x-access-token@github.com': ")" = dummy ]
+[ "$(GITEA_HOST=https://repo.indexarr.net FORGEJO_TOKEN=dummy /usr/local/bin/vogt-git-askpass "Password for 'https://git@repo.indexarr.net': ")" = dummy ]
 
 work=/tmp/scratch
 mkdir -p "$work/src"

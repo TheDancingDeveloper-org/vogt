@@ -23,7 +23,8 @@ chmod +x "$testdir/bin/vogt-agent-auth"
 export CALLS="$testdir/calls"
 : >"$CALLS"
 export PATH="$testdir/bin:$PATH"
-unset GH_TOKEN GIT_AUTH_TOKEN ENGINE_WORKTREE_FETCH_TOKEN VOGT_ENGINE_BROKER_URL
+unset GH_TOKEN GIT_AUTH_TOKEN FORGEJO_TOKEN FORGEJO_URL GITEA_HOST \
+  ENGINE_WORKTREE_FETCH_TOKEN VOGT_ENGINE_BROKER_URL VOGT_ENGINE_URL
 
 pw="Password for 'https://x-access-token@github.com': "
 
@@ -52,8 +53,36 @@ grep -qx forge.example.com "$CALLS" || fail "host not passed to the helper"
 # 5. no broker URL: today's behaviour, exit 1 without asking.
 : >"$CALLS"
 rc=0
-(unset VOGT_ENGINE_BROKER_URL; "$askpass" "$pw" >/dev/null 2>&1) || rc=$?
+(unset VOGT_ENGINE_BROKER_URL VOGT_ENGINE_URL; "$askpass" "$pw" >/dev/null 2>&1) || rc=$?
 [[ "$rc" == 1 ]] || fail "no-broker case rc=$rc"
-[[ ! -s "$CALLS" ]] || fail "broker asked with no VOGT_ENGINE_BROKER_URL"
+[[ ! -s "$CALLS" ]] || fail "broker asked with no broker URL"
+
+# 6. WI-5052: session pods set VOGT_ENGINE_URL instead of VOGT_ENGINE_BROKER_URL.
+: >"$CALLS"
+out="$(unset VOGT_ENGINE_BROKER_URL; VOGT_ENGINE_URL=http://127.0.0.1:1 "$askpass" "$pw")"
+[[ "$out" == brokered-value ]] || fail "pod VOGT_ENGINE_URL broker case printed '$out'"
+
+# 7. WI-5052: Forgejo host matched by FORGEJO_URL (falling back to GITEA_HOST)
+# receives FORGEJO_TOKEN when GIT_AUTH_TOKEN is unset; GIT_AUTH_TOKEN still wins
+# when both are present, and lookalike/unrelated hosts never receive FORGEJO_TOKEN.
+: >"$CALLS"
+out="$(FORGEJO_URL=https://repo.indexarr.net FORGEJO_TOKEN=fj-tok "$askpass" "Username for 'https://repo.indexarr.net': ")"
+[[ "$out" == git ]] || fail "forgejo username printed '$out'"
+out="$(FORGEJO_URL=https://repo.indexarr.net FORGEJO_TOKEN=fj-tok "$askpass" "Password for 'https://git@repo.indexarr.net': ")"
+[[ "$out" == fj-tok ]] || fail "FORGEJO_URL token printed '$out'"
+out="$(GITEA_HOST=https://REPO.INDEXARR.NET:443/org FORGEJO_TOKEN=fj-tok "$askpass" "Password for 'https://repo.indexarr.net': ")"
+[[ "$out" == fj-tok ]] || fail "GITEA_HOST fallback token printed '$out'"
+out="$(GITEA_HOST=https://repo.indexarr.net GIT_AUTH_TOKEN=git-http-tok FORGEJO_TOKEN=fj-tok "$askpass" "Password for 'https://repo.indexarr.net': ")"
+[[ "$out" == git-http-tok ]] || fail "GIT_AUTH_TOKEN must take precedence over FORGEJO_TOKEN, got '$out'"
+[[ ! -s "$CALLS" ]] || fail "broker asked although Forgejo/git token was in env"
+
+for bad_host in repo.indexarr.net.evil.com notrepo.indexarr.net other.example; do
+  rc=0
+  out="$(unset VOGT_ENGINE_BROKER_URL VOGT_ENGINE_URL; GITEA_HOST=https://repo.indexarr.net FORGEJO_TOKEN=fj-tok "$askpass" "Password for 'https://${bad_host}': " 2>&1)" || rc=$?
+  [[ "$rc" == 1 && -z "$out" ]] || fail "FORGEJO_TOKEN leaked to ${bad_host}: rc=$rc out='$out'"
+done
+rc=0
+out="$(unset VOGT_ENGINE_BROKER_URL VOGT_ENGINE_URL; FORGEJO_URL=https://github.com FORGEJO_TOKEN=fj-tok "$askpass" "$pw" 2>&1)" || rc=$?
+[[ "$rc" == 1 && -z "$out" ]] || fail "FORGEJO_TOKEN leaked to github.com: rc=$rc out='$out'"
 
 echo "git-askpass: ok"
