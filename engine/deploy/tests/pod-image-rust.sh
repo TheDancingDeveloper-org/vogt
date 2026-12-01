@@ -5,7 +5,7 @@
 # toolchain must work without writing anywhere under /opt/rust. This runs the
 # checks that way and fails on the first one that cannot pass:
 #
-#   - cargo fmt, clippy and nextest are installed and report a version
+#   - cargo fmt, clippy, nextest and deny are installed and report a version
 #   - both baked toolchains (1.100.0, the default, and 1.94.0) carry clippy and
 #     rustfmt, and the default and `stable` resolve to 1.100.0
 #   - a scratch crate whose rust-toolchain.toml says `channel = "stable"` with
@@ -63,6 +63,7 @@ fi
 cargo fmt --version
 cargo clippy --version
 cargo nextest --version
+cargo deny --version
 
 # Both baked toolchains, with 1.100.0 as the default (engine/Dockerfile.pod).
 for v in 1.100.0 1.94.0; do
