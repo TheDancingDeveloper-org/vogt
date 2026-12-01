@@ -1960,6 +1960,7 @@ pub struct OperationalStatus {
     /// Event-driven oversight wake, mechanical rules, and oversight turns/hour
     /// telemetry (WI-5058).
     pub oversight_wake: crate::oversight_wake::OversightWakeStatus,
+    pub oversight_rotate: crate::oversight_rotate::RotationStatus,
 }
 
 #[derive(Debug, Serialize)]
@@ -2095,6 +2096,9 @@ pub async fn operational_status(
         oversight_wake: state
             .oversight_telemetry
             .status(&state.config.oversight_wake, &state.sessions),
+        oversight_rotate: state
+            .oversight_rotate
+            .status(&state.config.oversight_rotate),
     }))
 }
 

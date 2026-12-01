@@ -1123,6 +1123,23 @@ than these routes.
   `GET /api/status` reports `oversight_wake` (active config, wake and rule
   action counters, and per-oversight-session `turns_total`, `turns_last_hour`,
   and `turns_per_hour`).
+- **Stateless oversight rotation** (WI-5060):
+  - `ENGINE_OVERSIGHT_ROTATE_CONTEXT_TOKENS` (default `0`, disabled) sets a
+    context-token threshold at which the engine automatically rotates a live
+    `role=oversight` session once it rests at its prompt (not blocked on a
+    person). `ENGINE_OVERSIGHT_ROTATE_MIN_INTERVAL` (default `300s`) sets the
+    per-lineage cooldown between rotations.
+  - On rotation, the engine writes a handoff under
+    `state_dir/oversight-handoffs/<id>.md` (and posts a `work_comment`
+    `kind=handoff` if the oversight session is bound to a work item), builds a
+    compact current-state brief from Vogt records (persisted charters /
+    standing rules, pending and recent answered operator decisions, open
+    tracked work items, live sessions, and latest handoffs), starts a
+    successor session with `role=oversight` and the predecessor's `keep_awake`
+    and `wake_on` settings, and retires the old session (unpinning
+    `keep_awake` and hibernating it with `successor_session_id`).
+  - `GET /api/status` reports `oversight_rotate` (`context_tokens_threshold`,
+    `min_interval_secs`, `rotations_total`, `rotations_failed`).
 - `SessionSpec.worktree` `{"branch": "...", "base_ref": "..."}` (WI-1298),
   sent by vogt-core when `session.start` is called with `worktree: true`.
   The engine creates a git worktree of `cwd` as a sibling directory named

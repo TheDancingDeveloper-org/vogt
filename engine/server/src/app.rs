@@ -113,6 +113,7 @@ pub struct AppState {
     /// Event-driven oversight wake counters and rolling turns/hour telemetry
     /// (WI-5058).
     pub oversight_telemetry: Arc<crate::oversight_wake::OversightTelemetry>,
+    pub oversight_rotate: Arc<crate::oversight_rotate::RotationTracker>,
 }
 
 async fn build_state(cfg: Config) -> Arc<AppState> {
@@ -290,6 +291,7 @@ async fn build_state(cfg: Config) -> Arc<AppState> {
         )),
         boot_tasks: Default::default(),
         oversight_telemetry: Arc::new(crate::oversight_wake::OversightTelemetry::default()),
+        oversight_rotate: Arc::new(crate::oversight_rotate::RotationTracker::new()),
     })
 }
 
