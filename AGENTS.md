@@ -25,10 +25,14 @@ run a PTY beside the engine. A pod has its own graft clone, not the engine's
 shared workspace. Read the pod sections in `docs/ENGINE.md` before relying
 on host paths. Deliver through graft on this line (see the landing bullet
 below and `docs/CONTRIBUTING.md`).
-Before `g land`, run `scripts/pre-land-check.sh`; add `--rust` when the change
-touches `engine/`. It runs the rust-2 CI gates a local test loop misses
-(`cargo deny`, the disposition ledger, engine/MCP parity, ruff, mypy and the
-parity goldens) and stops at the first failure with one line.
+Before `g land`, workers in pods run `scripts/pre-land-check.sh --targeted`,
+which inspects changed paths and runs only the lint, typecheck, and
+touched-package/test gates for those surfaces without exhausting pod memory.
+CI owns the full workspace suites and cross-implementation parity matrix on the
+batch PR. For a full local pre-land sweep outside a memory-constrained pod, run
+`scripts/pre-land-check.sh` (or `--rust` when touching `engine/`), which runs
+`cargo deny`, the disposition ledger, engine/MCP parity, ruff, mypy and the
+parity goldens and stops at the first failure with one line.
 
 - This file applies repository-wide. Before changing `engine/`, `web/`, or
   `mobile/`, also read `engine/AGENTS.md`; its more specific rules supplement

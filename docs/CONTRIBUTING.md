@@ -101,6 +101,18 @@ scripts/check.sh                    # python + engine + web
 scripts/check.sh python web engine  # one or more named halves
 ```
 
+Workers running in 6 GiB pods use the targeted verification tier instead of the
+full suite:
+
+```console
+scripts/pre-land-check.sh --targeted
+```
+
+`--targeted` keys off changed paths (from graft, git, or
+`PRE_LAND_CHANGED_FILES`) and runs only the lint, typecheck, and
+touched-package/test gates for the affected surfaces. CI owns the full
+workspace suites and cross-implementation parity matrix on the batch PR.
+
 | Half | What it runs |
 | --- | --- |
 | `python` | `ruff check .`, `ruff format --check .`, `mypy` (strict), `vogt-core check-docs`, `pytest` |

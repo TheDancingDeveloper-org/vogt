@@ -8,8 +8,14 @@
 # failure with one line and a log path.
 #
 #     scripts/pre-land-check.sh              # quick: default, no workspace test
+#     scripts/pre-land-check.sh --targeted   # path-keyed lint/type/tests for workers
 #     scripts/pre-land-check.sh --rust       # add fmt, clippy and nextest
 #     scripts/pre-land-check.sh --self-test  # prove a failed gate exits non-zero
+#
+# `--targeted` is the worker verification tier for 6 GiB pods: it inspects the
+# changed paths (from graft, git, or PRE_LAND_CHANGED_FILES) and runs only the
+# lint, typecheck, and touched-package/test gates for those surfaces. CI owns
+# the full suite and cross-implementation parity matrix.
 #
 # The commands are copied from `.github/workflows/rust-core.yml` and
 # `.github/workflows/ci.yml`; keep them in step by hand. The parity gate runs
@@ -25,9 +31,10 @@
 #   CARGO_BUILD_JOBS           cargo parallelism (default 4)
 #   PRE_LAND_NICE              nice level for every gate (default 10)
 #   PRE_LAND_PARITY_GOLDEN     use this golden directory instead of selecting
-#   PRE_LAND_BASE              git base for --rust's changed-file scope
-#   PRE_LAND_RUST_PACKAGES     space-separated crates for --rust (when the
-#                              committed draft diff cannot be read)
+#   PRE_LAND_BASE              git base for changed-file scope
+#   PRE_LAND_CHANGED_FILES     newline-separated changed paths (overrides diff)
+#   PRE_LAND_RUST_PACKAGES     space-separated crates for --rust/--targeted
+#                              (when the committed draft diff cannot be read)
 #   PRE_LAND_FORCE_FAIL=<id>   make one gate fail (used by --self-test)
 #   PRE_LAND_FORCE_FAIL_STEP=<id>
 #                              make one command inside a gate fail (used by
@@ -45,6 +52,9 @@ while [ $# -gt 0 ]; do
     --quick)
         MODE=quick
         ;;
+    --targeted)
+        MODE=targeted
+        ;;
     --rust)
         MODE=rust
         ;;
@@ -52,11 +62,11 @@ while [ $# -gt 0 ]; do
         SELF_TEST=1
         ;;
     -h | --help)
-        sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'
         exit 0
         ;;
     *)
-        echo "pre-land: unknown argument: $1 (expected --quick, --rust or --self-test)" >&2
+        echo "pre-land: unknown argument: $1 (expected --quick, --targeted, --rust or --self-test)" >&2
         exit 64
         ;;
     esac
@@ -117,6 +127,48 @@ if [ "$SELF_TEST" -eq 1 ]; then
         exit 1
     fi
     echo "self-test: ok (forced parity-python-mcp failure exited $rc)"
+
+    # --targeted on a docs-only change skips all heavy gates and exits 0.
+    output=$(PRE_LAND_CHANGED_FILES="docs/CONTRIBUTING.md" "$0" --targeted 2>&1)
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "self-test: --targeted on docs-only change exited $rc:" >&2
+        printf '%s\n' "$output" >&2
+        exit 1
+    fi
+    if ! printf '%s\n' "$output" | grep -q 'no targeted code gates matched'; then
+        echo "self-test: --targeted on docs-only change did not report no matching gates:" >&2
+        printf '%s\n' "$output" >&2
+        exit 1
+    fi
+    echo "self-test: ok (--targeted docs-only skipped heavy gates)"
+
+    # --targeted on a Python file runs ruff-check and skips cargo-deny.
+    output=$(PRE_LAND_CHANGED_FILES="src/vogt/cli.py" PRE_LAND_FORCE_FAIL=ruff-check \
+        "$0" --targeted 2>&1)
+    rc=$?
+    if [ "$rc" -eq 0 ] || ! printf '%s\n' "$output" | grep -q 'FAIL ruff-check'; then
+        echo "self-test: --targeted on Python file did not run/fail ruff-check:" >&2
+        printf '%s\n' "$output" >&2
+        exit 1
+    fi
+    if printf '%s\n' "$output" | grep -q 'cargo-deny'; then
+        echo "self-test: --targeted on Python file unexpectedly ran cargo-deny:" >&2
+        printf '%s\n' "$output" >&2
+        exit 1
+    fi
+    echo "self-test: ok (--targeted python selected ruff-check, skipped cargo-deny)"
+
+    # --targeted on engine/Cargo.toml runs cargo-deny.
+    output=$(PRE_LAND_CHANGED_FILES="engine/Cargo.toml" PRE_LAND_FORCE_FAIL=cargo-deny \
+        "$0" --targeted 2>&1)
+    rc=$?
+    if [ "$rc" -eq 0 ] || ! printf '%s\n' "$output" | grep -q 'FAIL cargo-deny'; then
+        echo "self-test: --targeted on engine/Cargo.toml did not run/fail cargo-deny:" >&2
+        printf '%s\n' "$output" >&2
+        exit 1
+    fi
+    echo "self-test: ok (--targeted engine/Cargo.toml selected cargo-deny)"
     exit 0
 fi
 
@@ -289,20 +341,44 @@ parity_gate() {
     run_step parity-rust-contract "${NICE[@]}" uv run --no-sync python scripts/parity.py contract --impl rust || return 1
 }
 
-changed_engine_files() {
+changed_files() {
+    if [ "${PRE_LAND_CHANGED_FILES+x}" = "x" ]; then
+        printf '%s\n' "$PRE_LAND_CHANGED_FILES"
+        return 0
+    fi
     if [ -d "$ROOT/.graft" ] && command -v graft >/dev/null 2>&1; then
-        local head base
-        head=$(cd "$ROOT" && graft status --json 2>/dev/null | python3 -c \
+        local status_json head base
+        status_json=$(cd "$ROOT" && graft status --json 2>/dev/null) || return 1
+        head=$(printf '%s' "$status_json" | python3 -c \
             'import json,sys; print(json.load(sys.stdin).get("head") or "")' 2>/dev/null)
-        if [ -n "$head" ]; then
-            base=$(sed -n 's/^base = //p' "$ROOT/.graft/state" 2>/dev/null)
-            if [ -n "$base" ]; then
-                ( cd "$ROOT" && graft diff --name-only "$base" "$head" 2>/dev/null )
-                return
+        base=$(printf '%s' "$status_json" | python3 -c \
+            'import json,sys; print(json.load(sys.stdin).get("base") or "")' 2>/dev/null)
+        {
+            if [ -n "$head" ] && [ -n "$base" ]; then
+                ( cd "$ROOT" && graft diff --json "$base" "$head" 2>/dev/null ) | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+except ValueError:
+    sys.exit(0)
+for key in ("files", "changes"):
+    for item in data.get(key) or []:
+        if isinstance(item, dict) and item.get("path"):
+            print(item["path"])
+' 2>/dev/null
             fi
-        fi
-        ( cd "$ROOT" && graft diff --name-only 2>/dev/null )
-        return
+            printf '%s' "$status_json" | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+except ValueError:
+    sys.exit(0)
+for item in data.get("changes") or []:
+    if isinstance(item, dict) and item.get("path"):
+        print(item["path"])
+' 2>/dev/null
+        } | awk 'NF && !seen[$0]++'
+        return 0
     fi
     if [ -d "$ROOT/.git" ]; then
         local base="${PRE_LAND_BASE:-}"
@@ -313,10 +389,42 @@ changed_engine_files() {
         fi
         if [ -n "$base" ]; then
             git -C "$ROOT" diff --name-only "$base"
-            return
+            return 0
         fi
     fi
     return 1
+}
+
+ensure_venv() {
+    if [ ! -d "$ROOT/.venv" ]; then
+        ( cd "$ROOT" && uv sync --locked ) || return 1
+    fi
+}
+
+python_targeted_pytest_gate() {
+    cd "$ROOT" || return 1
+    ensure_venv || return 1
+    # shellcheck disable=SC2086  # space-separated test paths
+    "${NICE[@]}" uv run --no-sync pytest $TARGETED_PYTEST_FILES --no-cov -q || return 1
+}
+
+web_typecheck_gate() {
+    cd "$ROOT/web" || return 1
+    "${NICE[@]}" pnpm typecheck || return 1
+}
+
+web_targeted_test_gate() {
+    cd "$ROOT/web" || return 1
+    # shellcheck disable=SC2086  # space-separated test paths relative to web/
+    "${NICE[@]}" pnpm vitest run $TARGETED_WEB_TESTS || return 1
+}
+
+shell_syntax_gate() {
+    cd "$ROOT" || return 1
+    # shellcheck disable=SC2086  # space-separated shell scripts
+    for script in $TARGETED_SH_FILES; do
+        bash -n "$script" || return 1
+    done
 }
 
 rust_packages() {
@@ -351,7 +459,7 @@ rust_gate() {
             scope="$scope -p $package"
         done
     else
-        if ! files=$(changed_engine_files); then
+        if ! files=$(changed_files); then
             echo "cannot read the changed files (graft auth for a committed draft);" >&2
             echo "set PRE_LAND_RUST_PACKAGES or run --rust before g commit" >&2
             return 1
@@ -377,19 +485,169 @@ rust_gate() {
     "${NICE[@]}" cargo nextest run --locked $scope --no-fail-fast || return 1
 }
 
+run_targeted_gates() {
+    local files
+    if ! files=$(changed_files); then
+        echo "pre-land: cannot read changed files; set PRE_LAND_CHANGED_FILES or run --quick" >&2
+        exit 1
+    fi
+
+    local run_python=0
+    local run_engine_parity=0
+    local run_rust=0
+    local run_cargo_deny=0
+    local run_disposition=0
+    local run_rust_core_image=0
+    local run_parity=0
+    local run_web=0
+    local gates_ran=0
+    TARGETED_PYTEST_FILES=""
+    TARGETED_WEB_TESTS=""
+    TARGETED_SH_FILES=""
+
+    local file
+    while IFS= read -r file; do
+        [ -n "$file" ] || continue
+        case "$file" in
+        src/vogt/registry/*)
+            run_python=1
+            run_engine_parity=1
+            ;;
+        src/vogt/* | pyproject.toml | uv.lock | scripts/*.py)
+            run_python=1
+            ;;
+        tests/parity/*)
+            run_python=1
+            run_parity=1
+            ;;
+        tests/*)
+            run_python=1
+            run_disposition=1
+            case "$file" in
+            tests/test_engine_parity.py)
+                run_engine_parity=1
+                ;;
+            tests/test_*.py | tests/*/test_*.py)
+                if [ -f "$ROOT/$file" ]; then
+                    TARGETED_PYTEST_FILES="$TARGETED_PYTEST_FILES $file"
+                fi
+                ;;
+            esac
+            ;;
+        engine/Cargo.toml | engine/Cargo.lock | engine/deny.toml | engine/*/Cargo.toml)
+            run_rust=1
+            run_cargo_deny=1
+            ;;
+        engine/Dockerfile*)
+            run_rust_core_image=1
+            ;;
+        engine/core/*)
+            run_rust=1
+            run_disposition=1
+            ;;
+        engine/server/*)
+            run_rust=1
+            run_engine_parity=1
+            ;;
+        engine/*)
+            run_rust=1
+            ;;
+        web/*)
+            run_web=1
+            case "$file" in
+            web/*.test.ts | web/*.test.tsx | web/*/*.test.ts | web/*/*.test.tsx | web/*/*/*.test.ts | web/*/*/*.test.tsx | web/*/*/*/*.test.ts | web/*/*/*/*.test.tsx)
+                if [ -f "$ROOT/$file" ]; then
+                    TARGETED_WEB_TESTS="$TARGETED_WEB_TESTS ${file#web/}"
+                fi
+                ;;
+            esac
+            ;;
+        scripts/*.sh)
+            if [ -f "$ROOT/$file" ]; then
+                TARGETED_SH_FILES="$TARGETED_SH_FILES $file"
+            fi
+            ;;
+        esac
+        case "$file" in
+        scripts/check_rust_core_dockerfile.py)
+            run_rust_core_image=1
+            ;;
+        scripts/parity.py)
+            run_parity=1
+            ;;
+        esac
+    done <<<"$files"
+
+    if [ -n "$TARGETED_SH_FILES" ]; then
+        run_gate shell-syntax shell_syntax_gate
+        gates_ran=1
+    fi
+    if [ "$run_cargo_deny" -eq 1 ]; then
+        run_gate cargo-deny cargo_deny_gate
+        gates_ran=1
+    fi
+    if [ "$run_disposition" -eq 1 ]; then
+        run_gate disposition disposition_gate
+        gates_ran=1
+    fi
+    if [ "$run_rust_core_image" -eq 1 ]; then
+        run_gate rust-core-image rust_core_image_gate
+        gates_ran=1
+    fi
+    if [ "$run_engine_parity" -eq 1 ]; then
+        run_gate engine-parity engine_parity_gate
+        gates_ran=1
+    fi
+    if [ "$run_python" -eq 1 ]; then
+        if [ "$run_engine_parity" -eq 0 ]; then
+            ensure_venv || exit 1
+        fi
+        run_gate ruff-check ruff_check_gate
+        run_gate ruff-format ruff_format_gate
+        run_gate mypy mypy_gate
+        gates_ran=1
+        if [ -n "$TARGETED_PYTEST_FILES" ]; then
+            run_gate pytest-targeted python_targeted_pytest_gate
+        fi
+    fi
+    if [ "$run_parity" -eq 1 ]; then
+        run_gate parity parity_gate
+        gates_ran=1
+    fi
+    if [ "$run_rust" -eq 1 ]; then
+        run_gate rust rust_gate
+        gates_ran=1
+    fi
+    if [ "$run_web" -eq 1 ]; then
+        run_gate web-typecheck web_typecheck_gate
+        gates_ran=1
+        if [ -n "$TARGETED_WEB_TESTS" ]; then
+            run_gate web-test web_targeted_test_gate
+        fi
+    fi
+
+    if [ "$gates_ran" -eq 0 ]; then
+        echo "pre-land: no targeted code gates matched changed paths"
+    fi
+}
+
 echo "pre-land: $MODE mode, CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS, nice $NICE_LEVEL"
 
-run_gate cargo-deny cargo_deny_gate
-run_gate disposition disposition_gate
-run_gate rust-core-image rust_core_image_gate
-run_gate engine-parity engine_parity_gate
-run_gate ruff-check ruff_check_gate
-run_gate ruff-format ruff_format_gate
-run_gate mypy mypy_gate
-run_gate parity parity_gate
+if [ "$MODE" = targeted ]; then
+    run_targeted_gates
+else
+    run_gate cargo-deny cargo_deny_gate
+    run_gate disposition disposition_gate
+    run_gate rust-core-image rust_core_image_gate
+    run_gate engine-parity engine_parity_gate
+    run_gate ruff-check ruff_check_gate
+    run_gate ruff-format ruff_format_gate
+    run_gate mypy mypy_gate
+    run_gate parity parity_gate
 
-if [ "$MODE" = rust ]; then
-    run_gate rust rust_gate
+    if [ "$MODE" = rust ]; then
+        run_gate rust rust_gate
+    fi
 fi
 
 echo "pre-land: every gate passed"
