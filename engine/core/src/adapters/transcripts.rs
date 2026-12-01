@@ -217,8 +217,44 @@ pub fn find_in(
     started_at: Option<SystemTime>,
     allow_cwd_guess: bool,
 ) -> Option<Transcript> {
+    find_for_session(
+        roots,
+        claude_accounts,
+        engine_session_id,
+        None,
+        command,
+        template,
+        cwd,
+        started_at,
+        allow_cwd_guess,
+    )
+}
+
+/// [`find_in`], also trying an explicit `conversation_id` recorded on the
+/// engine session (for agents like `agy` that mint their own id rather than
+/// adopting the engine session UUID, WI-5059).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the parameters mirror the call's inputs; a params struct would churn every caller"
+)]
+pub fn find_for_session(
+    roots: &HashMap<&str, &Path>,
+    claude_accounts: &[PathBuf],
+    engine_session_id: &str,
+    conversation_id: Option<&str>,
+    command: Option<&str>,
+    template: Option<&str>,
+    cwd: Option<&str>,
+    started_at: Option<SystemTime>,
+    allow_cwd_guess: bool,
+) -> Option<Transcript> {
     let agents = agent_of(command, template);
     let mut candidates = named_ids(command);
+    if let Some(id) = conversation_id.filter(|id| is_id(id)) {
+        if !candidates.iter().any(|(existing, _)| existing == id) {
+            candidates.push((id.to_string(), "conversation-id"));
+        }
+    }
     if is_id(engine_session_id) {
         candidates.push((engine_session_id.to_string(), "engine-id"));
     }
@@ -661,7 +697,7 @@ fn by_cwd(
     started_at: Option<SystemTime>,
 ) -> Option<Transcript> {
     if agent == AGY {
-        return None;
+        return agy_by_cwd(root, cwd, started_at);
     }
     let since = started_at
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
@@ -699,6 +735,39 @@ fn by_cwd(
         agent: agent.to_string(),
         path: newest,
         conversation_id: conversation,
+        basis: "cwd".to_string(),
+    })
+}
+
+/// Look up an agy conversation for `cwd` from `<state_dir>/cache/last_conversations.json`
+/// beside the `brain` root (WI-5059).
+fn agy_by_cwd(root: &Path, cwd: &str, started_at: Option<SystemTime>) -> Option<Transcript> {
+    let state_dir = root.parent()?;
+    let bytes = fs::read(state_dir.join("cache").join("last_conversations.json")).ok()?;
+    let cache: Value = serde_json::from_slice(&bytes).ok()?;
+    let entry = cache.as_object()?.get(cwd)?;
+    let id = match entry {
+        Value::String(id) => id.as_str(),
+        Value::Object(map) => map
+            .get("id")
+            .or_else(|| map.get("conversation_id"))
+            .and_then(Value::as_str)?,
+        _ => return None,
+    };
+    if !is_id(id) {
+        return None;
+    }
+    let path = by_id(AGY, root, id)?;
+    let since = started_at
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .unwrap_or(Duration::ZERO);
+    if mtime(&path) < since {
+        return None;
+    }
+    Some(Transcript {
+        agent: AGY.to_string(),
+        path,
+        conversation_id: id.to_string(),
         basis: "cwd".to_string(),
     })
 }

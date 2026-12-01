@@ -116,6 +116,12 @@ pub(super) fn digest_of(
         turn_started_at: summary.turn_started_at.clone(),
         done_at: summary.done_at.clone(),
         last_reply_excerpt: excerpt,
+        current_step: report.as_ref().map(|text| clip(text)),
+        done_line: crate::application::session_digest::extract_done_line(
+            summary.last_reply_excerpt.as_deref(),
+            summary.done_at.as_deref(),
+        ),
+        latest_handoff_ref: None,
         report,
         template: summary.template.clone(),
         brief_file: None,
