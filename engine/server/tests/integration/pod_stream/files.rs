@@ -315,6 +315,7 @@ async fn a_pod_agent_that_predates_file_ops_gets_no_file_op() {
         Frame::Hello {
             session_id: id.to_string(),
             files: false,
+            graft_token: false,
         },
     )
     .await;

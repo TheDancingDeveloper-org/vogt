@@ -303,6 +303,11 @@ pub enum Frame {
         /// sending a frame the agent cannot parse (WI-4931).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         files: bool,
+        /// The agent accepts `GraftToken` frames (WI-5065). Additive: an older
+        /// agent omits it, and the engine skips pushing live token updates to
+        /// it instead of sending a frame it cannot parse.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        graft_token: bool,
     },
     Resume {
         cursor: u64,
@@ -381,6 +386,13 @@ pub enum Frame {
     FileResult {
         id: u64,
         result: file_ops::FileOpResult,
+    },
+    /// Engine to agent: replace (or remove, when `token` is `None`) the
+    /// session's graft token file on disk (WI-5065).
+    GraftToken {
+        token: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
     },
 }
 
@@ -2401,6 +2413,106 @@ pub fn session_identity_env(
     env
 }
 
+fn safe_graft_session_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn resolve_graft_token_path(
+    session: Option<&str>,
+    fallback_session_id: &str,
+) -> std::io::Result<PathBuf> {
+    if let Some(explicit) = std::env::var_os("VOGT_GRAFT_TOKEN_FILE").filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(explicit));
+    }
+    let session_name = session
+        .map(str::trim)
+        .filter(|s| safe_graft_session_name(s))
+        .map(str::to_owned)
+        .or_else(|| {
+            std::env::var("GRAFT_SESSION_ID")
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| safe_graft_session_name(s))
+        })
+        .unwrap_or_else(|| fallback_session_id.to_owned());
+    if !safe_graft_session_name(&session_name) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "graft session id is not a safe path component",
+        ));
+    }
+    let config_home = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "neither XDG_CONFIG_HOME nor HOME is set",
+            )
+        })?;
+    Ok(config_home
+        .join("graft/sessions")
+        .join(session_name)
+        .join("trial-1.token"))
+}
+
+/// Replace or remove the pod's graft token file on disk (WI-5065).
+pub fn apply_graft_token(
+    token: Option<&str>,
+    session: Option<&str>,
+    fallback_session_id: &str,
+) -> std::io::Result<()> {
+    let path = resolve_graft_token_path(session, fallback_session_id)?;
+    apply_graft_token_at(&path, token)
+}
+
+pub fn apply_graft_token_at(path: &Path, token: Option<&str>) -> std::io::Result<()> {
+    let Some(value) = token else {
+        match std::fs::remove_file(path) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        }
+    };
+    let dir = path.parent().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "graft token path has no parent",
+        )
+    })?;
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    let tmp = dir.join(format!(".trial-1.token.{}", std::process::id()));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(value.as_bytes())?;
+        f.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&tmp, value.as_bytes())?;
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
 /// `PATH` with the mounted workspace's `.agent-tools/bin` in front, when this
 /// pod has one (WI-3374). `None` on a host session or a workspace without the
 /// directory, so their `PATH` is untouched.
@@ -2587,7 +2699,15 @@ pub async fn run(config: Config) -> Result<(), AgentError> {
             tracing::info!("session-agent: connected to the engine");
             backoff = Duration::from_millis(100);
             let (mut sink, mut stream) = socket.split();
-            send_frame(&mut sink, &Frame::Hello { session_id: config.session_id.clone(), files: true }).await?;
+            send_frame(
+                &mut sink,
+                &Frame::Hello {
+                    session_id: config.session_id.clone(),
+                    files: true,
+                    graft_token: true,
+                },
+            )
+            .await?;
             send_frame(&mut sink, &Frame::Resume { cursor: acked }).await?;
             for frame in replay.resend_frames(acked) {
                 send_frame(&mut sink, &frame).await?;
@@ -2671,6 +2791,18 @@ pub async fn run(config: Config) -> Result<(), AgentError> {
                                                 message: format!("file op task failed: {e}"),
                                             });
                                         send_frame(&mut sink, &Frame::FileResult { id, result }).await?;
+                                    },
+                                    Frame::GraftToken { token, session } => {
+                                        if let Err(e) = apply_graft_token(
+                                            token.as_deref(),
+                                            session.as_deref(),
+                                            &config.session_id,
+                                        ) {
+                                            tracing::warn!(
+                                                error = %e,
+                                                "session-agent: could not update graft token file"
+                                            );
+                                        }
                                     },
                                     _ => {},
                                 }
@@ -5261,5 +5393,23 @@ mod haiku_window_tests {
             last_value(&argv(None, None), "model_context_window").as_deref(),
             Some("850000")
         );
+    }
+
+    #[test]
+    fn apply_graft_token_writes_private_file_and_removes_on_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("graft/sessions/ses_TEST/trial-1.token");
+        apply_graft_token_at(&path, Some("oversight-tok")).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "oversight-tok");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        apply_graft_token_at(&path, None).unwrap();
+        assert!(!path.exists());
+        // Removing again is a no-op.
+        apply_graft_token_at(&path, None).unwrap();
     }
 }

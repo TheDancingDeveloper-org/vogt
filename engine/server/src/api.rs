@@ -647,11 +647,12 @@ pub async fn set_session_role(
     Json(req): Json<vogt_engine_contract::SessionRoleRequest>,
 ) -> Result<Json<SessionSummary>> {
     require_role_authority(identity.as_deref(), &id.to_string(), req.role)?;
-    Ok(Json(state.sessions.set_role_with_wake_on(
-        id,
-        req.role,
-        req.wake_on,
-    )?))
+    Ok(Json(
+        state
+            .sessions
+            .set_role_with_wake_on_and_graft(id, req.role, req.wake_on)
+            .await?,
+    ))
 }
 
 /// Label a session with the work item it serves, or clear the label (WI-998).

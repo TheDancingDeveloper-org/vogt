@@ -4207,6 +4207,7 @@ mod tests {
         let hello = vogt_session_agent::Frame::Hello {
             session_id: id.to_string(),
             files: false,
+            graft_token: false,
         };
         assert!(validate_agent_hello(&hello, id).is_ok());
         assert!(validate_agent_hello(&hello, Uuid::new_v4()).is_err());

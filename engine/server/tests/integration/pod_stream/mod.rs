@@ -287,6 +287,7 @@ impl Harness {
             Frame::Hello {
                 session_id: id.to_string(),
                 files: true,
+                graft_token: true,
             },
         )
         .await;

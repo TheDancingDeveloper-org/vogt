@@ -216,6 +216,9 @@ pub struct PodLink {
     /// The attached agent said in its hello that it answers file ops. An
     /// agent from before WI-4867 would close the stream on the frame (WI-4931).
     agent_files: AtomicBool,
+    /// The attached agent said in its hello that it accepts live `GraftToken`
+    /// updates (WI-5065).
+    agent_graft_token: AtomicBool,
 }
 
 /// Why a proxied file op got no answer from the pod agent (WI-4867).
@@ -286,6 +289,7 @@ impl PodLink {
             file_waiters: parking_lot::Mutex::new(HashMap::new()),
             next_file_id: AtomicU64::new(1),
             agent_files: AtomicBool::new(false),
+            agent_graft_token: AtomicBool::new(false),
         }
     }
 
@@ -1239,6 +1243,24 @@ impl AgentAuth {
         }
     }
 
+    /// Push a replacement (or removal, when `token` is `None`) graft token to
+    /// an attached pod agent that advertised `graft_token` support (WI-5065).
+    /// Returns `true` if queued to the agent.
+    pub fn push_graft_token(
+        &self,
+        id: Uuid,
+        token: Option<String>,
+        session: Option<String>,
+    ) -> bool {
+        let Some(link) = self.pod(id) else {
+            return false;
+        };
+        if !link.is_connected() || !link.agent_graft_token.load(Ordering::Acquire) {
+            return false;
+        }
+        self.send(id, Frame::GraftToken { token, session }).is_ok()
+    }
+
     /// Forget the stream, unless a newer registration has replaced `link`.
     pub fn forget_pod_if(self: &Arc<Self>, id: Uuid, link: &Arc<PodLink>) {
         let current = self.pod(id);
@@ -1883,6 +1905,16 @@ where
         matches!(hello, Some(Frame::Hello { files: true, .. })),
         Ordering::Release,
     );
+    link.agent_graft_token.store(
+        matches!(
+            hello,
+            Some(Frame::Hello {
+                graft_token: true,
+                ..
+            })
+        ),
+        Ordering::Release,
+    );
     if !hello
         .as_ref()
         .is_some_and(|f| crate::pod_backend::validate_agent_hello(f, id).is_ok())
@@ -2286,6 +2318,7 @@ mod tests {
         agent.send(Frame::Hello {
             session_id: id.to_string(),
             files: true,
+            graft_token: true,
         });
         agent
     }
