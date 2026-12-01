@@ -424,11 +424,114 @@ fn timing(stamps: &[String]) -> TurnTiming {
     }
 }
 
+/// Token totals a session's agent recorded (WI-5056). Absent (`None` from the
+/// readers) means unknown, never zero: an agent that records no usage must not
+/// read as having spent nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TokenUsage {
+    pub input_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cache_creation_tokens: i64,
+    pub model: Option<String>,
+}
+
+/// Sum a Claude transcript's input, cache-read and cache-creation tokens, one
+/// reading per message id (Claude repeats a turn's usage on each content
+/// block). `None` for any other agent, or when no entry carried usage.
+pub fn token_usage<'a>(
+    lines: impl IntoIterator<Item = &'a str>,
+    agent: &str,
+) -> Option<TokenUsage> {
+    if agent != "claude" {
+        return None;
+    }
+    let mut by_turn: HashMap<String, (i64, i64, i64)> = HashMap::new();
+    let mut unkeyed = (0_i64, 0_i64, 0_i64);
+    let mut seen = false;
+    let mut model = None;
+    for raw in lines {
+        let Ok(Value::Object(entry)) = serde_json::from_str::<Value>(raw.trim()) else {
+            continue;
+        };
+        if entry.get("type").and_then(Value::as_str) != Some("assistant") {
+            continue;
+        }
+        let Some(message) = entry.get("message").and_then(Value::as_object) else {
+            continue;
+        };
+        if let Some(name) = message
+            .get("model")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+        {
+            model = Some(name.to_string());
+        }
+        let Some(usage) = message.get("usage").and_then(Value::as_object) else {
+            continue;
+        };
+        seen = true;
+        let split = (
+            int_of(usage.get("input_tokens")),
+            int_of(usage.get("cache_read_input_tokens")),
+            int_of(usage.get("cache_creation_input_tokens")),
+        );
+        match message
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+        {
+            Some(id) => {
+                by_turn.insert(id.to_string(), split);
+            }
+            None => {
+                unkeyed.0 += split.0;
+                unkeyed.1 += split.1;
+                unkeyed.2 += split.2;
+            }
+        }
+    }
+    if !seen {
+        return None;
+    }
+    let total = by_turn
+        .values()
+        .fold(unkeyed, |acc, s| (acc.0 + s.0, acc.1 + s.1, acc.2 + s.2));
+    Some(TokenUsage {
+        input_tokens: total.0,
+        cache_read_tokens: total.1,
+        cache_creation_tokens: total.2,
+        model,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn token_usage_sums_once_per_turn_and_is_unknown_without_usage() {
+        let turn = |id: &str, model: &str, input: i64, read: i64, out: i64| {
+            json!({"type":"assistant","message":{"id":id,"model":model,"usage":{
+                "input_tokens":input,"cache_read_input_tokens":read,
+                "cache_creation_input_tokens":2,"output_tokens":out}}})
+            .to_string()
+        };
+        let text = [
+            turn("m1", "claude-opus", 5, 100, 1),
+            turn("m1", "claude-opus", 5, 100, 3),
+            turn("m2", "claude-sonnet", 7, 130, 2),
+        ];
+        let got = token_usage(text.iter().map(String::as_str), "claude").unwrap();
+        assert_eq!(got.input_tokens, 12);
+        assert_eq!(got.cache_read_tokens, 230);
+        assert_eq!(got.cache_creation_tokens, 4);
+        assert_eq!(got.model.as_deref(), Some("claude-sonnet"));
+        assert!(token_usage(text.iter().map(String::as_str), "codex").is_none());
+        let none = [json!({"type":"assistant","message":{"content":[]}}).to_string()];
+        assert!(token_usage(none.iter().map(String::as_str), "claude").is_none());
+    }
 
     fn lines(entries: &[Value]) -> Vec<String> {
         entries.iter().map(Value::to_string).collect()
