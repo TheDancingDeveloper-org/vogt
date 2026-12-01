@@ -25,7 +25,7 @@ case "$VOGT_CLI" in claude|codex|opencode|agy) ;; *) fail 'VOGT_CLI must be clau
 # /cache is a per-pod emptyDir (WI-3242), so the directories the image creates
 # there are shadowed by it. Recreate the tool caches best-effort; each tool
 # would create its own anyway.
-for dir in "${XDG_CACHE_HOME:-}" "${NPM_CONFIG_CACHE:-}" "${PNPM_HOME:-}" "${PIP_CACHE_DIR:-}" "${UV_CACHE_DIR:-}" "${CARGO_HOME:-}" "${GOPATH:-}" "${GOMODCACHE:-}" "${GOCACHE:-}" "${GOLANGCI_LINT_CACHE:-}"; do
+for dir in "${XDG_CACHE_HOME:-}" "${NPM_CONFIG_CACHE:-}" "${PNPM_HOME:-}" "${PIP_CACHE_DIR:-}" "${UV_CACHE_DIR:-}" "${CARGO_HOME:-}" "${GOPATH:-}" "${GOMODCACHE:-}" "${GOTMPDIR:-}" "${GOCACHE:-}" "${GOLANGCI_LINT_CACHE:-}"; do
   case "$dir" in /cache/*) mkdir -p "$dir" 2>/dev/null || true ;; esac
 done
 # A pod that runs its own argv (a person's login shell, a raw command) starts

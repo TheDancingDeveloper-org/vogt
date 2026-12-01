@@ -1290,6 +1290,7 @@ const PRIVATE_CACHE_ENV: &[(&str, &str)] = &[
     ("UV_CACHE_DIR", "/cache/uv"),
     ("GOPATH", "/cache/go"),
     ("GOMODCACHE", "/cache/go/pkg/mod"),
+    ("GOTMPDIR", "/cache/go/tmp"),
     ("GOCACHE", "/cache/go-build"),
     ("GOLANGCI_LINT_CACHE", "/cache/golangci-lint"),
 ];
@@ -4707,6 +4708,7 @@ mod tests {
             "UV_CACHE_DIR",
             "GOPATH",
             "GOMODCACHE",
+            "GOTMPDIR",
             "GOCACHE",
             "GOLANGCI_LINT_CACHE",
         ] {

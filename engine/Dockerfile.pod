@@ -89,6 +89,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     GOMODCACHE=/cache/go/pkg/mod \
     GOCACHE=/cache/go-build \
     GOLANGCI_LINT_CACHE=/cache/golangci-lint \
+    GOTMPDIR=/cache/go/tmp \
     GOTOOLCHAIN=local \
     GOMAXPROCS=2 \
     UV_TOOL_BIN_DIR=/usr/local/bin \
@@ -377,7 +378,7 @@ RUN if existing="$(getent passwd 1000 | cut -d: -f1)" && [ -n "$existing" ]; the
     && cp -rn /etc/skel/. /home/vogt/ \
     && chown -R 1000:1000 /home/vogt \
     && install -d -o 1000 -g 1000 -m 0700 /run/vogt /work \
-    && install -d -o 1000 -g 1000 /home/vogt/Working /home/vogt/.config /cache/xdg /cache/npm /cache/pnpm /cache/pip /cache/uv /cache/go /cache/go/pkg/mod /cache/go-build /cache/golangci-lint
+    && install -d -o 1000 -g 1000 /home/vogt/Working /home/vogt/.config /cache/xdg /cache/npm /cache/pnpm /cache/pip /cache/uv /cache/go /cache/go/pkg/mod /cache/go/tmp /cache/go-build /cache/golangci-lint
 
 # The Codex managed policy is only a policy if the session user can read it:
 # `requirements.toml` being 0644 says nothing when its parent /etc/codex is
