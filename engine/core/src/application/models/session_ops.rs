@@ -895,6 +895,19 @@ pub struct SessionEconomicsResult {
     pub output_tokens: i64,
     #[serde(default)]
     pub usage_measured: bool,
+    /// Fresh (uncached) input tokens summed over every turn; null (unknown) unless `usage_measured`, never zero for no data.
+    #[serde(default)]
+    pub input_tokens: Option<i64>,
+    /// Input tokens served from the prompt cache; null when unknown.
+    #[serde(default)]
+    pub cache_read_tokens: Option<i64>,
+    /// Input tokens written to the prompt cache; null when unknown.
+    #[serde(default)]
+    pub cache_creation_tokens: Option<i64>,
+    /// The model the latest recorded turn named; null when unknown.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_string")]
+    pub model: Option<String>,
     /// Commits on the worktree since the session started; null when not measured.
     #[serde(default)]
     pub commits: Option<i64>,
