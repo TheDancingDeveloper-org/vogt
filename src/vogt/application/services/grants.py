@@ -112,6 +112,7 @@ def request_grant(ctx: AppContext, params: RequestGrantParams) -> SessionGrantRe
             reason=reason,
             requested_by=actor.id,
             requested_at=ctx.clock(),
+            mode=params.mode,
         )
         txn.insert_session_grant(grant)
         return WriteOutcome(
@@ -149,7 +150,7 @@ def decide_grant(ctx: AppContext, params: DecideGrantParams) -> SessionGrantResu
     expires_at = decided_at + timedelta(seconds=grant.ttl_seconds)
     engine = _engine(ctx)
     # The engine first: the row says approved only once the grant is held.
-    engine.apply_grant(
+    held = engine.apply_grant(
         grant.target_engine_session_id,
         {
             "grant_id": grant.id,
@@ -157,6 +158,8 @@ def decide_grant(ctx: AppContext, params: DecideGrantParams) -> SessionGrantResu
             "project_id": grant.project_id,
             "secret_name": grant.secret_name,
             "uses": grant.uses,
+            # WI-5134: a write grant lets the session store, never fetch.
+            "mode": grant.mode,
             "expires_at": expires_at.isoformat().replace("+00:00", "Z"),
             # The purpose the person is approving, so the session (and the
             # classifier reading `vogt-agent-auth grants`) sees it. Text, not
@@ -164,6 +167,17 @@ def decide_grant(ctx: AppContext, params: DecideGrantParams) -> SessionGrantResu
             "reason": grant.reason,
         },
     )
+    if grant.mode == "write" and held.get("mode") != "write":
+        # An engine that predates write grants ignores `mode` and would hold
+        # this as a *read* grant: the session could fetch the secret it was
+        # only allowed to overwrite. Take it back and fail closed (WI-5134).
+        engine.revoke_grant(grant.target_engine_session_id, grant.id)
+        msg = (
+            "the session's engine does not support write grants (it held this "
+            "one as a read grant, so it was taken back); upgrade the engine, "
+            "or deny this request"
+        )
+        raise Conflict(msg)
     try:
         return _record_decision(
             ctx,
@@ -390,6 +404,7 @@ def _view(view: ReadView, grant: SessionGrant, ctx: AppContext) -> SessionGrantV
         expires_at=grant.expires_at,
         revoked_by=_ref(view, grant.revoked_by),
         revoked_at=grant.revoked_at,
+        mode=grant.mode,
     )
 
 
@@ -408,4 +423,5 @@ def _summary(grant: SessionGrant) -> dict[str, object]:
         "secret_name": grant.secret_name,
         "uses": grant.uses,
         "state": grant.state,
+        "mode": grant.mode,
     }

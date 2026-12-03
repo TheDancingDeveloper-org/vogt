@@ -594,10 +594,12 @@ pub struct HeldGrant {
 impl HeldGrant {
     /// The manifest line this grant stands for, as the helper reads it.
     fn manifest_line(&self) -> String {
-        format!(
-            "{} {} {} ondemand",
-            self.grant.var, self.grant.project_id, self.grant.secret_name
-        )
+        self.entry().line()
+    }
+
+    /// Whether this is a write grant (WI-5134): it stores, never fetches.
+    pub fn is_write(&self) -> bool {
+        self.grant.mode == vogt_engine_contract::GrantMode::Write
     }
 
     fn entry(&self) -> ManifestSecret {
@@ -606,7 +608,7 @@ impl HeldGrant {
             project_id: self.grant.project_id.clone(),
             secret_name: self.grant.secret_name.clone(),
             policy: ManifestPolicy::OnDemand,
-            writable: false,
+            writable: self.is_write(),
             tier: false,
         }
     }
@@ -1088,7 +1090,21 @@ impl SecretBroker {
     ) -> Option<HeldGrant> {
         self.grants_for(session, now)
             .into_iter()
-            .find(|g| g.grant.var == var)
+            .find(|g| g.grant.var == var && !g.is_write())
+    }
+
+    /// The live *write* grant that lets `session` store `var`, if any
+    /// (WI-5134). A read grant never answers here, and a write grant never
+    /// answers [`Self::grant_for_var`].
+    pub fn write_grant_for_var(
+        &self,
+        session: Uuid,
+        var: &str,
+        now: time::OffsetDateTime,
+    ) -> Option<HeldGrant> {
+        self.grants_for(session, now)
+            .into_iter()
+            .find(|g| g.grant.var == var && g.is_write())
     }
 
     /// Brokering exists only where a deployment declared something to broker.
@@ -1342,6 +1358,18 @@ impl SecretBroker {
         entry: &ManifestSecret,
         value: &[u8],
     ) -> Result<StoreOutcome, FetchFailure> {
+        self.store_with(entry, value, None).await
+    }
+
+    /// [`Self::store`], with the helper's manifest replaced by `manifest` for
+    /// this one call: how a write grant is stored (WI-5134), so the helper's
+    /// own manifest check sees exactly the granted `writable` line.
+    async fn store_with(
+        &self,
+        entry: &ManifestSecret,
+        value: &[u8],
+        manifest: Option<&str>,
+    ) -> Result<StoreOutcome, FetchFailure> {
         use tokio::io::AsyncWriteExt;
         let mut cmd = tokio::process::Command::new(&self.helper);
         cmd.arg("set")
@@ -1349,7 +1377,9 @@ impl SecretBroker {
             .env_clear()
             .envs(pty::sanitized_child_env())
             .envs(pty::agent_auth_helper_env());
-        if let Some(live) = self.live_manifest_text() {
+        if let Some(manifest) = manifest {
+            cmd.env("ENGINE_AGENT_AUTH_SECRETS", manifest);
+        } else if let Some(live) = self.live_manifest_text() {
             cmd.env("ENGINE_AGENT_AUTH_SECRETS", live);
         }
         cmd.stdin(std::process::Stdio::piped())
@@ -2686,6 +2716,7 @@ fn git_grant_for_host(broker: &SecretBroker, session: Uuid, host: &str) -> Optio
     broker
         .grants_for(session, time::OffsetDateTime::now_utc())
         .into_iter()
+        .filter(|held| !held.is_write())
         .filter(|held| {
             let reason = held.grant.reason.trim_start();
             let lower = reason.to_ascii_lowercase();
@@ -2920,25 +2951,47 @@ pub async fn store(
             .into_response();
     }
 
+    // The manifest first, so a grant never stands in for what the deployment
+    // declared; then this session's own person-approved *write* grant
+    // (WI-5134), only while the session is running. A read grant never
+    // stores. A `once` write grant is taken before the helper runs and never
+    // put back, as a `once` fetch is.
+    let granted = match broker.permitted(&var) {
+        Some(_) => None,
+        None => match broker
+            .write_grant_for_var(session, &var, time::OffsetDateTime::now_utc())
+            .filter(|_| state.sessions.get(session).is_ok_and(|s| s.is_alive()))
+        {
+            Some(held) => match held.grant.uses {
+                vogt_engine_contract::GrantUses::Once => {
+                    broker.take_grant(session, &held.grant.grant_id)
+                }
+                vogt_engine_contract::GrantUses::Ttl => Some(held),
+            },
+            None => None,
+        },
+    };
+
     // Declared and writable are separate refusals so an operator sees which
     // manifest edit is needed: add the line, or add the `writable` flag.
-    let entry = match broker.permitted(&var) {
-        None => {
+    let entry = match (broker.permitted(&var), granted.as_ref()) {
+        (None, Some(held)) => held.entry(),
+        (None, None) => {
             tracing::warn!(
                 target: "vogt::audit",
                 request_id = %request_id,
                 session_id = %session,
                 var = %var,
-                "secret broker store refused: not in the manifest"
+                "secret broker store refused: not in the manifest and not granted for write"
             );
             return refusal(
                 StatusCode::FORBIDDEN,
                 &format!(
-                    "{var} is not in this deployment's ENGINE_AGENT_AUTH_SECRETS manifest; to let sessions store it add a line '{var} PROJECT_ID SECRET_NAME ondemand,writable' to the stack and restart the engine"
+                    "{var} is not in this deployment's ENGINE_AGENT_AUTH_SECRETS manifest and this session holds no approved write grant for it; ask a person to approve one (session_grant_request mode=write), or to let sessions store it add a line '{var} PROJECT_ID SECRET_NAME ondemand,writable' to the stack and restart the engine"
                 ),
             );
         }
-        Some(entry) if !entry.writable => {
+        (Some(entry), _) if !entry.writable => {
             tracing::warn!(
                 target: "vogt::audit",
                 request_id = %request_id,
@@ -2953,8 +3006,12 @@ pub async fn store(
                 ),
             );
         }
-        Some(entry) => entry,
+        (Some(entry), _) => entry,
     };
+    let grant_id = granted
+        .as_ref()
+        .map(|g| g.grant.grant_id.clone())
+        .unwrap_or_default();
     if entry.tier && !broker.is_tier(session) {
         tracing::warn!(
             target: "vogt::audit",
@@ -3011,7 +3068,17 @@ pub async fn store(
         );
     }
 
-    match broker.store(&entry, &bytes).await {
+    let stored = match granted.as_ref() {
+        Some(held) => {
+            broker
+                .store_with(&entry, &bytes, Some(&held.manifest_line()))
+                .await
+        }
+        None => broker.store(&entry, &bytes).await,
+    };
+    // The whole audit trail of the write: who, what, which grant, how many
+    // bytes — never the value.
+    match stored {
         Ok(outcome) => {
             tracing::info!(
                 target: "vogt::audit",
@@ -3021,6 +3088,7 @@ pub async fn store(
                 secret_name = %entry.secret_name,
                 project_id = %entry.project_id,
                 policy = ?entry.policy,
+                grant_id = %grant_id,
                 bytes = bytes.len(),
                 tier = entry.tier,
                 outcome = %outcome.as_str(),
@@ -3042,6 +3110,7 @@ pub async fn store(
                 request_id = %request_id,
                 session_id = %session,
                 var = %entry.var,
+                grant_id = %grant_id,
                 secret_name = %entry.secret_name,
                 error = %failure,
                 tier = entry.tier,
@@ -3459,6 +3528,7 @@ mod tests {
                 .format(&time::format_description::well_known::Rfc3339)
                 .unwrap(),
             reason: "unit".into(),
+            mode: vogt_engine_contract::GrantMode::Read,
         };
         let refusal = broker
             .apply_grant(Uuid::new_v4(), grant, time::OffsetDateTime::now_utc())

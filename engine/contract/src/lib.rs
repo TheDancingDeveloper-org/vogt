@@ -948,6 +948,22 @@ pub struct SessionGrant {
     /// person approved. Never a value.
     #[serde(default)]
     pub reason: String,
+    /// `read` (the default, and every grant before WI-5134) lets the session
+    /// fetch the secret; `write` lets it store a value there instead. Neither
+    /// ever authorizes the other.
+    #[serde(default)]
+    pub mode: GrantMode,
+}
+
+/// What a credential grant lets a session do with the secret (WI-5134).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GrantMode {
+    /// `vogt-agent-auth fetch VAR`.
+    #[default]
+    Read,
+    /// `vogt-agent-auth store VAR`.
+    Write,
 }
 
 /// `POST /api/sessions/{id}/keep-awake`.

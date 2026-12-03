@@ -2481,3 +2481,128 @@ async fn secret_broker_refuses_a_tier_entry_to_a_non_tier_session() {
     broker.revoke(admin);
     assert!(!broker.is_tier(admin));
 }
+
+/// WI-5134: a person-approved *write* grant lets its session store one value
+/// into the granted project/secret — not in the manifest, not writable there
+/// — and nothing else: it never fetches, a read grant never stores, a `once`
+/// write grant is spent by its store, and an unapproved, expired or
+/// wrong-var store is still a 403.
+#[tokio::test]
+async fn a_write_grant_stores_once_and_never_fetches() {
+    const STACK: &str = "stack-secret-for-write-grants-123456";
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cfg = broker_config(&tmp, "LATER proj later ondemand\n");
+    // A helper that records what `set` was run with, and answers `get`.
+    let helper = tmp.path().join("write-grant-helper");
+    let record = tmp.path().to_path_buf();
+    std::fs::write(
+        &helper,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = set ]; then cat > {dir}/set-stdin; printf '%s' \"$2|$ENGINE_AGENT_AUTH_SECRETS\" > {dir}/set-args; echo updated; exit 0; fi\nprintf 'value-of-%s' \"$2\"\n",
+            dir = record.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+    cfg.agent_auth_helper = helper;
+    cfg.vogt_core_token = Some(STACK.into());
+    cfg.agent_grant_projects = vec!["cicd".into()];
+    let (base, state, _h) = boot_with_state(cfg).await;
+    let operator = reqwest::Client::builder()
+        .default_headers(auth())
+        .build()
+        .unwrap();
+    let core = reqwest::Client::builder()
+        .default_headers(auth_for(STACK))
+        .build()
+        .unwrap();
+    let plain = reqwest::Client::new();
+    let target = create_session_id(&operator, &base, "rotator").await;
+    let token = state
+        .sessions
+        .secret_broker()
+        .issue(target.parse().unwrap());
+    let in_an_hour = (OffsetDateTime::now_utc() + time::Duration::hours(1))
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap();
+    let grant = |id: &str, var: &str, mode: &str| {
+        json!({
+            "grant_id": id,
+            "var": var,
+            "project_id": "cicd",
+            "secret_name": "MINT_TOKEN",
+            "uses": "once",
+            "mode": mode,
+            "expires_at": in_an_hour,
+            "reason": "store the rotated mint token",
+        })
+    };
+    let store = |var: &str, body: &'static str| {
+        plain
+            .post(format!("{base}/api/agent-auth/store/{var}"))
+            .bearer_auth(token.clone())
+            .body(body)
+            .send()
+    };
+    let fetch = |var: &str| {
+        plain
+            .post(format!("{base}/api/agent-auth/fetch/{var}"))
+            .bearer_auth(token.clone())
+            .send()
+    };
+    let apply = |body: Value| {
+        core.post(format!("{base}/api/sessions/{target}/grants"))
+            .json(&body)
+            .send()
+    };
+
+    // (d) Unapproved: nothing granted, the store is refused and says how.
+    let r = store("MINT", "v1").await.unwrap();
+    assert_eq!(r.status(), 403);
+    let err = r.text().await.unwrap();
+    assert!(err.contains("mode=write"), "{err}");
+
+    // (c) A read grant never stores.
+    let applied = apply(grant("grt_read", "READ_ONLY", "read")).await.unwrap();
+    assert_eq!(applied.status(), 200);
+    assert_eq!(store("READ_ONLY", "v1").await.unwrap().status(), 403);
+
+    // A write grant is held, echoed back as a write grant.
+    let applied = apply(grant("grt_write", "MINT", "write")).await.unwrap();
+    assert_eq!(applied.status(), 200);
+    let held: Value = applied.json().await.unwrap();
+    assert_eq!(held["mode"], "write");
+
+    // (c) A write grant never fetches.
+    assert_eq!(fetch("MINT").await.unwrap().status(), 403);
+
+    // (d) Wrong var: refused.
+    assert_eq!(store("OTHER", "v1").await.unwrap().status(), 403);
+
+    // (a) The store lands in the granted project/secret, value on stdin.
+    let r = store("MINT", "rotated-value").await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(
+        std::fs::read_to_string(record.join("set-stdin")).unwrap(),
+        "rotated-value"
+    );
+    assert_eq!(
+        std::fs::read_to_string(record.join("set-args")).unwrap(),
+        "MINT|MINT cicd MINT_TOKEN ondemand,writable",
+        "the helper sees exactly the granted writable line"
+    );
+
+    // (b) `once`: the second store is refused.
+    assert_eq!(store("MINT", "again").await.unwrap().status(), 403);
+
+    // (d) Expired: a ttl write grant past its expiry stores nothing.
+    let soon = (OffsetDateTime::now_utc() + time::Duration::seconds(1))
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap();
+    let mut short = grant("grt_soon", "SOON", "write");
+    short["uses"] = json!("ttl");
+    short["expires_at"] = json!(soon);
+    assert_eq!(apply(short).await.unwrap().status(), 200);
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    assert_eq!(store("SOON", "late").await.unwrap().status(), 403);
+}

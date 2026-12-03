@@ -38546,6 +38546,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -38643,6 +38647,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -38683,6 +38691,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -38765,6 +38777,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -38805,6 +38821,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -38845,6 +38865,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -38927,6 +38951,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -38967,6 +38995,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -39007,6 +39039,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -39089,6 +39125,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -39129,6 +39169,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -39169,6 +39213,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -39314,6 +39362,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -39354,6 +39406,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -39436,6 +39492,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -39497,6 +39557,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -39626,6 +39690,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -39755,6 +39823,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -39884,6 +39956,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -39992,6 +40068,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -40032,6 +40112,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -40072,6 +40156,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -40112,6 +40200,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -40173,6 +40265,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -40213,6 +40309,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -40274,6 +40374,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -40335,6 +40439,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -40480,6 +40588,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -40520,6 +40632,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -40644,6 +40760,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -40684,6 +40804,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -40808,6 +40932,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -40848,6 +40976,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -40930,6 +41062,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -40970,6 +41106,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -41010,6 +41150,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -41092,6 +41236,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -41132,6 +41280,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -41172,6 +41324,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -41254,6 +41410,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -41294,6 +41454,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -41334,6 +41498,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -41374,6 +41542,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -41414,6 +41586,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -41475,6 +41651,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -41515,6 +41695,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -41576,6 +41760,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -41637,6 +41825,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -41782,6 +41974,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -41822,6 +42018,10 @@
     "from_handoff": "x",
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -41904,6 +42104,10 @@
     "from_handoff": "é😀",
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -41944,6 +42148,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -41984,6 +42192,10 @@
     "from_handoff": null,
     "review_of": "x",
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -42066,6 +42278,10 @@
     "from_handoff": null,
     "review_of": "é😀",
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -42106,6 +42322,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -42151,6 +42371,10 @@
      "wall_clock_minutes": null,
      "session_wall_clock_minutes": null
     },
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -42241,6 +42465,10 @@
      "wall_clock_minutes": null,
      "session_wall_clock_minutes": null
     },
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -42248,6 +42476,681 @@
     "purpose": null,
     "mode": "compact"
    }
+  }
+ },
+ {
+  "op": "session.start",
+  "tag": "node:null",
+  "params": {
+   "reason": "x",
+   "node": null
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "work_item": null,
+    "project": null,
+    "template": null,
+    "placement": null,
+    "task": null,
+    "files": [],
+    "symbols": [],
+    "done": [],
+    "gates": [],
+    "repo_map": null,
+    "permission_mode": "default",
+    "account": null,
+    "resume": null,
+    "name": null,
+    "model": null,
+    "effort": null,
+    "autopilot": null,
+    "role": "worker",
+    "from_handoff": null,
+    "review_of": null,
+    "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
+    "worktree": null,
+    "cwd": null,
+    "cold_wake_opt_out": false,
+    "reason": "x",
+    "purpose": null,
+    "mode": "compact"
+   }
+  }
+ },
+ {
+  "op": "session.start",
+  "tag": "node:valid",
+  "params": {
+   "reason": "x",
+   "node": "x"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "work_item": null,
+    "project": null,
+    "template": null,
+    "placement": null,
+    "task": null,
+    "files": [],
+    "symbols": [],
+    "done": [],
+    "gates": [],
+    "repo_map": null,
+    "permission_mode": "default",
+    "account": null,
+    "resume": null,
+    "name": null,
+    "model": null,
+    "effort": null,
+    "autopilot": null,
+    "role": "worker",
+    "from_handoff": null,
+    "review_of": null,
+    "budget": null,
+    "node": "x",
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
+    "worktree": null,
+    "cwd": null,
+    "cold_wake_opt_out": false,
+    "reason": "x",
+    "purpose": null,
+    "mode": "compact"
+   }
+  }
+ },
+ {
+  "op": "session.start",
+  "tag": "node:int",
+  "params": {
+   "reason": "x",
+   "node": 5
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.start:\n1 validation error for StartSessionParams\nnode\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/string_type",
+   "sent": "{\"reason\": \"x\", \"node\": 5}",
+   "errors": [
+    {
+     "loc": [
+      "node"
+     ],
+     "type": "string_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.start",
+  "tag": "node:bool",
+  "params": {
+   "reason": "x",
+   "node": true
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.start:\n1 validation error for StartSessionParams\nnode\n  Input should be a valid string [type=string_type, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.13/v/string_type",
+   "sent": "{\"reason\": \"x\", \"node\": true}",
+   "errors": [
+    {
+     "loc": [
+      "node"
+     ],
+     "type": "string_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.start",
+  "tag": "node:unicode",
+  "params": {
+   "reason": "x",
+   "node": "é😀"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "work_item": null,
+    "project": null,
+    "template": null,
+    "placement": null,
+    "task": null,
+    "files": [],
+    "symbols": [],
+    "done": [],
+    "gates": [],
+    "repo_map": null,
+    "permission_mode": "default",
+    "account": null,
+    "resume": null,
+    "name": null,
+    "model": null,
+    "effort": null,
+    "autopilot": null,
+    "role": "worker",
+    "from_handoff": null,
+    "review_of": null,
+    "budget": null,
+    "node": "é😀",
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
+    "worktree": null,
+    "cwd": null,
+    "cold_wake_opt_out": false,
+    "reason": "x",
+    "purpose": null,
+    "mode": "compact"
+   }
+  }
+ },
+ {
+  "op": "session.start",
+  "tag": "resources:null",
+  "params": {
+   "reason": "x",
+   "resources": null
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "work_item": null,
+    "project": null,
+    "template": null,
+    "placement": null,
+    "task": null,
+    "files": [],
+    "symbols": [],
+    "done": [],
+    "gates": [],
+    "repo_map": null,
+    "permission_mode": "default",
+    "account": null,
+    "resume": null,
+    "name": null,
+    "model": null,
+    "effort": null,
+    "autopilot": null,
+    "role": "worker",
+    "from_handoff": null,
+    "review_of": null,
+    "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
+    "worktree": null,
+    "cwd": null,
+    "cold_wake_opt_out": false,
+    "reason": "x",
+    "purpose": null,
+    "mode": "compact"
+   }
+  }
+ },
+ {
+  "op": "session.start",
+  "tag": "resources:valid",
+  "params": {
+   "reason": "x",
+   "resources": {}
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "work_item": null,
+    "project": null,
+    "template": null,
+    "placement": null,
+    "task": null,
+    "files": [],
+    "symbols": [],
+    "done": [],
+    "gates": [],
+    "repo_map": null,
+    "permission_mode": "default",
+    "account": null,
+    "resume": null,
+    "name": null,
+    "model": null,
+    "effort": null,
+    "autopilot": null,
+    "role": "worker",
+    "from_handoff": null,
+    "review_of": null,
+    "budget": null,
+    "node": null,
+    "resources": {
+     "profile": null,
+     "cpu": null,
+     "memory": null,
+     "tmp": null,
+     "audit": null
+    },
+    "capabilities": null,
+    "host_paths": null,
+    "worktree": null,
+    "cwd": null,
+    "cold_wake_opt_out": false,
+    "reason": "x",
+    "purpose": null,
+    "mode": "compact"
+   }
+  }
+ },
+ {
+  "op": "session.start",
+  "tag": "resources:obj-str",
+  "params": {
+   "reason": "x",
+   "resources": "x"
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.start:\n1 validation error for StartSessionParams\nresources\n  Input should be a valid dictionary or instance of SessionResourcesParams [type=model_type, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/model_type",
+   "sent": "{\"reason\": \"x\", \"resources\": \"x\"}",
+   "errors": [
+    {
+     "loc": [
+      "resources"
+     ],
+     "type": "model_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.start",
+  "tag": "resources:obj-extra",
+  "params": {
+   "reason": "x",
+   "resources": {
+    "zz_extra": 1
+   }
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.start:\n1 validation error for StartSessionParams\nresources.zz_extra\n  Extra inputs are not permitted [type=extra_forbidden, input_value=1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/extra_forbidden",
+   "sent": "{\"reason\": \"x\", \"resources\": {\"zz_extra\": 1}}",
+   "errors": [
+    {
+     "loc": [
+      "resources",
+      "zz_extra"
+     ],
+     "type": "extra_forbidden"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.start",
+  "tag": "resources:obj-empty",
+  "params": {
+   "reason": "x",
+   "resources": {}
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "work_item": null,
+    "project": null,
+    "template": null,
+    "placement": null,
+    "task": null,
+    "files": [],
+    "symbols": [],
+    "done": [],
+    "gates": [],
+    "repo_map": null,
+    "permission_mode": "default",
+    "account": null,
+    "resume": null,
+    "name": null,
+    "model": null,
+    "effort": null,
+    "autopilot": null,
+    "role": "worker",
+    "from_handoff": null,
+    "review_of": null,
+    "budget": null,
+    "node": null,
+    "resources": {
+     "profile": null,
+     "cpu": null,
+     "memory": null,
+     "tmp": null,
+     "audit": null
+    },
+    "capabilities": null,
+    "host_paths": null,
+    "worktree": null,
+    "cwd": null,
+    "cold_wake_opt_out": false,
+    "reason": "x",
+    "purpose": null,
+    "mode": "compact"
+   }
+  }
+ },
+ {
+  "op": "session.start",
+  "tag": "capabilities:null",
+  "params": {
+   "reason": "x",
+   "capabilities": null
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "work_item": null,
+    "project": null,
+    "template": null,
+    "placement": null,
+    "task": null,
+    "files": [],
+    "symbols": [],
+    "done": [],
+    "gates": [],
+    "repo_map": null,
+    "permission_mode": "default",
+    "account": null,
+    "resume": null,
+    "name": null,
+    "model": null,
+    "effort": null,
+    "autopilot": null,
+    "role": "worker",
+    "from_handoff": null,
+    "review_of": null,
+    "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
+    "worktree": null,
+    "cwd": null,
+    "cold_wake_opt_out": false,
+    "reason": "x",
+    "purpose": null,
+    "mode": "compact"
+   }
+  }
+ },
+ {
+  "op": "session.start",
+  "tag": "capabilities:valid",
+  "params": {
+   "reason": "x",
+   "capabilities": []
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "work_item": null,
+    "project": null,
+    "template": null,
+    "placement": null,
+    "task": null,
+    "files": [],
+    "symbols": [],
+    "done": [],
+    "gates": [],
+    "repo_map": null,
+    "permission_mode": "default",
+    "account": null,
+    "resume": null,
+    "name": null,
+    "model": null,
+    "effort": null,
+    "autopilot": null,
+    "role": "worker",
+    "from_handoff": null,
+    "review_of": null,
+    "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": [],
+    "host_paths": null,
+    "worktree": null,
+    "cwd": null,
+    "cold_wake_opt_out": false,
+    "reason": "x",
+    "purpose": null,
+    "mode": "compact"
+   }
+  }
+ },
+ {
+  "op": "session.start",
+  "tag": "capabilities:notlist",
+  "params": {
+   "reason": "x",
+   "capabilities": "a,b"
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.start:\n1 validation error for StartSessionParams\ncapabilities\n  Input should be a valid list [type=list_type, input_value='a,b', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/list_type",
+   "sent": "{\"reason\": \"x\", \"capabilities\": \"a,b\"}",
+   "errors": [
+    {
+     "loc": [
+      "capabilities"
+     ],
+     "type": "list_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.start",
+  "tag": "capabilities:dict",
+  "params": {
+   "reason": "x",
+   "capabilities": {
+    "a": 1
+   }
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.start:\n1 validation error for StartSessionParams\ncapabilities\n  Input should be a valid list [type=list_type, input_value={'a': 1}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.13/v/list_type",
+   "sent": "{\"reason\": \"x\", \"capabilities\": {\"a\": 1}}",
+   "errors": [
+    {
+     "loc": [
+      "capabilities"
+     ],
+     "type": "list_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.start",
+  "tag": "capabilities:item-int",
+  "params": {
+   "reason": "x",
+   "capabilities": [
+    5
+   ]
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.start:\n1 validation error for StartSessionParams\ncapabilities.0\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/string_type",
+   "sent": "{\"reason\": \"x\", \"capabilities\": [5]}",
+   "errors": [
+    {
+     "loc": [
+      "capabilities",
+      0
+     ],
+     "type": "string_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.start",
+  "tag": "host_paths:null",
+  "params": {
+   "reason": "x",
+   "host_paths": null
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "work_item": null,
+    "project": null,
+    "template": null,
+    "placement": null,
+    "task": null,
+    "files": [],
+    "symbols": [],
+    "done": [],
+    "gates": [],
+    "repo_map": null,
+    "permission_mode": "default",
+    "account": null,
+    "resume": null,
+    "name": null,
+    "model": null,
+    "effort": null,
+    "autopilot": null,
+    "role": "worker",
+    "from_handoff": null,
+    "review_of": null,
+    "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
+    "worktree": null,
+    "cwd": null,
+    "cold_wake_opt_out": false,
+    "reason": "x",
+    "purpose": null,
+    "mode": "compact"
+   }
+  }
+ },
+ {
+  "op": "session.start",
+  "tag": "host_paths:valid",
+  "params": {
+   "reason": "x",
+   "host_paths": []
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "work_item": null,
+    "project": null,
+    "template": null,
+    "placement": null,
+    "task": null,
+    "files": [],
+    "symbols": [],
+    "done": [],
+    "gates": [],
+    "repo_map": null,
+    "permission_mode": "default",
+    "account": null,
+    "resume": null,
+    "name": null,
+    "model": null,
+    "effort": null,
+    "autopilot": null,
+    "role": "worker",
+    "from_handoff": null,
+    "review_of": null,
+    "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": [],
+    "worktree": null,
+    "cwd": null,
+    "cold_wake_opt_out": false,
+    "reason": "x",
+    "purpose": null,
+    "mode": "compact"
+   }
+  }
+ },
+ {
+  "op": "session.start",
+  "tag": "host_paths:notlist",
+  "params": {
+   "reason": "x",
+   "host_paths": "a,b"
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.start:\n1 validation error for StartSessionParams\nhost_paths\n  Input should be a valid list [type=list_type, input_value='a,b', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/list_type",
+   "sent": "{\"reason\": \"x\", \"host_paths\": \"a,b\"}",
+   "errors": [
+    {
+     "loc": [
+      "host_paths"
+     ],
+     "type": "list_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.start",
+  "tag": "host_paths:dict",
+  "params": {
+   "reason": "x",
+   "host_paths": {
+    "a": 1
+   }
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.start:\n1 validation error for StartSessionParams\nhost_paths\n  Input should be a valid list [type=list_type, input_value={'a': 1}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.13/v/list_type",
+   "sent": "{\"reason\": \"x\", \"host_paths\": {\"a\": 1}}",
+   "errors": [
+    {
+     "loc": [
+      "host_paths"
+     ],
+     "type": "list_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.start",
+  "tag": "host_paths:item-int",
+  "params": {
+   "reason": "x",
+   "host_paths": [
+    5
+   ]
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.start:\n1 validation error for StartSessionParams\nhost_paths.0\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/string_type",
+   "sent": "{\"reason\": \"x\", \"host_paths\": [5]}",
+   "errors": [
+    {
+     "loc": [
+      "host_paths",
+      0
+     ],
+     "type": "string_type"
+    }
+   ]
   }
  },
  {
@@ -42281,6 +43184,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -42321,6 +43228,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": true,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -42361,6 +43272,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": true,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -42401,6 +43316,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": false,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -42462,6 +43381,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": true,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -42502,6 +43425,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": true,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -42563,6 +43490,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": true,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -42603,6 +43534,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -42643,6 +43578,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": "x",
     "cold_wake_opt_out": false,
@@ -42725,6 +43664,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": "é😀",
     "cold_wake_opt_out": false,
@@ -42786,6 +43729,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": true,
@@ -42826,6 +43773,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": true,
@@ -42866,6 +43817,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -42927,6 +43882,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": true,
@@ -42967,6 +43926,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": true,
@@ -43028,6 +43991,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": true,
@@ -43087,6 +44054,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -43206,6 +44177,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -43246,6 +44221,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -43286,6 +44265,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -43452,6 +44435,10 @@
     "from_handoff": null,
     "review_of": null,
     "budget": null,
+    "node": null,
+    "resources": null,
+    "capabilities": null,
+    "host_paths": null,
     "worktree": null,
     "cwd": null,
     "cold_wake_opt_out": false,
@@ -45749,6 +46736,395 @@
       "zz_extra"
      ],
      "type": "extra_forbidden"
+    }
+   ]
+  }
+ },
+ {
+  "op": "pod_placement.get",
+  "tag": "valid-minimal",
+  "params": {},
+  "py": {
+   "ok": true,
+   "dump": {}
+  }
+ },
+ {
+  "op": "pod_placement.get",
+  "tag": "empty",
+  "params": {},
+  "py": {
+   "ok": true,
+   "dump": {}
+  }
+ },
+ {
+  "op": "pod_placement.get",
+  "tag": "extra-key",
+  "params": {
+   "zz_extra": 1
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for pod_placement.get:\n1 validation error for StatusParams\nzz_extra\n  Extra inputs are not permitted [type=extra_forbidden, input_value=1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/extra_forbidden",
+   "sent": "{\"zz_extra\": 1}",
+   "errors": [
+    {
+     "loc": [
+      "zz_extra"
+     ],
+     "type": "extra_forbidden"
+    }
+   ]
+  }
+ },
+ {
+  "op": "pod_placement.set",
+  "tag": "valid-minimal",
+  "params": {
+   "policy": {},
+   "reason": "x"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "policy": {},
+    "reason": "x"
+   }
+  }
+ },
+ {
+  "op": "pod_placement.set",
+  "tag": "empty",
+  "params": {},
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for pod_placement.set:\n2 validation errors for SetPodPlacementPolicyParams\npolicy\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.13/v/missing\nreason\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.13/v/missing",
+   "sent": "{}",
+   "errors": [
+    {
+     "loc": [
+      "policy"
+     ],
+     "type": "missing"
+    },
+    {
+     "loc": [
+      "reason"
+     ],
+     "type": "missing"
+    }
+   ]
+  }
+ },
+ {
+  "op": "pod_placement.set",
+  "tag": "extra-key",
+  "params": {
+   "policy": {},
+   "reason": "x",
+   "zz_extra": 1
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for pod_placement.set:\n1 validation error for SetPodPlacementPolicyParams\nzz_extra\n  Extra inputs are not permitted [type=extra_forbidden, input_value=1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/extra_forbidden",
+   "sent": "{\"policy\": {}, \"reason\": \"x\", \"zz_extra\": 1}",
+   "errors": [
+    {
+     "loc": [
+      "zz_extra"
+     ],
+     "type": "extra_forbidden"
+    }
+   ]
+  }
+ },
+ {
+  "op": "pod_placement.set",
+  "tag": "missing:policy",
+  "params": {
+   "reason": "x"
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for pod_placement.set:\n1 validation error for SetPodPlacementPolicyParams\npolicy\n  Field required [type=missing, input_value={'reason': 'x'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.13/v/missing",
+   "sent": "{\"reason\": \"x\"}",
+   "errors": [
+    {
+     "loc": [
+      "policy"
+     ],
+     "type": "missing"
+    }
+   ]
+  }
+ },
+ {
+  "op": "pod_placement.set",
+  "tag": "missing:reason",
+  "params": {
+   "policy": {}
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for pod_placement.set:\n1 validation error for SetPodPlacementPolicyParams\nreason\n  Field required [type=missing, input_value={'policy': {}}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.13/v/missing",
+   "sent": "{\"policy\": {}}",
+   "errors": [
+    {
+     "loc": [
+      "reason"
+     ],
+     "type": "missing"
+    }
+   ]
+  }
+ },
+ {
+  "op": "pod_placement.set",
+  "tag": "policy:null",
+  "params": {
+   "policy": null,
+   "reason": "x"
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for pod_placement.set:\n1 validation error for SetPodPlacementPolicyParams\npolicy\n  Input should be a valid dictionary [type=dict_type, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.13/v/dict_type",
+   "sent": "{\"policy\": null, \"reason\": \"x\"}",
+   "errors": [
+    {
+     "loc": [
+      "policy"
+     ],
+     "type": "dict_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "pod_placement.set",
+  "tag": "policy:valid",
+  "params": {
+   "policy": {},
+   "reason": "x"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "policy": {},
+    "reason": "x"
+   }
+  }
+ },
+ {
+  "op": "pod_placement.set",
+  "tag": "policy:obj-str",
+  "params": {
+   "policy": "x",
+   "reason": "x"
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for pod_placement.set:\n1 validation error for SetPodPlacementPolicyParams\npolicy\n  Input should be a valid dictionary [type=dict_type, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/dict_type",
+   "sent": "{\"policy\": \"x\", \"reason\": \"x\"}",
+   "errors": [
+    {
+     "loc": [
+      "policy"
+     ],
+     "type": "dict_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "pod_placement.set",
+  "tag": "policy:obj-extra",
+  "params": {
+   "policy": {
+    "zz_extra": 1
+   },
+   "reason": "x"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "policy": {
+     "zz_extra": 1
+    },
+    "reason": "x"
+   }
+  }
+ },
+ {
+  "op": "pod_placement.set",
+  "tag": "policy:obj-empty",
+  "params": {
+   "policy": {},
+   "reason": "x"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "policy": {},
+    "reason": "x"
+   }
+  }
+ },
+ {
+  "op": "pod_placement.set",
+  "tag": "reason:null",
+  "params": {
+   "policy": {},
+   "reason": null
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for pod_placement.set:\n1 validation error for SetPodPlacementPolicyParams\nreason\n  Input should be a valid string [type=string_type, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.13/v/string_type",
+   "sent": "{\"policy\": {}, \"reason\": null}",
+   "errors": [
+    {
+     "loc": [
+      "reason"
+     ],
+     "type": "string_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "pod_placement.set",
+  "tag": "reason:valid",
+  "params": {
+   "policy": {},
+   "reason": "x"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "policy": {},
+    "reason": "x"
+   }
+  }
+ },
+ {
+  "op": "pod_placement.set",
+  "tag": "reason:int",
+  "params": {
+   "policy": {},
+   "reason": 5
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for pod_placement.set:\n1 validation error for SetPodPlacementPolicyParams\nreason\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/string_type",
+   "sent": "{\"policy\": {}, \"reason\": 5}",
+   "errors": [
+    {
+     "loc": [
+      "reason"
+     ],
+     "type": "string_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "pod_placement.set",
+  "tag": "reason:bool",
+  "params": {
+   "policy": {},
+   "reason": true
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for pod_placement.set:\n1 validation error for SetPodPlacementPolicyParams\nreason\n  Input should be a valid string [type=string_type, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.13/v/string_type",
+   "sent": "{\"policy\": {}, \"reason\": true}",
+   "errors": [
+    {
+     "loc": [
+      "reason"
+     ],
+     "type": "string_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "pod_placement.set",
+  "tag": "reason:minlen-1",
+  "params": {
+   "policy": {},
+   "reason": ""
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for pod_placement.set:\n1 validation error for SetPodPlacementPolicyParams\nreason\n  String should have at least 1 character [type=string_too_short, input_value='', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/string_too_short",
+   "sent": "{\"policy\": {}, \"reason\": \"\"}",
+   "errors": [
+    {
+     "loc": [
+      "reason"
+     ],
+     "type": "string_too_short"
+    }
+   ]
+  }
+ },
+ {
+  "op": "pod_placement.set",
+  "tag": "reason:ws",
+  "params": {
+   "policy": {},
+   "reason": " "
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for pod_placement.set:\n1 validation error for SetPodPlacementPolicyParams\nreason\n  String should have at least 1 character [type=string_too_short, input_value=' ', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/string_too_short",
+   "sent": "{\"policy\": {}, \"reason\": \" \"}",
+   "errors": [
+    {
+     "loc": [
+      "reason"
+     ],
+     "type": "string_too_short"
+    }
+   ]
+  }
+ },
+ {
+  "op": "pod_placement.set",
+  "tag": "reason:unicode",
+  "params": {
+   "policy": {},
+   "reason": "é😀"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "policy": {},
+    "reason": "é😀"
+   }
+  }
+ },
+ {
+  "op": "pod_placement.set",
+  "tag": "two-missing",
+  "params": {},
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for pod_placement.set:\n2 validation errors for SetPodPlacementPolicyParams\npolicy\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.13/v/missing\nreason\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.13/v/missing",
+   "sent": "{}",
+   "errors": [
+    {
+     "loc": [
+      "policy"
+     ],
+     "type": "missing"
+    },
+    {
+     "loc": [
+      "reason"
+     ],
+     "type": "missing"
     }
    ]
   }
@@ -55248,7 +56624,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55377,7 +56754,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55441,7 +56819,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55486,7 +56865,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55619,7 +56999,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55642,7 +57023,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55709,7 +57091,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55732,7 +57115,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55755,7 +57139,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55822,7 +57207,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55845,7 +57231,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55868,7 +57255,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55935,7 +57323,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55958,7 +57347,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55981,7 +57371,8 @@
     "capability": "x",
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -56048,7 +57439,8 @@
     "capability": "é😀",
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -56093,7 +57485,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -56248,7 +57641,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 60,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -56447,7 +57841,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 60,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -56492,7 +57887,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 86400,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -56535,7 +57931,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -56641,8 +58038,165 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "é😀"
+    "reason": "é😀",
+    "mode": "read"
    }
+  }
+ },
+ {
+  "op": "session.grant_request",
+  "tag": "mode:null",
+  "params": {
+   "target": "x",
+   "reason": "x",
+   "mode": null
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.grant_request:\n1 validation error for RequestGrantParams\nmode\n  Input should be 'read' or 'write' [type=literal_error, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "sent": "{\"target\": \"x\", \"reason\": \"x\", \"mode\": null}",
+   "errors": [
+    {
+     "loc": [
+      "mode"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.grant_request",
+  "tag": "mode:valid",
+  "params": {
+   "target": "x",
+   "reason": "x",
+   "mode": "read"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "target": "x",
+    "kind": "credential",
+    "secret_name": null,
+    "project_id": null,
+    "var": null,
+    "capability": null,
+    "uses": "once",
+    "ttl_seconds": 3600,
+    "reason": "x",
+    "mode": "read"
+   }
+  }
+ },
+ {
+  "op": "session.grant_request",
+  "tag": "mode:enum-bad",
+  "params": {
+   "target": "x",
+   "reason": "x",
+   "mode": "zzz-bad"
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.grant_request:\n1 validation error for RequestGrantParams\nmode\n  Input should be 'read' or 'write' [type=literal_error, input_value='zzz-bad', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "sent": "{\"target\": \"x\", \"reason\": \"x\", \"mode\": \"zzz-bad\"}",
+   "errors": [
+    {
+     "loc": [
+      "mode"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.grant_request",
+  "tag": "mode:enum-case",
+  "params": {
+   "target": "x",
+   "reason": "x",
+   "mode": "READ"
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.grant_request:\n1 validation error for RequestGrantParams\nmode\n  Input should be 'read' or 'write' [type=literal_error, input_value='READ', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "sent": "{\"target\": \"x\", \"reason\": \"x\", \"mode\": \"READ\"}",
+   "errors": [
+    {
+     "loc": [
+      "mode"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.grant_request",
+  "tag": "mode:int",
+  "params": {
+   "target": "x",
+   "reason": "x",
+   "mode": 5
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.grant_request:\n1 validation error for RequestGrantParams\nmode\n  Input should be 'read' or 'write' [type=literal_error, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "sent": "{\"target\": \"x\", \"reason\": \"x\", \"mode\": 5}",
+   "errors": [
+    {
+     "loc": [
+      "mode"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.grant_request",
+  "tag": "mode:bool",
+  "params": {
+   "target": "x",
+   "reason": "x",
+   "mode": true
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.grant_request:\n1 validation error for RequestGrantParams\nmode\n  Input should be 'read' or 'write' [type=literal_error, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "sent": "{\"target\": \"x\", \"reason\": \"x\", \"mode\": true}",
+   "errors": [
+    {
+     "loc": [
+      "mode"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.grant_request",
+  "tag": "mode:unicode",
+  "params": {
+   "target": "x",
+   "reason": "x",
+   "mode": "é😀"
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.grant_request:\n1 validation error for RequestGrantParams\nmode\n  Input should be 'read' or 'write' [type=literal_error, input_value='é😀', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "sent": "{\"target\": \"x\", \"reason\": \"x\", \"mode\": \"é😀\"}",
+   "errors": [
+    {
+     "loc": [
+      "mode"
+     ],
+     "type": "literal_error"
+    }
+   ]
   }
  },
  {
@@ -74553,6 +76107,290 @@
      "type": "missing"
     }
    ]
+  }
+ },
+ {
+  "op": "agent_auth.manifest",
+  "tag": "valid-minimal",
+  "params": {},
+  "py": {
+   "ok": true,
+   "dump": {}
+  }
+ },
+ {
+  "op": "agent_auth.manifest",
+  "tag": "empty",
+  "params": {},
+  "py": {
+   "ok": true,
+   "dump": {}
+  }
+ },
+ {
+  "op": "agent_auth.manifest",
+  "tag": "extra-key",
+  "params": {
+   "zz_extra": 1
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for agent_auth.manifest:\n1 validation error for AgentAuthManifestParams\nzz_extra\n  Extra inputs are not permitted [type=extra_forbidden, input_value=1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/extra_forbidden",
+   "sent": "{\"zz_extra\": 1}",
+   "errors": [
+    {
+     "loc": [
+      "zz_extra"
+     ],
+     "type": "extra_forbidden"
+    }
+   ]
+  }
+ },
+ {
+  "op": "agent_auth.policy_check",
+  "tag": "valid-minimal",
+  "params": {
+   "var": "x"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "var": "x",
+    "template": null
+   }
+  }
+ },
+ {
+  "op": "agent_auth.policy_check",
+  "tag": "empty",
+  "params": {},
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for agent_auth.policy_check:\n1 validation error for AgentAuthPolicyCheckParams\nvar\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.13/v/missing",
+   "sent": "{}",
+   "errors": [
+    {
+     "loc": [
+      "var"
+     ],
+     "type": "missing"
+    }
+   ]
+  }
+ },
+ {
+  "op": "agent_auth.policy_check",
+  "tag": "extra-key",
+  "params": {
+   "var": "x",
+   "zz_extra": 1
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for agent_auth.policy_check:\n1 validation error for AgentAuthPolicyCheckParams\nzz_extra\n  Extra inputs are not permitted [type=extra_forbidden, input_value=1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/extra_forbidden",
+   "sent": "{\"var\": \"x\", \"zz_extra\": 1}",
+   "errors": [
+    {
+     "loc": [
+      "zz_extra"
+     ],
+     "type": "extra_forbidden"
+    }
+   ]
+  }
+ },
+ {
+  "op": "agent_auth.policy_check",
+  "tag": "missing:var",
+  "params": {},
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for agent_auth.policy_check:\n1 validation error for AgentAuthPolicyCheckParams\nvar\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.13/v/missing",
+   "sent": "{}",
+   "errors": [
+    {
+     "loc": [
+      "var"
+     ],
+     "type": "missing"
+    }
+   ]
+  }
+ },
+ {
+  "op": "agent_auth.policy_check",
+  "tag": "var:null",
+  "params": {
+   "var": null
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for agent_auth.policy_check:\n1 validation error for AgentAuthPolicyCheckParams\nvar\n  Input should be a valid string [type=string_type, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.13/v/string_type",
+   "sent": "{\"var\": null}",
+   "errors": [
+    {
+     "loc": [
+      "var"
+     ],
+     "type": "string_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "agent_auth.policy_check",
+  "tag": "var:valid",
+  "params": {
+   "var": "x"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "var": "x",
+    "template": null
+   }
+  }
+ },
+ {
+  "op": "agent_auth.policy_check",
+  "tag": "var:int",
+  "params": {
+   "var": 5
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for agent_auth.policy_check:\n1 validation error for AgentAuthPolicyCheckParams\nvar\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/string_type",
+   "sent": "{\"var\": 5}",
+   "errors": [
+    {
+     "loc": [
+      "var"
+     ],
+     "type": "string_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "agent_auth.policy_check",
+  "tag": "var:bool",
+  "params": {
+   "var": true
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for agent_auth.policy_check:\n1 validation error for AgentAuthPolicyCheckParams\nvar\n  Input should be a valid string [type=string_type, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.13/v/string_type",
+   "sent": "{\"var\": true}",
+   "errors": [
+    {
+     "loc": [
+      "var"
+     ],
+     "type": "string_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "agent_auth.policy_check",
+  "tag": "var:unicode",
+  "params": {
+   "var": "é😀"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "var": "é😀",
+    "template": null
+   }
+  }
+ },
+ {
+  "op": "agent_auth.policy_check",
+  "tag": "template:null",
+  "params": {
+   "var": "x",
+   "template": null
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "var": "x",
+    "template": null
+   }
+  }
+ },
+ {
+  "op": "agent_auth.policy_check",
+  "tag": "template:valid",
+  "params": {
+   "var": "x",
+   "template": "x"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "var": "x",
+    "template": "x"
+   }
+  }
+ },
+ {
+  "op": "agent_auth.policy_check",
+  "tag": "template:int",
+  "params": {
+   "var": "x",
+   "template": 5
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for agent_auth.policy_check:\n1 validation error for AgentAuthPolicyCheckParams\ntemplate\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/string_type",
+   "sent": "{\"var\": \"x\", \"template\": 5}",
+   "errors": [
+    {
+     "loc": [
+      "template"
+     ],
+     "type": "string_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "agent_auth.policy_check",
+  "tag": "template:bool",
+  "params": {
+   "var": "x",
+   "template": true
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for agent_auth.policy_check:\n1 validation error for AgentAuthPolicyCheckParams\ntemplate\n  Input should be a valid string [type=string_type, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.13/v/string_type",
+   "sent": "{\"var\": \"x\", \"template\": true}",
+   "errors": [
+    {
+     "loc": [
+      "template"
+     ],
+     "type": "string_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "agent_auth.policy_check",
+  "tag": "template:unicode",
+  "params": {
+   "var": "x",
+   "template": "é😀"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "var": "x",
+    "template": "é😀"
+   }
   }
  },
  {

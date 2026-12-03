@@ -2160,8 +2160,8 @@ class SqliteWriteTxn(SqliteReadView):
             "INSERT INTO session_grants (id, target_engine_session_id, kind, var, "
             "project_id, secret_name, capability, uses, ttl_seconds, reason, "
             "requested_by, requested_at, state, decided_by, decided_at, "
-            "decision_reason, expires_at, revoked_by, revoked_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "decision_reason, expires_at, revoked_by, revoked_at, mode) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 grant.id,
                 grant.target_engine_session_id,
@@ -2182,6 +2182,7 @@ class SqliteWriteTxn(SqliteReadView):
                 _iso_or_none(grant.expires_at),
                 grant.revoked_by,
                 _iso_or_none(grant.revoked_at),
+                grant.mode,
             ),
         )
 
@@ -3162,6 +3163,7 @@ def _row_to_session_grant(row: sqlite3.Row) -> SessionGrant:
         expires_at=_opt_time(row, "expires_at"),
         revoked_by=_opt(row, "revoked_by"),
         revoked_at=_opt_time(row, "revoked_at"),
+        mode=row["mode"],
     )
 
 

@@ -462,6 +462,7 @@ vocab!(GrantKind {
     Capability
 });
 vocab!(GrantUses { Once, Ttl });
+vocab!(GrantMode { Read, Write });
 vocab!(GrantState {
     Pending,
     Approved,
@@ -493,6 +494,9 @@ pub struct SessionGrant {
     pub expires_at: Option<Moment>,
     pub revoked_by: Option<String>,
     pub revoked_at: Option<Moment>,
+    /// WI-5134: `read` fetches the secret, `write` stores one value into it.
+    #[serde(default)]
+    pub mode: GrantMode,
 }
 
 impl SessionGrant {
@@ -1252,6 +1256,7 @@ mod tests {
             expires_at: Some(now),
             revoked_by: None,
             revoked_at: None,
+            mode: GrantMode::Read,
         };
         assert_eq!(grant.effective_state(now), "expired");
         assert_eq!(
