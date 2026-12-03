@@ -173,6 +173,22 @@ impl GraftProvider {
         Ok(Self::new(state_dir.join(CREDENTIAL_DIR), minter).with_settings(settings))
     }
 
+    /// Check the configured mint token's expiry and scopes against the
+    /// graft-sourced project repos (WI-5133). `None` when no mint token is
+    /// configured. Nothing of the token is returned or logged.
+    pub fn mint_token_check<'a>(
+        &self,
+        repos: impl IntoIterator<Item = &'a str>,
+        now: i64,
+    ) -> Option<crate::error::Result<crate::graft_mint::MintTokenCheck>> {
+        let file = self.settings.mint_token_file.as_deref()?;
+        Some(crate::graft_mint::check_mint_token_file(
+            file.as_ref(),
+            repos,
+            now,
+        ))
+    }
+
     /// The provider over `state_dir` with an explicit minter (tests mint
     /// without a graft server). Naming a minter explicitly enables minting:
     /// the deployment flag only gates the environment-driven constructor.

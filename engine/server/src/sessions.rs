@@ -783,6 +783,24 @@ fn note_graft_token_unavailable(link: &crate::agent_stream::PodLink, id: Uuid, w
     let _ = link.ingest(link.next_offset(), note.as_bytes());
 }
 
+/// The refusal a pod start returns when its graft token cannot be minted
+/// (WI-5133): the repo and line, and graft's own reason. No token value is
+/// ever part of it.
+fn graft_mint_refusal(
+    source: &vogt_engine_contract::source::SourceDescriptor,
+    why: &str,
+) -> String {
+    let repo = match &source.location {
+        vogt_engine_contract::source::SourceLocation::Graft { repo, .. } => repo.as_str(),
+        _ => "?",
+    };
+    format!(
+        "session not started: the engine could not mint a graft token for repo \
+         {repo:?} line {:?}: {why}",
+        source.reference
+    )
+}
+
 /// The model names Claude Code resolves itself: the aliases `opus`,
 /// `sonnet`, `haiku` and `fable`, and a `claude-…` id, each optionally with
 /// Claude Code's `[1m]` context-window suffix. A model outside this set on
@@ -1323,6 +1341,7 @@ impl SessionRegistry {
         tokio::spawn(async move {
             let auth = crate::agent_stream::global();
             let mut minted: Option<crate::source_provider::CredentialHandle> = None;
+            let mut mint_refused: Option<String> = None;
             // The uid of the pod this task owns: every delete names it, so a
             // late teardown cannot remove a later incarnation's pod.
             let mut pod_uid = adopted_uid;
@@ -1342,10 +1361,11 @@ impl SessionRegistry {
                             "the project names no graft source",
                         );
                     } else if provider.mints_credentials() && graft_source {
-                        // A mint failure must not take sessions down with the
-                        // graft server: the pod starts, without a token, and
-                        // the session says why. A missing token fails the
-                        // clone loudly rather than widening to the shared one.
+                        // A mint failure refuses the start (WI-5133): a pod
+                        // without its token boots an empty workspace and
+                        // burns the session, so no pod is created and the
+                        // caller hears which repo and what graft said (for
+                        // example a missing `repo:<name>:read` scope).
                         match provider.mint_credential(&source, &request).await {
                             Ok(handle) => {
                                 auth.stash_source_credential(id, handle.clone()).await;
@@ -1355,7 +1375,9 @@ impl SessionRegistry {
                                 minted = Some(handle);
                             }
                             Err(e) => {
-                                note_graft_token_unavailable(&link, id, &e.to_string());
+                                let message = graft_mint_refusal(&source, &e.to_string());
+                                mint_refused = Some(message.clone());
+                                return Err(ApiError::BadGateway(message));
                             }
                         }
                     } else if !git_source && provider.shared_credential().is_some() {
@@ -1382,9 +1404,10 @@ impl SessionRegistry {
                     }
                     Err(e) => {
                         tracing::warn!(session = %id, error = %e, "creating the session pod failed");
-                        let _ = created_tx.send(Err(match &e {
-                            ApiError::Conflict(m) => ApiError::Conflict(m.clone()),
-                            other => ApiError::Internal(other.to_string()),
+                        let _ = created_tx.send(Err(match (&e, mint_refused.take()) {
+                            (_, Some(m)) => ApiError::BadGateway(m),
+                            (ApiError::Conflict(m), None) => ApiError::Conflict(m.clone()),
+                            (other, None) => ApiError::Internal(other.to_string()),
                         }));
                         auth.withdraw(id).await;
                         let note = format!("\r\nsession pod could not be created: {e}\r\n");
@@ -1835,11 +1858,19 @@ impl SessionRegistry {
         // no session row is left behind (WI-4232). Any other outcome, or no
         // answer in time, leaves the session as the background task finds it.
         if let Some((_, wait)) = self.pod_create_waits.remove(&id) {
-            if let Ok(Ok(Err(ApiError::Conflict(message)))) =
-                tokio::time::timeout(POD_CREATE_WAIT, wait).await
-            {
-                let _ = self.remove(id);
-                return Err(ApiError::Conflict(message));
+            // A refused graft mint fails it the same way (WI-5133): the start
+            // is refused with the repo and graft's reason, not left to boot
+            // an empty pod.
+            match tokio::time::timeout(POD_CREATE_WAIT, wait).await {
+                Ok(Ok(Err(ApiError::Conflict(message)))) => {
+                    let _ = self.remove(id);
+                    return Err(ApiError::Conflict(message));
+                }
+                Ok(Ok(Err(ApiError::BadGateway(message)))) => {
+                    let _ = self.remove(id);
+                    return Err(ApiError::BadGateway(message));
+                }
+                _ => {}
             }
         }
         Ok(session)
