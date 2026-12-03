@@ -844,6 +844,7 @@ class Charter(Entity):
 
 GrantKind = Literal["credential", "capability"]
 GrantUses = Literal["once", "ttl"]
+GrantMode = Literal["read", "write"]
 GrantState = Literal["pending", "approved", "denied", "revoked"]
 
 
@@ -876,6 +877,9 @@ class SessionGrant(Entity):
     expires_at: datetime | None = None
     revoked_by: str | None = None
     revoked_at: datetime | None = None
+    # WI-5134: `read` lets the session fetch the secret; `write` lets it store
+    # one value there instead. Neither ever stands in for the other.
+    mode: GrantMode = "read"
 
     def effective_state(
         self, now: datetime

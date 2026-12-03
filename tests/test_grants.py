@@ -194,6 +194,7 @@ def test_a_person_approves_and_the_engine_holds_it_before_the_record_says_so(
         "project_id": "infra",
         "secret_name": SECRET,
         "uses": "ttl",
+        "mode": "read",
         "expires_at": sent["expires_at"],
         # The purpose the person approved rides to the session (F5).
         "reason": "the worker needs the emulator key",
@@ -442,3 +443,82 @@ def test_a_pending_grant_is_an_inbox_entry_until_it_is_decided(ctx: AppContext) 
         for e in list_inbox(ctx, InboxListParams()).entries
         if e.kind == "session.grant_request"
     ]
+
+
+# -- write grants (WI-5134) --------------------------------------------------
+
+
+def test_a_write_grant_is_recorded_sent_and_shown_as_a_write(ctx: AppContext) -> None:
+    grant_id = ask(as_agent(ctx, "eng-worker"), mode="write")
+    (row,) = list_grants(ctx, ListGrantsParams()).grants
+    assert row.mode == "write"
+    assert row.uses == "once"
+    (entry,) = [
+        e
+        for e in list_inbox(ctx, InboxListParams()).entries
+        if e.kind == "session.grant_request"
+    ]
+    assert entry.title.startswith("[WRITE] Grant request:")
+    assert "asks to WRITE" in entry.summary
+    assert "one store" in entry.summary
+    assert entry.evidence_snapshot is not None
+    assert entry.evidence_snapshot["mode"] == "write"
+
+    decided = decide_grant(
+        ctx, DecideGrantParams(id=grant_id, decision="approve", reason=WHY)
+    ).grant
+    assert decided.state == "approved"
+    assert decided.mode == "write"
+
+
+def test_a_read_grant_defaults_and_its_inbox_entry_is_unchanged(
+    ctx: AppContext, engine: GrantEngine
+) -> None:
+    grant_id = ask(as_agent(ctx, "eng-worker"))
+    (row,) = list_grants(ctx, ListGrantsParams()).grants
+    assert row.mode == "read"
+    (entry,) = [
+        e
+        for e in list_inbox(ctx, InboxListParams()).entries
+        if e.kind == "session.grant_request"
+    ]
+    assert entry.title.startswith("Grant request:")
+    assert "one fetch" in entry.summary
+    decide_grant(ctx, DecideGrantParams(id=grant_id, decision="approve", reason=WHY))
+    ((_, sent),) = engine.applied
+    assert sent["mode"] == "read"
+
+
+def test_a_write_grant_needs_a_named_secret_and_project(ctx: AppContext) -> None:
+    with pytest.raises(InvalidRequest):
+        ask(as_agent(ctx, "eng-worker"), mode="write", secret_name=None)
+    with pytest.raises(InvalidRequest):
+        ask(as_agent(ctx, "eng-worker"), mode="write", project_id="-x")
+
+
+def test_an_engine_that_ignores_mode_has_the_write_grant_taken_back(
+    ctx: AppContext, engine: GrantEngine
+) -> None:
+    grant_id = ask(as_agent(ctx, "eng-worker"), mode="write")
+    real = engine.__call__
+
+    def old_engine(
+        url: str, headers: dict[str, str], body: bytes = b"", method: str = "GET"
+    ) -> tuple[int, bytes]:
+        status, reply = real(url, headers, body, method)
+        if method == "POST" and url.endswith("/grants") and status == 200:
+            held = json.loads(reply)
+            held.pop("mode", None)
+            return status, json.dumps(held).encode()
+        return status, reply
+
+    old = dataclasses.replace(
+        ctx, engine=EngineClient(base_url="http://127.0.0.1:8910", transport=old_engine)
+    )
+    with pytest.raises(Conflict, match="does not support write grants"):
+        decide_grant(
+            old, DecideGrantParams(id=grant_id, decision="approve", reason=WHY)
+        )
+    assert engine.revoked == [("eng-worker", grant_id)]
+    (row,) = list_grants(ctx, ListGrantsParams()).grants
+    assert row.state == "pending"

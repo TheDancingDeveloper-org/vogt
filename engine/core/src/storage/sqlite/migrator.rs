@@ -541,6 +541,39 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn a_grant_from_before_0034_reads_back_as_a_read_grant() {
+        // WI-5134: every grant before write grants existed was a read grant.
+        let dir = std::env::temp_dir().join(format!("vogt-0034-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let old = dir.join("before-grant-mode");
+        std::fs::create_dir_all(&old).unwrap();
+        for (id, sql) in embedded::DECLARED {
+            if id < &"0034" {
+                std::fs::write(old.join(format!("{id}.sql")), sql).unwrap();
+            }
+        }
+        let mut conn = connect(&dir.join("db.sqlite")).unwrap();
+        migrate(&mut conn, "declared", Some(&old), "old", "2026-01-01T00:00:00Z").unwrap();
+        conn.execute_batch(
+            "INSERT INTO actors (id, identity_ref, kind, display_name, created_at) \
+             VALUES ('act_old', 'local:old', 'human', 'Old', '2026-01-01T00:00:00Z'); \
+             INSERT INTO session_grants (id, target_engine_session_id, kind, var, project_id, \
+             secret_name, uses, ttl_seconds, reason, requested_by, requested_at, state) \
+             VALUES ('grt_old', 'eng-old', 'credential', 'GRANT_X', 'infra', 'X', 'once', 600, \
+             'asked before write grants', 'act_old', '2026-01-01T00:00:00Z', 'pending');",
+        )
+        .unwrap();
+        let report = migrate(&mut conn, "declared", None, "new", "2026-01-02T00:00:00Z").unwrap();
+        assert!(report.applied.iter().any(|id| id == "0034_session_grant_mode"));
+        let mode: String = conn
+            .query_row("SELECT mode FROM session_grants WHERE id = 'grt_old'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "read");
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn failing_migration_conn(tag: &str) -> (Connection, PathBuf) {
         let dir = std::env::temp_dir().join(format!("vogt-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

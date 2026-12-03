@@ -1587,13 +1587,27 @@ fn grant_entry(
         py_none(grant.project_id.as_deref()),
         py_none(grant.var.as_deref())
     );
-    let uses = if grant.uses.to_string() == "once" {
-        "one fetch"
+    // WI-5134: a write grant says so first, so the person knows they are
+    // approving a secret write, not a read.
+    let write = grant.mode == crate::core::GrantMode::Write;
+    let (act, acts) = if write {
+        ("store", "stores")
     } else {
-        "any number of fetches"
+        ("fetch", "fetches")
+    };
+    let uses = if grant.uses.to_string() == "once" {
+        format!("one {act}")
+    } else {
+        format!("any number of {acts}")
+    };
+    let marker = if write { "[WRITE] " } else { "" };
+    let asks = if write {
+        "asks to WRITE (store a value into)"
+    } else {
+        "asks for"
     };
     let asked = format!(
-        "{requested_by} asks for {item} for {who}: {uses}, for {} min once approved. Reason: {}",
+        "{marker}{requested_by} {asks} {item} for {who}: {uses}, for {} min once approved. Reason: {}",
         grant.ttl_seconds / 60,
         grant.reason
     );
@@ -1626,7 +1640,7 @@ fn grant_entry(
         occurred_at: Some(grant.requested_at),
         observed_at: None,
         title: &format!(
-            "{}Grant request: {} for session {label}",
+            "{}{marker}Grant request: {} for session {label}",
             if refusal.is_some() {
                 "Not approvable — "
             } else {
@@ -1673,6 +1687,7 @@ fn grant_entry(
                 "secret_name": grant.secret_name,
                 "uses": grant.uses.to_string(),
                 "ttl_seconds": grant.ttl_seconds,
+                "mode": grant.mode.to_string(),
             },
         }),
     }))

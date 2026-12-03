@@ -5365,6 +5365,11 @@ class SessionGrantView(Result):
     expires_at: datetime | None = None
     revoked_by: str | None = None
     revoked_at: datetime | None = None
+    mode: Literal["read", "write"] = Field(
+        default="read",
+        description="`read`: the session may fetch the secret. `write`: it may "
+        "store one value there (`vogt-agent-auth store VAR`), never fetch it.",
+    )
 
 
 class SessionGrantResult(Result):
@@ -5413,6 +5418,13 @@ class RequestGrantParams(Params):
     )
     reason: Reason = Field(
         description="Why the target needs it. The approver reads this."
+    )
+    mode: Literal["read", "write"] = Field(
+        default="read",
+        description="`read` (default): fetch the secret with `vogt-agent-auth "
+        "fetch VAR`. `write`: store one value into it with `vogt-agent-auth "
+        "store VAR`, for a credential the session just produced or rotated; a "
+        "write grant never fetches, and a read grant never stores.",
     )
 
 

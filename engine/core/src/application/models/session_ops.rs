@@ -10,7 +10,7 @@ use super::views::{
     default_write_result_mode, AgentActivityEvent, AgentActivitySessionSummary, AgentCliRow,
     BindSessionWorkResultEngineLabel, DecideGrantParamsDecision, DecisionOptionModel, DecisionView,
     HistoryListParamsMode, HistoryOutputMatch, HistorySessionRow, ListDecisionsParamsState,
-    ListGrantsParamsState, ListSessionsParamsMode, ListSessionsParamsOrder, RequestGrantParamsKind,
+    ListGrantsParamsState, ListSessionsParamsMode, ListSessionsParamsOrder, RequestGrantParamsKind, RequestGrantParamsMode,
     RequestGrantParamsUses, SessionApprovalOption, SessionBlocked, SessionBudgetParams,
     SessionChange, SessionDigest, SessionGrantView, SessionInputParamsKeysItem,
     SessionInputResultKeysItem, SessionReply, SessionScreenResult, SessionSummary, SessionSweepRow,
@@ -606,6 +606,9 @@ pub struct RequestGrantParams {
     /// Why the target needs it. The approver reads this.
     #[schemars(length(min = 1))]
     pub reason: String,
+    /// `read` (default): fetch the secret with `vogt-agent-auth fetch VAR`. `write`: store one value into it with `vogt-agent-auth store VAR`, for a credential the session just produced or rotated; a write grant never fetches, and a read grant never stores.
+    #[serde(default = "default_request_grant_params_mode")]
+    pub mode: RequestGrantParamsMode,
 }
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1431,6 +1434,10 @@ fn default_request_grant_params_kind() -> RequestGrantParamsKind {
 
 fn default_request_grant_params_uses() -> RequestGrantParamsUses {
     RequestGrantParamsUses::Once
+}
+
+fn default_request_grant_params_mode() -> RequestGrantParamsMode {
+    RequestGrantParamsMode::Read
 }
 
 fn default_request_grant_params_ttl_seconds() -> i64 {

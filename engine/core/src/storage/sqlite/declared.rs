@@ -2516,7 +2516,7 @@ impl<I: IdFactory> WriteTxn for SqliteWrite<I> {
     }
     fn insert_session_grant(&mut self, grant: &SessionGrant) -> Result<(), VogtError> {
         self.view.conn.execute(
-            "INSERT INTO session_grants (id, target_engine_session_id, kind, var, project_id, secret_name, capability, uses, ttl_seconds, reason, requested_by, requested_at, state, decided_by, decided_at, decision_reason, expires_at, revoked_by, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO session_grants (id, target_engine_session_id, kind, var, project_id, secret_name, capability, uses, ttl_seconds, reason, requested_by, requested_at, state, decided_by, decided_at, decision_reason, expires_at, revoked_by, revoked_at, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 grant.id, grant.target_engine_session_id, vocab_text(grant.kind), grant.var,
                 grant.project_id, grant.secret_name, grant.capability, vocab_text(grant.uses),
@@ -2524,6 +2524,7 @@ impl<I: IdFactory> WriteTxn for SqliteWrite<I> {
                 vocab_text(grant.state), grant.decided_by, grant.decided_at,
                 grant.decision_reason, grant.expires_at, grant.revoked_by,
                 grant.revoked_at,
+                vocab_text(grant.mode),
             ],
         ).map(|_| ()).map_err(sql_err)
     }
@@ -3254,6 +3255,7 @@ fn row_session_grant(row: &Row<'_>) -> rusqlite::Result<SessionGrant> {
         expires_at: opt_moment(row, "expires_at")?,
         revoked_by: row.get("revoked_by")?,
         revoked_at: opt_moment(row, "revoked_at")?,
+        mode: vocab_cell(row, "mode")?,
     })
 }
 
@@ -5393,6 +5395,7 @@ mod more {
             expires_at: None,
             revoked_by: None,
             revoked_at: None,
+            mode: crate::core::GrantMode::Read,
         })
         .unwrap();
         txn.commit().unwrap();

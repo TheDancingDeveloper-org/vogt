@@ -463,7 +463,13 @@ fn grant_request_push(
         }
     });
     let what = if var.is_empty() { "a grant" } else { var };
-    let title = format!("{name} asks for {what}");
+    // WI-5134: a write grant says so up front, so the person knows they are
+    // approving a secret write, not a read.
+    let title = if field("mode") == "write" {
+        format!("[WRITE] {name} asks to write {what}")
+    } else {
+        format!("{name} asks for {what}")
+    };
     let body = match summary.get("uses").and_then(|v| v.as_i64()) {
         Some(n) => format!("{n} use(s). Approve or deny it in the Inbox."),
         None => "Approve or deny it in the Inbox.".to_string(),
@@ -474,6 +480,7 @@ fn grant_request_push(
         "session_id": target,
         "needs": "person",
         "boundary": "credential",
+        "mode": if field("mode") == "write" { "write" } else { "read" },
         "url": "/#/inbox",
     });
     Some(PushMessage { title, body, data })
@@ -832,6 +839,13 @@ mod tests {
         })
         .unwrap();
         assert_eq!(push.title, "A session asks for a grant");
+
+        // A write grant is marked as one (WI-5134).
+        let mut write = summary.clone();
+        write["mode"] = json!("write");
+        let push = grant_request_push("session.grant_requested", &write, |_| None).unwrap();
+        assert_eq!(push.title, "[WRITE] abc asks to write GH_TOKEN");
+        assert_eq!(push.data["mode"], "write");
 
         for kind in ["session.grant_decided", "drift.raised", "work.created"] {
             assert!(
