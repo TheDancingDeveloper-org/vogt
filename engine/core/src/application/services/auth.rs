@@ -183,11 +183,20 @@ fn list_tokens<C: Clock, I: IdFactory>(
     ctx: &AppContext<C, I>,
     params: &Value,
 ) -> Result<Value, VogtError> {
-    let include_revoked = params["include_revoked"].as_bool().unwrap_or(false);
+    let text = |key: &str| params[key].as_str().map(str::to_string);
+    let filter = crate::storage::interface::TokenFilter {
+        include_revoked: params["include_revoked"].as_bool().unwrap_or(false),
+        actor: text("actor"),
+        kind: text("kind"),
+        name: text("name"),
+    };
     let limit = params["limit"].as_i64().unwrap_or(100);
+    let offset = params["offset"].as_i64().unwrap_or(0);
     let view = ctx.declared.read()?;
-    let tokens = view.list_tokens(include_revoked, limit)?;
-    Ok(serde_json::json!({ "tokens": tokens }))
+    let (tokens, total) = view.search_tokens(&filter, limit, offset)?;
+    let end = offset + tokens.len() as i64;
+    let next_offset = (end < total).then_some(end);
+    Ok(serde_json::json!({ "tokens": tokens, "total": total, "next_offset": next_offset }))
 }
 
 /// `token.revoke`, as the registry calls it.
@@ -1153,6 +1162,81 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// `token.list` narrows by actor, kind and name, pages past newer tokens
+    /// to an older person's login, and shows revocation (WI-5135).
+    #[test]
+    fn auth_token_list_filters_pages_and_shows_revocation() {
+        let _gate = throttle_gate()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        throttle_reset();
+        let (dir, built) = fresh("token-list");
+        create_user_op(
+            &built,
+            serde_json::json!({"username": "ada", "password": PASSWORD, "reason": "first"}),
+        )
+        .unwrap();
+        cheapen(&dir, "ada", PASSWORD);
+        let login = login_op(
+            &built,
+            serde_json::json!({"username": "ada", "password": PASSWORD}),
+        )
+        .unwrap();
+        let human = token_of(&login);
+        let human_ref = human.actor_identity_ref.clone().unwrap();
+        create_actor_op(
+            &built,
+            serde_json::json!({"identity_ref": "agent:worker", "kind": "agent",
+                "display_name": "Worker", "reason": "test"}),
+        )
+        .unwrap();
+        for n in 0..4 {
+            issue_token_op(
+                &built,
+                serde_json::json!({"actor": "agent:worker", "name": format!("Worker_{n}"),
+                    "scopes": "read", "reason": "test"}),
+            )
+            .unwrap();
+        }
+        let list = |params: Value| list_tokens_op(&built, params).unwrap();
+        let ids = |page: &Value| -> Vec<String> {
+            page["tokens"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["id"].as_str().unwrap().to_string())
+                .collect()
+        };
+
+        let by_actor = list(serde_json::json!({"actor": human_ref}));
+        assert_eq!(ids(&by_actor), vec![human.id.clone()]);
+        assert_eq!(list(serde_json::json!({"actor": "agent:"}))["total"], 4);
+        assert_eq!(list(serde_json::json!({"actor": "agent"}))["total"], 0);
+        assert_eq!(list(serde_json::json!({"kind": "session"}))["total"], 1);
+        assert_eq!(list(serde_json::json!({"kind": "api"}))["total"], 4);
+        assert_eq!(list(serde_json::json!({"name": "worker_2"}))["total"], 1);
+        assert_eq!(list(serde_json::json!({"name": "_"}))["total"], 4);
+        assert_eq!(list(serde_json::json!({"name": "%"}))["total"], 0);
+
+        let first = list(serde_json::json!({"limit": 3}));
+        assert_eq!(first["total"], 5);
+        assert_eq!(first["next_offset"], 3);
+        assert!(!ids(&first).contains(&human.id));
+        let rest = list(serde_json::json!({"limit": 3, "offset": 3}));
+        assert!(rest["next_offset"].is_null());
+        assert!(ids(&rest).contains(&human.id));
+
+        revoke_token_op(
+            &built,
+            serde_json::json!({"id": human.id, "reason": "exposed"}),
+        )
+        .unwrap();
+        assert_eq!(list(serde_json::json!({"actor": human_ref}))["total"], 0);
+        let shown = list(serde_json::json!({"actor": human_ref, "include_revoked": true}));
+        assert_eq!(shown["tokens"][0]["revoked_reason"], "exposed");
+        assert!(shown["tokens"][0]["revoked_at"].is_string());
+    }
+
     fn fresh(name: &str) -> (std::path::PathBuf, crate::application::context::Built) {
         fresh_at(name, crate::core::Moment::from_unix(1_700_000_000, 0))
     }
@@ -1805,7 +1889,7 @@ mod tests {
         };
         assert_eq!(message, "the presented token is not valid");
         assert_eq!(
-            details,
+            *details,
             serde_json::json!({
                 "reason_code": "expired",
                 "expires_at": expired_iso,
@@ -1823,7 +1907,7 @@ mod tests {
             panic!("an unknown token carries its diagnosis: {guessed:?}");
         };
         assert_eq!(
-            details,
+            *details,
             serde_json::json!({"reason_code": "unknown_token", "diagnosis": "Unknown token"})
         );
 
@@ -1869,7 +1953,7 @@ mod tests {
             panic!("a revoked token carries its diagnosis: {revived:?}");
         };
         assert_eq!(
-            details,
+            *details,
             serde_json::json!({
                 "reason_code": "revoked",
                 "revoked_at": revoked_iso,

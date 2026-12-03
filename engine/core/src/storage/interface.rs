@@ -26,6 +26,17 @@ use crate::storage::observed_types::{
     AppendStats, DepRefRow, PendingObservation, PruneReport, TranscriptCursor,
 };
 
+/// How `token.list` narrows the token store (WI-5135). `actor` matches the
+/// identity_ref exactly, or as a prefix when it ends in ':'; `name` is a
+/// case-insensitive substring; `kind` is the token's stored kind.
+#[derive(Debug, Clone, Default)]
+pub struct TokenFilter {
+    pub include_revoked: bool,
+    pub actor: Option<String>,
+    pub kind: Option<String>,
+    pub name: Option<String>,
+}
+
 /// What `migrate()` did, so `status` and CI can say it plainly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MigrationReport {
@@ -424,11 +435,20 @@ pub trait ReadView {
 
     fn token_by_hash(&self, token_hash: &str) -> Result<Option<Token>, crate::errors::VogtError>;
     fn token_by_id(&self, token_id: &str) -> Result<Option<Token>, crate::errors::VogtError>;
+    #[cfg(test)]
     fn list_tokens(
         &self,
         include_revoked: bool,
         limit: i64,
     ) -> Result<Vec<Token>, crate::errors::VogtError>;
+    /// One page of the tokens `filter` matches, newest first, and how many
+    /// match in all.
+    fn search_tokens(
+        &self,
+        filter: &TokenFilter,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<Token>, i64), crate::errors::VogtError>;
     fn tokens_for_actor(
         &self,
         actor_id: &str,

@@ -936,10 +936,10 @@ mod tests {
         use crate::errors::VogtError;
         let error = VogtError::Escalated {
             message: "person required: a permission prompt is answered by a person. The prompt is escalated to a person in the Inbox; wait for it, do not retry.".to_string(),
-            details: serde_json::json!({
+            details: Box::new(serde_json::json!({
                 "outcome": "escalated",
                 "escalation_key": "eng-1:permission_prompt:abc123abc123abc1",
-            }),
+            })),
         };
         let body = super::failed_call(error.code(), error.message(), &error);
         assert_eq!(body["isError"], true);

@@ -1028,6 +1028,7 @@ impl ReadView for SqliteReadView {
             row_token,
         )
     }
+    #[cfg(test)]
     fn list_tokens(&self, include_revoked: bool, limit: i64) -> Result<Vec<Token>, VogtError> {
         let clause = if include_revoked {
             ""
@@ -1040,6 +1041,68 @@ impl ReadView for SqliteReadView {
             params![limit],
             row_token,
         )
+    }
+    fn search_tokens(
+        &self,
+        filter: &crate::storage::interface::TokenFilter,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<Token>, i64), VogtError> {
+        fn like_escape(value: &str) -> String {
+            value
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
+        }
+        let mut clauses: Vec<&str> = Vec::new();
+        let mut args: Vec<rusqlite::types::Value> = Vec::new();
+        if !filter.include_revoked {
+            clauses.push("t.revoked_at IS NULL");
+        }
+        if let Some(actor) = &filter.actor {
+            if actor.ends_with(':') {
+                clauses.push("a.identity_ref LIKE ? ESCAPE '\\'");
+                args.push(format!("{}%", like_escape(actor)).into());
+            } else {
+                clauses.push("a.identity_ref = ?");
+                args.push(actor.clone().into());
+            }
+        }
+        if let Some(kind) = &filter.kind {
+            clauses.push("t.kind = ?");
+            args.push(kind.clone().into());
+        }
+        if let Some(name) = &filter.name {
+            clauses.push("t.name LIKE ? ESCAPE '\\'");
+            args.push(format!("%{}%", like_escape(name)).into());
+        }
+        let clause = if clauses.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", clauses.join(" AND "))
+        };
+        let total: i64 = self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT COUNT(*) FROM tokens t JOIN actors a ON a.id = t.actor_id {clause}"
+                ),
+                rusqlite::params_from_iter(args.iter()),
+                |row| row.get(0),
+            )
+            .map_err(sql_err)?;
+        let mut paged = args;
+        paged.push(limit.into());
+        paged.push(offset.into());
+        let tokens = many(
+            &self.conn,
+            &format!(
+                "{TOKEN_SELECT} {clause} ORDER BY t.created_at DESC, t.id DESC LIMIT ? OFFSET ?"
+            ),
+            rusqlite::params_from_iter(paged.iter()),
+            row_token,
+        )?;
+        Ok((tokens, total))
     }
     fn tokens_for_actor(
         &self,
@@ -1696,8 +1759,17 @@ impl<I: IdFactory> ReadView for SqliteWrite<I> {
     fn token_by_id(&self, a: &str) -> Result<Option<Token>, VogtError> {
         self.view.token_by_id(a)
     }
+    #[cfg(test)]
     fn list_tokens(&self, a: bool, b: i64) -> Result<Vec<Token>, VogtError> {
         self.view.list_tokens(a, b)
+    }
+    fn search_tokens(
+        &self,
+        a: &crate::storage::interface::TokenFilter,
+        b: i64,
+        c: i64,
+    ) -> Result<(Vec<Token>, i64), VogtError> {
+        self.view.search_tokens(a, b, c)
     }
     fn tokens_for_actor(&self, a: &str, b: bool) -> Result<Vec<Token>, VogtError> {
         self.view.tokens_for_actor(a, b)

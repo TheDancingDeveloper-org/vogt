@@ -943,16 +943,38 @@ class SqliteReadView:
         return None if row is None else _row_to_token(row)
 
     def list_tokens(
-        self, *, include_revoked: bool = False, limit: int = 100
+        self,
+        *,
+        include_revoked: bool = False,
+        limit: int = 100,
+        offset: int = 0,
+        actor: str | None = None,
+        kind: str | None = None,
+        name: str | None = None,
     ) -> list[Token]:
-        clause = "" if include_revoked else "WHERE t.revoked_at IS NULL"
+        where, args = _token_filter(include_revoked, actor, kind, name)
         rows = self._conn.execute(
             "SELECT t.*, a.identity_ref AS actor_identity_ref FROM tokens t "
-            f"JOIN actors a ON a.id = t.actor_id {clause} "
-            "ORDER BY t.created_at DESC, t.id DESC LIMIT ?",
-            (limit,),
+            f"JOIN actors a ON a.id = t.actor_id {where} "
+            "ORDER BY t.created_at DESC, t.id DESC LIMIT ? OFFSET ?",
+            (*args, limit, offset),
         ).fetchall()
         return [_row_to_token(row) for row in rows]
+
+    def count_tokens(
+        self,
+        *,
+        include_revoked: bool = False,
+        actor: str | None = None,
+        kind: str | None = None,
+        name: str | None = None,
+    ) -> int:
+        where, args = _token_filter(include_revoked, actor, kind, name)
+        row = self._conn.execute(
+            f"SELECT COUNT(*) FROM tokens t JOIN actors a ON a.id = t.actor_id {where}",
+            args,
+        ).fetchone()
+        return int(row[0])
 
     def tokens_for_actor(
         self, actor_id: str, *, include_revoked: bool = False
@@ -2988,6 +3010,38 @@ def _row_to_password_credential(row: sqlite3.Row) -> PasswordCredential:
         created_at=from_iso(str(row["created_at"])),
         updated_at=from_iso(str(row["updated_at"])),
     )
+
+
+def _like_escape(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _token_filter(
+    include_revoked: bool,
+    actor: str | None,
+    kind: str | None,
+    name: str | None,
+) -> tuple[str, tuple[str, ...]]:
+    """The WHERE clause `token.list` narrows by. Fixed fragments only."""
+    clauses: list[str] = []
+    args: list[str] = []
+    if not include_revoked:
+        clauses.append("t.revoked_at IS NULL")
+    if actor is not None:
+        if actor.endswith(":"):
+            clauses.append("a.identity_ref LIKE ? ESCAPE '\\'")
+            args.append(_like_escape(actor) + "%")
+        else:
+            clauses.append("a.identity_ref = ?")
+            args.append(actor)
+    if kind is not None:
+        clauses.append("t.kind = ?")
+        args.append(kind)
+    if name is not None:
+        clauses.append("t.name LIKE ? ESCAPE '\\'")
+        args.append("%" + _like_escape(name) + "%")
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    return where, tuple(args)
 
 
 def _row_to_token(row: sqlite3.Row) -> Token:

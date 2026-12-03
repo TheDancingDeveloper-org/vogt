@@ -3264,12 +3264,39 @@ class TokenResult(Result):
 
 
 class ListTokensParams(Params):
-    include_revoked: bool = False
+    # How the token list is narrowed and paged, newest first (WI-5135).
+    include_revoked: bool = Field(
+        default=False,
+        description="Include revoked tokens; each then carries revoked_at "
+        "and revoked_reason.",
+    )
+    actor: str | None = Field(
+        default=None,
+        description="Actor identity_ref, matched exactly (human:sprooty). "
+        "A value ending in ':' matches as a prefix (human:, agent:session:).",
+    )
+    kind: Literal["api", "session", "agent"] | None = Field(
+        default=None,
+        description="Token kind: api (minted or adopted), session (a "
+        "password login), agent (a coding session's own token).",
+    )
+    name: str | None = Field(
+        default=None,
+        description="Case-insensitive substring of the token name.",
+    )
     limit: int = Field(default=100, ge=1, le=500)
+    offset: int = Field(default=0, ge=0, description="Tokens to skip.")
 
 
 class TokenListResult(Result):
     tokens: list[Token]
+    total: int = Field(
+        description="Tokens matching the filters, ignoring limit and offset."
+    )
+    next_offset: int | None = Field(
+        default=None,
+        description="The offset of the next page; null on the last page.",
+    )
 
 
 class RevokeTokenParams(Params):
