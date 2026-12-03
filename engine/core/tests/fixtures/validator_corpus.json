@@ -79741,7 +79741,11 @@
    "ok": true,
    "dump": {
     "include_revoked": false,
-    "limit": 100
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 100,
+    "offset": 0
    }
   }
  },
@@ -79753,7 +79757,11 @@
    "ok": true,
    "dump": {
     "include_revoked": false,
-    "limit": 100
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 100,
+    "offset": 0
    }
   }
  },
@@ -79807,7 +79815,11 @@
    "ok": true,
    "dump": {
     "include_revoked": true,
-    "limit": 100
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 100,
+    "offset": 0
    }
   }
  },
@@ -79821,7 +79833,11 @@
    "ok": true,
    "dump": {
     "include_revoked": true,
-    "limit": 100
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 100,
+    "offset": 0
    }
   }
  },
@@ -79835,7 +79851,11 @@
    "ok": true,
    "dump": {
     "include_revoked": false,
-    "limit": 100
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 100,
+    "offset": 0
    }
   }
  },
@@ -79869,7 +79889,11 @@
    "ok": true,
    "dump": {
     "include_revoked": true,
-    "limit": 100
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 100,
+    "offset": 0
    }
   }
  },
@@ -79883,7 +79907,11 @@
    "ok": true,
    "dump": {
     "include_revoked": true,
-    "limit": 100
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 100,
+    "offset": 0
    }
   }
  },
@@ -79917,7 +79945,335 @@
    "ok": true,
    "dump": {
     "include_revoked": true,
-    "limit": 100
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 100,
+    "offset": 0
+   }
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "actor:null",
+  "params": {
+   "actor": null
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "include_revoked": false,
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 100,
+    "offset": 0
+   }
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "actor:valid",
+  "params": {
+   "actor": "x"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "include_revoked": false,
+    "actor": "x",
+    "kind": null,
+    "name": null,
+    "limit": 100,
+    "offset": 0
+   }
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "actor:int",
+  "params": {
+   "actor": 5
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for token.list:\n1 validation error for ListTokensParams\nactor\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/string_type",
+   "sent": "{\"actor\": 5}",
+   "errors": [
+    {
+     "loc": [
+      "actor"
+     ],
+     "type": "string_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "actor:bool",
+  "params": {
+   "actor": true
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for token.list:\n1 validation error for ListTokensParams\nactor\n  Input should be a valid string [type=string_type, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.13/v/string_type",
+   "sent": "{\"actor\": true}",
+   "errors": [
+    {
+     "loc": [
+      "actor"
+     ],
+     "type": "string_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "actor:unicode",
+  "params": {
+   "actor": "é😀"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "include_revoked": false,
+    "actor": "é😀",
+    "kind": null,
+    "name": null,
+    "limit": 100,
+    "offset": 0
+   }
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "kind:null",
+  "params": {
+   "kind": null
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "include_revoked": false,
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 100,
+    "offset": 0
+   }
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "kind:valid",
+  "params": {
+   "kind": "api"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "include_revoked": false,
+    "actor": null,
+    "kind": "api",
+    "name": null,
+    "limit": 100,
+    "offset": 0
+   }
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "kind:enum-bad",
+  "params": {
+   "kind": "zzz-bad"
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for token.list:\n1 validation error for ListTokensParams\nkind\n  Input should be 'api', 'session' or 'agent' [type=literal_error, input_value='zzz-bad', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "sent": "{\"kind\": \"zzz-bad\"}",
+   "errors": [
+    {
+     "loc": [
+      "kind"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "kind:enum-case",
+  "params": {
+   "kind": "API"
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for token.list:\n1 validation error for ListTokensParams\nkind\n  Input should be 'api', 'session' or 'agent' [type=literal_error, input_value='API', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "sent": "{\"kind\": \"API\"}",
+   "errors": [
+    {
+     "loc": [
+      "kind"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "kind:int",
+  "params": {
+   "kind": 5
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for token.list:\n1 validation error for ListTokensParams\nkind\n  Input should be 'api', 'session' or 'agent' [type=literal_error, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "sent": "{\"kind\": 5}",
+   "errors": [
+    {
+     "loc": [
+      "kind"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "kind:bool",
+  "params": {
+   "kind": true
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for token.list:\n1 validation error for ListTokensParams\nkind\n  Input should be 'api', 'session' or 'agent' [type=literal_error, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "sent": "{\"kind\": true}",
+   "errors": [
+    {
+     "loc": [
+      "kind"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "kind:unicode",
+  "params": {
+   "kind": "é😀"
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for token.list:\n1 validation error for ListTokensParams\nkind\n  Input should be 'api', 'session' or 'agent' [type=literal_error, input_value='é😀', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "sent": "{\"kind\": \"é😀\"}",
+   "errors": [
+    {
+     "loc": [
+      "kind"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "name:null",
+  "params": {
+   "name": null
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "include_revoked": false,
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 100,
+    "offset": 0
+   }
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "name:valid",
+  "params": {
+   "name": "x"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "include_revoked": false,
+    "actor": null,
+    "kind": null,
+    "name": "x",
+    "limit": 100,
+    "offset": 0
+   }
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "name:int",
+  "params": {
+   "name": 5
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for token.list:\n1 validation error for ListTokensParams\nname\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/string_type",
+   "sent": "{\"name\": 5}",
+   "errors": [
+    {
+     "loc": [
+      "name"
+     ],
+     "type": "string_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "name:bool",
+  "params": {
+   "name": true
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for token.list:\n1 validation error for ListTokensParams\nname\n  Input should be a valid string [type=string_type, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.13/v/string_type",
+   "sent": "{\"name\": true}",
+   "errors": [
+    {
+     "loc": [
+      "name"
+     ],
+     "type": "string_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "name:unicode",
+  "params": {
+   "name": "é😀"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "include_revoked": false,
+    "actor": null,
+    "kind": null,
+    "name": "é😀",
+    "limit": 100,
+    "offset": 0
    }
   }
  },
@@ -79951,7 +80307,11 @@
    "ok": true,
    "dump": {
     "include_revoked": false,
-    "limit": 1
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 1,
+    "offset": 0
    }
   }
  },
@@ -79965,7 +80325,11 @@
    "ok": true,
    "dump": {
     "include_revoked": false,
-    "limit": 5
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 5,
+    "offset": 0
    }
   }
  },
@@ -79979,7 +80343,11 @@
    "ok": true,
    "dump": {
     "include_revoked": false,
-    "limit": 5
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 5,
+    "offset": 0
    }
   }
  },
@@ -80013,7 +80381,11 @@
    "ok": true,
    "dump": {
     "include_revoked": false,
-    "limit": 1
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 1,
+    "offset": 0
    }
   }
  },
@@ -80047,7 +80419,11 @@
    "ok": true,
    "dump": {
     "include_revoked": false,
-    "limit": 5
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 5,
+    "offset": 0
    }
   }
  },
@@ -80101,7 +80477,11 @@
    "ok": true,
    "dump": {
     "include_revoked": false,
-    "limit": 1
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 1,
+    "offset": 0
    }
   }
  },
@@ -80135,7 +80515,217 @@
    "ok": true,
    "dump": {
     "include_revoked": false,
-    "limit": 500
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 500,
+    "offset": 0
+   }
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "offset:null",
+  "params": {
+   "offset": null
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for token.list:\n1 validation error for ListTokensParams\noffset\n  Input should be a valid integer [type=int_type, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.13/v/int_type",
+   "sent": "{\"offset\": null}",
+   "errors": [
+    {
+     "loc": [
+      "offset"
+     ],
+     "type": "int_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "offset:valid",
+  "params": {
+   "offset": 1
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "include_revoked": false,
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 100,
+    "offset": 1
+   }
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "offset:str5",
+  "params": {
+   "offset": "5"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "include_revoked": false,
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 100,
+    "offset": 5
+   }
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "offset:float5.0",
+  "params": {
+   "offset": 5.0
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "include_revoked": false,
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 100,
+    "offset": 5
+   }
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "offset:float5.5",
+  "params": {
+   "offset": 5.5
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for token.list:\n1 validation error for ListTokensParams\noffset\n  Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=5.5, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.13/v/int_from_float",
+   "sent": "{\"offset\": 5.5}",
+   "errors": [
+    {
+     "loc": [
+      "offset"
+     ],
+     "type": "int_from_float"
+    }
+   ]
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "offset:bool",
+  "params": {
+   "offset": true
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "include_revoked": false,
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 100,
+    "offset": 1
+   }
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "offset:strjunk",
+  "params": {
+   "offset": "abc"
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for token.list:\n1 validation error for ListTokensParams\noffset\n  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='abc', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/int_parsing",
+   "sent": "{\"offset\": \"abc\"}",
+   "errors": [
+    {
+     "loc": [
+      "offset"
+     ],
+     "type": "int_parsing"
+    }
+   ]
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "offset:str-space",
+  "params": {
+   "offset": " 5 "
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "include_revoked": false,
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 100,
+    "offset": 5
+   }
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "offset:huge",
+  "params": {
+   "offset": 1000000000000000000000000000000
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "include_revoked": false,
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 100,
+    "offset": 1000000000000000000000000000000
+   }
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "offset:min-1",
+  "params": {
+   "offset": -1
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for token.list:\n1 validation error for ListTokensParams\noffset\n  Input should be greater than or equal to 0 [type=greater_than_equal, input_value=-1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/greater_than_equal",
+   "sent": "{\"offset\": -1}",
+   "errors": [
+    {
+     "loc": [
+      "offset"
+     ],
+     "type": "greater_than_equal"
+    }
+   ]
+  }
+ },
+ {
+  "op": "token.list",
+  "tag": "offset:min",
+  "params": {
+   "offset": 0
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "include_revoked": false,
+    "actor": null,
+    "kind": null,
+    "name": null,
+    "limit": 100,
+    "offset": 0
    }
   }
  },

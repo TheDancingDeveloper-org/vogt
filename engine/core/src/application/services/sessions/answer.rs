@@ -176,7 +176,10 @@ where
     if recommended {
         message.push_str(" Your pick is shown to them as a recommendation.");
     }
-    Ok(VogtError::Escalated { message, details })
+    Ok(VogtError::Escalated {
+        message,
+        details: Box::new(details),
+    })
 }
 
 /// Whose notes a worker brief carries (WI-1320): a person's, or oversight's.

@@ -49,7 +49,7 @@ impl Denial {
             Denial::NoBearer => VogtError::Unauthenticated("no bearer token presented".to_string()),
             Denial::Rejected { details, .. } if details.is_object() => VogtError::TokenRejected {
                 message: TOKEN_INVALID.to_string(),
-                details: details.clone(),
+                details: Box::new(details.clone()),
             },
             Denial::Rejected { .. } => VogtError::Unauthenticated(TOKEN_INVALID.to_string()),
             Denial::Forbidden {

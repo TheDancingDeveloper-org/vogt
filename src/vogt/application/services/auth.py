@@ -666,11 +666,24 @@ def adopt_bootstrap_agent_token(ctx: AppContext) -> str:
 
 def list_tokens(ctx: AppContext, params: ListTokensParams) -> TokenListResult:
     with ctx.declared.read() as view:
-        return TokenListResult(
-            tokens=view.list_tokens(
-                include_revoked=params.include_revoked, limit=params.limit
-            )
+        tokens = view.list_tokens(
+            include_revoked=params.include_revoked,
+            limit=params.limit,
+            offset=params.offset,
+            actor=params.actor,
+            kind=params.kind,
+            name=params.name,
         )
+        total = view.count_tokens(
+            include_revoked=params.include_revoked,
+            actor=params.actor,
+            kind=params.kind,
+            name=params.name,
+        )
+    end = params.offset + len(tokens)
+    return TokenListResult(
+        tokens=tokens, total=total, next_offset=end if end < total else None
+    )
 
 
 def revoke_token(ctx: AppContext, params: RevokeTokenParams) -> TokenResult:

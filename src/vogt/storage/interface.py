@@ -393,8 +393,26 @@ class ReadView(Protocol):
     def token_by_id(self, token_id: str) -> Token | None: ...
 
     def list_tokens(
-        self, *, include_revoked: bool = False, limit: int = 100
+        self,
+        *,
+        include_revoked: bool = False,
+        limit: int = 100,
+        offset: int = 0,
+        actor: str | None = None,
+        kind: str | None = None,
+        name: str | None = None,
     ) -> list[Token]: ...
+
+    def count_tokens(
+        self,
+        *,
+        include_revoked: bool = False,
+        actor: str | None = None,
+        kind: str | None = None,
+        name: str | None = None,
+    ) -> int:
+        """How many tokens `list_tokens` would match, ignoring paging."""
+        ...
 
     def tokens_for_actor(
         self, actor_id: str, *, include_revoked: bool = False
