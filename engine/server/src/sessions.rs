@@ -3251,6 +3251,11 @@ impl SessionRegistry {
                     .workspace
                     .as_ref()
                     .map(|workspace| workspace.source.as_str()),
+                &pty::auth_mode_brief_line(
+                    self.pod_template_for(spec.template.as_deref(), spec.placement.as_deref())
+                        .is_some(),
+                    tier.is_some(),
+                ),
             )
         });
         let prompt_file = match brief_text.as_deref() {
@@ -6306,6 +6311,7 @@ fn worker_brief_sections(
     servers: &[String],
     unregistered: &[String],
     workspace_source: Option<&str>,
+    auth_mode_line: &str,
 ) -> String {
     let mut out = format!(
         "{text}{}",
@@ -6316,6 +6322,9 @@ fn worker_brief_sections(
             std::path::Path::new(source),
         ));
     }
+    // The session's live auth mode (WI-5134, WI-5135), so it never has to
+    // guess it from workspace docs written for another placement.
+    out.push_str(auth_mode_line);
     out
 }
 
@@ -9728,12 +9737,14 @@ mod host_placement_tests {
             &["vogt".to_string()],
             &[],
             Some(source.to_str().unwrap()),
+            "\n\nAuth mode: brokered (test)",
         );
         assert!(brief.contains(&format!(
             "Workspace config: agent-workspace-config @ {}",
             &full[..7]
         )));
         assert!(brief.contains("## MCP servers"));
+        assert!(brief.ends_with("Auth mode: brokered (test)"));
     }
 
     #[tokio::test]
