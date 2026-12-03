@@ -176,7 +176,8 @@ version uses the recorded URL and sha512, any other must be the version the
 manifest currently names, and both are checked before `current` flips.
 The built-in session template `Antigravity (protected)` runs
 `vogt-agent-auth run -- agy` in a pod; launch flags, resume and screen handling
-for the agent kind are WI-4968.
+for the agent kind are WI-4968. Accounts and how to start one are under
+"Antigravity (agy) accounts and session launch" below.
 Verified end to end on vogt-dev on 2026-11-30 by an agy worker session.
 `/usr/local/share/vogt/agent-versions.resolved` records only the tools the
 build actually put on disk: it is written after the installs and guarded per
@@ -2486,6 +2487,53 @@ refresh invalidates every other pod's copy, so pods show "Login expired" every
   sync it (within an hour, or force a sync), and restart the engine so it reads
   it. Running sessions keep the old token until they restart. Note
   the mint date so the renewal is not a surprise.
+
+#### Antigravity (agy) accounts and session launch
+
+An agy session signs in with one named account, the analogue of a Claude
+account (above). The login itself is a secret held in the secrets store, never
+a configuration value.
+
+**Allowlist.** `ENGINE_AGENT_AGY_ACCOUNTS` is a comma-separated list of account
+names, each `[a-z0-9][a-z0-9_-]{0,31}` (WI-5026). A malformed or duplicate
+name is skipped with a warning and the rest are kept. A name is an identifier,
+not an email address.
+
+- **`account` on `session.start` and `POST /api/sessions`** is checked against
+  the list when the template runs `agy`. A name that is not listed, or any name
+  when the list is empty, is `400` and the message names the configured
+  accounts. There is no fallback to another login.
+- **Omitted**, the pod uses `VOGT_AGY_ACCOUNT`, else `workspace`.
+- An agy account holds no Claude slot and no Claude config directory, so it
+  does not count against `ENGINE_AGENT_CLAUDE_ACCOUNT_CAP`.
+
+**Token brokering (WI-5001, WI-5026).** At pod boot the entrypoint reads the
+session's account (else `VOGT_AGY_ACCOUNT`, else `workspace`) and fetches
+`AGY_TOKEN_<ACCOUNT>` (the name upper-cased, `-` as `_`) through the
+authenticated session broker, straight into agy's 0600 token file under the
+pod's agy profile, with file token storage on. The token is never in argv, the
+environment or a log. When the session ends, a rotated token is written back to
+the same secret. If the fetch fails, agy starts at its own login screen and the entrypoint
+logs why.
+
+**Launching one.** Use `session_start` with:
+
+- `template="agy"`: `Antigravity (protected)`, pod-only.
+- `project` (or `work_item`), and `account` when not the default.
+- no `purpose`. A dispatch profile that pins a Claude model alias such as
+  `sonnet` does not suit agy (WI-5050).
+- for a clean session that waits for the operator: `autopilot=false`, no
+  `task`, and a neutral `reason`. `session_start` falls back to `reason` as the
+  brief's `Task` when `task` is omitted, so the `reason` must not read as work.
+- the default `worker` role. An agent caller cannot start `oversight`.
+
+**Verify.** Poll `session_screen` until agy finishes signing in, then check the
+banner: the signed-in account or tier, the model and the working directory. A
+login screen means the token was not fetched or has expired. Caveat (WI-5027,
+open): a context-rotation or budget hand-off successor starts with no account,
+so a session on a non-default account such as `agy2` is succeeded on the
+default one. Check the successor's banner, or start it with `account` yourself.
+Runbook for agents: `.agents/skills/spawn-agy-session/SKILL.md`.
 
 #### Hibernation
 
