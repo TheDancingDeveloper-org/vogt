@@ -1843,6 +1843,15 @@ pub enum SessionGrantViewUses {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
 #[schemars(inline)]
+pub enum SessionGrantViewMode {
+    #[serde(rename = "read")]
+    Read,
+    #[serde(rename = "write")]
+    Write,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub enum SessionGrantViewState {
     #[serde(rename = "pending")]
     Pending,
@@ -1903,6 +1912,13 @@ pub struct SessionGrantView {
     #[serde(default)]
     #[schemars(schema_with = "optional_date_time")]
     pub revoked_at: Option<String>,
+    /// `read`: the session may fetch the secret. `write`: it may store one value there (`vogt-agent-auth store VAR`), never fetch it.
+    #[serde(default = "default_session_grant_view_mode")]
+    pub mode: SessionGrantViewMode,
+}
+
+fn default_session_grant_view_mode() -> SessionGrantViewMode {
+    SessionGrantViewMode::Read
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -3403,6 +3419,15 @@ pub enum RequestGrantParamsUses {
     Once,
     #[serde(rename = "ttl")]
     Ttl,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
+pub enum RequestGrantParamsMode {
+    #[serde(rename = "read")]
+    Read,
+    #[serde(rename = "write")]
+    Write,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]

@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use crate::application::context::{write_of, AppContext, Built};
 use crate::application::services::sessions::answers_as_person;
 use crate::application::writes::{audited_write, WriteOutcome};
-use crate::core::{Clock, GrantKind, GrantState, IdFactory, Moment, SessionGrant};
+use crate::core::{Clock, GrantKind, GrantMode, GrantState, IdFactory, Moment, SessionGrant};
 use crate::errors::VogtError;
 use crate::storage::interface::{DeclaredStore, ReadView, WriteTxn};
 
@@ -39,6 +39,7 @@ pub fn grant_request_op(ctx: &Built, params: Value) -> Result<Value, VogtError> 
     let secret_name = text(&params, "secret_name");
     let project_id = text(&params, "project_id");
     let var = text(&params, "var");
+    let mode = text(&params, "mode").unwrap_or_else(|| "read".to_string());
     crate::with_ctx!(ctx, |ctx| request(
         ctx,
         &Request {
@@ -50,6 +51,7 @@ pub fn grant_request_op(ctx: &Built, params: Value) -> Result<Value, VogtError> 
             secret_name: secret_name.as_deref(),
             project_id: project_id.as_deref(),
             var: var.as_deref(),
+            mode: &mode,
         },
     ))
 }
@@ -91,6 +93,7 @@ struct Request<'a> {
     secret_name: Option<&'a str>,
     project_id: Option<&'a str>,
     var: Option<&'a str>,
+    mode: &'a str,
 }
 
 fn request<C: Clock + 'static, I: IdFactory + 'static>(
@@ -132,6 +135,7 @@ fn request<C: Clock + 'static, I: IdFactory + 'static>(
         )));
     }
     let uses = parse_uses(asked.uses)?;
+    let mode = parse_mode(asked.mode)?;
 
     let engine = engine_of(ctx)?;
     let target_engine_id = crate::application::services::resolve_session(ctx, asked.target)?;
@@ -192,6 +196,7 @@ fn request<C: Clock + 'static, I: IdFactory + 'static>(
                 expires_at: None,
                 revoked_by: None,
                 revoked_at: None,
+                mode,
             };
             txn.insert_session_grant(&grant)?;
             Ok(WriteOutcome {
@@ -242,7 +247,7 @@ fn decide<C: Clock + 'static, I: IdFactory + 'static>(
     );
     let engine = engine_of(ctx)?;
     // The engine first: the row says approved only once the grant is held.
-    engine.apply_grant(
+    let held = engine.apply_grant(
         &grant.target_engine_session_id,
         &json!({
             "grant_id": grant.id,
@@ -250,10 +255,24 @@ fn decide<C: Clock + 'static, I: IdFactory + 'static>(
             "project_id": grant.project_id,
             "secret_name": grant.secret_name,
             "uses": grant.uses.to_string(),
+            // WI-5134: a write grant lets the session store, never fetch.
+            "mode": grant.mode.to_string(),
             "expires_at": expires_at.to_json(),
             "reason": grant.reason,
         }),
     )?;
+    if grant.mode == GrantMode::Write && held.get("mode").and_then(Value::as_str) != Some("write") {
+        // An engine that predates write grants ignores `mode` and would hold
+        // this as a *read* grant: the session could fetch the secret it was
+        // only allowed to overwrite. Take it back and fail closed (WI-5134).
+        engine.revoke_grant(&grant.target_engine_session_id, &grant.id)?;
+        return Err(VogtError::Conflict(
+            "the session's engine does not support write grants (it held this \
+             one as a read grant, so it was taken back); upgrade the engine, \
+             or deny this request"
+                .to_string(),
+        ));
+    }
     match record_decision(
         ctx,
         &grant,
@@ -544,6 +563,7 @@ fn view_of(view: &impl ReadView, grant: &SessionGrant, now: Moment) -> Result<Va
         "expires_at": grant.expires_at.map(|moment| moment.to_json()),
         "revoked_by": optional_identity(view, grant.revoked_by.as_deref())?,
         "revoked_at": grant.revoked_at.map(|moment| moment.to_json()),
+        "mode": grant.mode.to_string(),
     }))
 }
 
@@ -570,6 +590,7 @@ fn summary_of(grant: &SessionGrant) -> Value {
         "secret_name": grant.secret_name,
         "uses": grant.uses.to_string(),
         "state": grant.state.to_string(),
+        "mode": grant.mode.to_string(),
     })
 }
 
@@ -609,6 +630,17 @@ fn parse_uses(uses: &str) -> Result<crate::core::GrantUses, VogtError> {
         "ttl" => Ok(crate::core::GrantUses::Ttl),
         other => Err(VogtError::InvalidRequest(format!(
             "uses must be once or ttl, got {}",
+            crate::core::py_repr(other)
+        ))),
+    }
+}
+
+fn parse_mode(mode: &str) -> Result<GrantMode, VogtError> {
+    match mode {
+        "read" => Ok(GrantMode::Read),
+        "write" => Ok(GrantMode::Write),
+        other => Err(VogtError::InvalidRequest(format!(
+            "mode must be read or write, got {}",
             crate::core::py_repr(other)
         ))),
     }
@@ -1345,6 +1377,26 @@ mod tests {
             "{gone:?}"
         );
         assert_eq!(super::default_var(SECRET), "GRANT_100_109_218_11_SSH");
+    }
+
+    #[test]
+    fn a_write_grant_is_recorded_sent_and_refused_by_an_engine_that_ignores_mode() {
+        // WI-5134: `mode` defaults to read, rides to the engine, and a write
+        // grant the engine echoes back as a read grant is taken back.
+        let (_, shared, built) = estate("write-mode");
+        let read = ask(&built, "eng-worker", json!({}));
+        let row = decide(&built, &read, "approve").unwrap();
+        assert_eq!(row["grant"]["mode"], "read");
+        assert_eq!(shared.lock().unwrap().applied[0].1["mode"], "read");
+
+        let bad = try_ask(&built, "eng-worker", json!({"mode": "delete"})).unwrap_err();
+        assert!(matches!(bad, VogtError::InvalidRequest(_)), "{bad:?}");
+
+        let write = ask(&built, "eng-other", json!({"mode": "write"}));
+        let row = decide(&built, &write, "approve").unwrap();
+        assert_eq!(row["grant"]["mode"], "write");
+        assert_eq!(row["grant"]["uses"], "once");
+        assert_eq!(shared.lock().unwrap().applied[1].1["mode"], "write");
     }
 
     #[test]

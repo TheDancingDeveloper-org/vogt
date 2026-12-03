@@ -543,3 +543,58 @@ def test_a_project_from_before_agent_policy_reads_back_as_none(tmp_path: Path) -
         assert stored is not None
         assert stored.agent_policy.forbidden_text == ["(?i)wip"]
         assert stored.agent_policy.merge_deploys_prod is True
+
+
+def test_a_grant_from_before_0034_reads_back_as_a_read_grant(tmp_path: Path) -> None:
+    """WI-5134: every grant before write grants existed was a read grant, and
+    the upgrade says so rather than leaving the mode unknown."""
+    shipped = load_migrations(DECLARED_MIGRATIONS)
+    old_migrations = tmp_path / "before-grant-mode"
+    old_migrations.mkdir()
+    for migration in shipped:
+        if migration.number < 34:
+            (old_migrations / f"{migration.id}.sql").write_text(
+                migration.sql, encoding="utf-8"
+            )
+
+    path = tmp_path / "declared.sqlite3"
+    conn = connect(path, create=True)
+    Migrator(store="declared", directory=old_migrations, holder="old/1").migrate(
+        conn, now=NOW
+    )
+    conn.execute(
+        "INSERT INTO actors (id, identity_ref, kind, display_name, created_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        ("act_old", "local:old", "human", "Old", NOW.isoformat()),
+    )
+    conn.execute(
+        "INSERT INTO session_grants (id, target_engine_session_id, kind, var, "
+        "project_id, secret_name, uses, ttl_seconds, reason, requested_by, "
+        "requested_at, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            "grt_old",
+            "eng-old",
+            "credential",
+            "GRANT_X",
+            "infra",
+            "X",
+            "once",
+            600,
+            "asked before write grants",
+            "act_old",
+            NOW.isoformat(),
+            "pending",
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+    store = SqliteDeclaredStore(path, clock=StepClock())
+    store.bootstrap(TEST_PRINCIPAL)
+    report = store.migrate()
+    assert "0034_session_grant_mode" in report.applied
+
+    with store.read() as view:
+        grant = view.session_grant("grt_old")
+    assert grant is not None
+    assert grant.mode == "read"

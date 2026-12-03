@@ -102,6 +102,7 @@ async fn pod_bootstrap_carries_the_agent_auth_breadcrumbs() {
                     .format(&time::format_description::well_known::Rfc3339)
                     .unwrap(),
                 reason: "the pod needs it".into(),
+                mode: vogt_engine_contract::GrantMode::Read,
             },
             now,
         )
@@ -165,6 +166,7 @@ async fn a_pod_stream_token_fetches_the_manifest_and_only_its_own_grant() {
                     .format(&time::format_description::well_known::Rfc3339)
                     .unwrap(),
                 reason: "the other pod needs it".into(),
+                mode: vogt_engine_contract::GrantMode::Read,
             },
             now,
         )

@@ -140,6 +140,10 @@ pub const DECLARED: &[(&str, &str)] = &[
         "0033_text_search_fts",
         include_str!("../../../migrations/declared/0033_text_search_fts.sql"),
     ),
+    (
+        "0034_session_grant_mode",
+        include_str!("../../../migrations/declared/0034_session_grant_mode.sql"),
+    ),
 ];
 
 pub const OBSERVED: &[(&str, &str)] = &[

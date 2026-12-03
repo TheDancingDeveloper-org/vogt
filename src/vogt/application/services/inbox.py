@@ -975,9 +975,13 @@ def _grant_entry(
         else f"session {label} ({', '.join(facts)})"
     )
     item = f"{grant.secret_name} (project {grant.project_id}) as {grant.var}"
-    uses = "one fetch" if grant.uses == "once" else "any number of fetches"
+    write = grant.mode == "write"
+    act, acts = ("store", "stores") if write else ("fetch", "fetches")
+    uses = f"one {act}" if grant.uses == "once" else f"any number of {acts}"
+    asks = "asks to WRITE (store a value into)" if write else "asks for"
     summary = (
-        f"{grant.requested_by} asks for {item} for {who}: {uses}, for "
+        f"{'[WRITE] ' if write else ''}{grant.requested_by} {asks} {item} for "
+        f"{who}: {uses}, for "
         f"{grant.ttl_seconds // 60} min once approved. Reason: {grant.reason}"
     )[:1000]
     requester = view.actor_by_identity(grant.requested_by)
@@ -987,7 +991,10 @@ def _grant_entry(
         kind="session.grant_request",
         occurred_at=grant.requested_at,
         observed_at=None,
-        title=f"Grant request: {grant.secret_name} for session {label}",
+        title=(
+            f"{'[WRITE] ' if write else ''}Grant request: {grant.secret_name} "
+            f"for session {label}"
+        ),
         summary=summary,
         project_slug=None if project is None else project.slug,
         session_id=grant.target,
@@ -1015,6 +1022,7 @@ def _grant_entry(
             "secret_name": grant.secret_name,
             "uses": grant.uses,
             "ttl_seconds": grant.ttl_seconds,
+            "mode": grant.mode,
         },
         actor_login=grant.requested_by,
         actor_kind="human"
