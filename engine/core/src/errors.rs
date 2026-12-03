@@ -41,7 +41,7 @@ pub enum VogtError {
     /// recommendation) and is `code` `person_required` on the wire.
     Escalated {
         message: String,
-        details: serde_json::Value,
+        details: Box<serde_json::Value>,
     },
     EngineOnly(String),
     InvalidRequest(String),
@@ -118,7 +118,7 @@ pub enum VogtError {
     /// as `Unauthenticated`; the details are flattened into the envelope.
     TokenRejected {
         message: String,
-        details: serde_json::Value,
+        details: Box<serde_json::Value>,
     },
     /// A valid principal that does not hold the required scope.
     Forbidden(String),
@@ -155,7 +155,9 @@ impl VogtError {
     /// keys), `None` for every other error.
     pub fn details(&self) -> Option<&serde_json::Value> {
         match self {
-            Self::Escalated { details, .. } | Self::TokenRejected { details, .. } => Some(details),
+            Self::Escalated { details, .. } | Self::TokenRejected { details, .. } => {
+                Some(&**details)
+            }
             _ => None,
         }
     }

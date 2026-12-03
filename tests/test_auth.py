@@ -486,3 +486,72 @@ def test_an_expired_token_says_when(agent: AppContext) -> None:
         "expires_at": at,
         "diagnosis": f"Token expired at {at}",
     }
+
+
+# -- listing (WI-5135) -----------------------------------------------------
+
+
+def _many_tokens(ctx: AppContext) -> str:
+    """One human token, then five newer agent tokens in front of it."""
+    create_actor(
+        ctx,
+        CreateActorParams(
+            identity_ref="human:ada", kind="human", display_name="Ada", reason=WHY
+        ),
+    )
+    issue_token(
+        ctx,
+        IssueTokenParams(
+            actor="human:ada", name="Ada Admin Login", scopes="admin", reason=WHY
+        ),
+    )
+    for n in range(5):
+        issue_token(
+            ctx,
+            IssueTokenParams(
+                actor="agent:claude-code", name=f"worker-{n}", scopes="read", reason=WHY
+            ),
+        )
+    return list_tokens(ctx, ListTokensParams(actor="human:ada")).tokens[0].id
+
+
+def test_token_list_filters_by_actor_kind_and_name(agent: AppContext) -> None:
+    human_id = _many_tokens(agent)
+    assert [
+        t.id for t in list_tokens(agent, ListTokensParams(actor="human:ada")).tokens
+    ] == [human_id]
+    assert list_tokens(agent, ListTokensParams(actor="human:")).total == 1
+    assert list_tokens(agent, ListTokensParams(actor="agent:")).total == 5
+    assert list_tokens(agent, ListTokensParams(actor="human")).total == 0, (
+        "without a trailing ':' the match is exact"
+    )
+    by_name = list_tokens(agent, ListTokensParams(name="admin login"))
+    assert [t.id for t in by_name.tokens] == [human_id]
+    assert list_tokens(agent, ListTokensParams(name="%")).total == 0
+    assert list_tokens(agent, ListTokensParams(kind="api")).total == 6
+    assert list_tokens(agent, ListTokensParams(kind="session")).total == 0
+
+
+def test_token_list_pages_past_newer_tokens(agent: AppContext) -> None:
+    human_id = _many_tokens(agent)
+    first = list_tokens(agent, ListTokensParams(limit=4))
+    assert first.total == 6
+    assert first.next_offset == 4
+    assert human_id not in [t.id for t in first.tokens]
+    rest = list_tokens(agent, ListTokensParams(limit=4, offset=first.next_offset))
+    assert rest.next_offset is None
+    assert rest.tokens[-1].id == human_id
+
+
+def test_token_list_shows_revocation_with_include_revoked(agent: AppContext) -> None:
+    human_id = _many_tokens(agent)
+    revoke_token(agent, RevokeTokenParams(id=human_id, reason="exposed"))
+    assert list_tokens(agent, ListTokensParams(actor="human:ada")).total == 0
+    shown = list_tokens(
+        agent, ListTokensParams(actor="human:ada", include_revoked=True)
+    ).tokens
+    assert shown[0].revoked_at is not None
+    assert shown[0].revoked_reason == "exposed"
+    dumped = shown[0].model_dump(mode="json")
+    assert dumped["revoked_reason"] == "exposed"
+    assert dumped["revoked_at"]

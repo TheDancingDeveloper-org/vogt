@@ -7278,14 +7278,66 @@
         "properties": {
           "include_revoked": {
             "default": false,
+            "description": "Include revoked tokens; each then carries revoked_at and revoked_reason.",
             "title": "Include Revoked",
             "type": "boolean"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Actor identity_ref, matched exactly (human:sprooty). A value ending in ':' matches as a prefix (human:, agent:session:).",
+            "title": "Actor"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "api",
+                  "session",
+                  "agent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Token kind: api (minted or adopted), session (a password login), agent (a coding session's own token).",
+            "title": "Kind"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Case-insensitive substring of the token name.",
+            "title": "Name"
           },
           "limit": {
             "default": 100,
             "maximum": 500,
             "minimum": 1,
             "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "description": "Tokens to skip.",
+            "minimum": 0,
+            "title": "Offset",
             "type": "integer"
           }
         },

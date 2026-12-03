@@ -168,17 +168,36 @@ pub struct IssueTokenResult {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListTokensParams {
+    /// Include revoked tokens; each then carries revoked_at and revoked_reason.
     #[serde(default)]
     pub include_revoked: bool,
+    /// Actor identity_ref, matched exactly (human:sprooty). A value ending in ':' matches as a prefix (human:, agent:session:).
+    #[serde(default)]
+    pub actor: Option<String>,
+    /// Token kind: api (minted or adopted), session (a password login), agent (a coding session's own token).
+    #[serde(default)]
+    pub kind: Option<super::entities::TokenKind>,
+    /// Case-insensitive substring of the token name.
+    #[serde(default)]
+    pub name: Option<String>,
     #[serde(default = "list_limit_default")]
     #[schemars(schema_with = "integer", range(min = 1, max = 500), extend("default" = 100))]
     pub limit: i64,
+    /// Tokens to skip.
+    #[serde(default)]
+    #[schemars(schema_with = "integer", range(min = 0))]
+    pub offset: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TokenListResult {
     pub tokens: Vec<Token>,
+    /// Tokens matching the filters, ignoring limit and offset.
+    pub total: i64,
+    /// The offset of the next page; null on the last page.
+    #[serde(default)]
+    pub next_offset: Option<i64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
