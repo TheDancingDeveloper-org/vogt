@@ -1050,4 +1050,58 @@ mod tests {
         // Cleanup successor.
         let _ = registry.remove(succ.id);
     }
+
+    /// WI-5027: a rotated successor runs on its predecessor's account, an
+    /// agy account (`agy2`) or a Claude one alike, not the default.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn rotation_successor_keeps_the_predecessor_account() {
+        use std::os::unix::fs::PermissionsExt;
+        for (agent, account) in [("agy", "agy2"), ("claude", "claude-work")] {
+            let tmp = tempfile::tempdir().unwrap();
+            let ws = tmp.path().join("ws");
+            std::fs::create_dir_all(&ws).unwrap();
+            // A stub named after the agent, so the account check accepts it.
+            let stub = tmp.path().join(agent);
+            std::fs::write(&stub, "#!/bin/sh\nsleep 2\n").unwrap();
+            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let mut cfg = crate::agent_tasks::tests::test_config(tmp.path().to_path_buf());
+            cfg.agent_onboarding.agy_accounts = vec!["agy2".into()];
+            let dir = tmp.path().join("claude-work");
+            std::fs::create_dir_all(&dir).unwrap();
+            cfg.agent_onboarding.accounts = vec![crate::claude_config::ClaudeAccount {
+                name: "claude-work".into(),
+                dir,
+            }];
+            cfg.workspace_root = ws.clone();
+            cfg.default_shell = "/bin/sh".into();
+            let bus = EventBus::new(64);
+            let registry = SessionRegistry::new(Arc::new(cfg), bus.clone(), None);
+            let pred = registry
+                .create(SessionSpec {
+                    name: "oversight-acct".into(),
+                    command: Some(vec![stub.display().to_string()]),
+                    cwd: Some(ws.display().to_string()),
+                    role: SessionRole::Oversight,
+                    ..Default::default()
+                })
+                .unwrap();
+            pred.set_account(Some(account.to_string()));
+
+            let outcome = rotate_oversight_session(
+                &registry,
+                None,
+                &bus,
+                tmp.path(),
+                &pred,
+                210_000,
+                200_000,
+                OffsetDateTime::now_utc(),
+            )
+            .await
+            .expect("rotation should succeed");
+            let succ = registry.get(outcome.successor_id).unwrap();
+            assert_eq!(succ.account().as_deref(), Some(account), "{account}");
+            let _ = registry.remove(succ.id);
+        }
+    }
 }

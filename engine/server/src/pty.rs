@@ -1782,6 +1782,41 @@ pub(crate) fn tier_identity_passthrough_enabled() -> bool {
     identity_passthrough_mode() == IdentityPassthrough::Tier
 }
 
+/// The auth mode a session actually runs in, as its brief states it
+/// (WI-5134, WI-5135): `identity` when the spawn keeps an Infisical machine
+/// identity, else `brokered`. A host spawn keeps the full identity under
+/// `Full`; a tiered spawn (host or pod) keeps the tier identity under `Tier`;
+/// a pod never gets the full identity, so `Full` alone leaves it brokered.
+fn live_auth_mode_from(mode: IdentityPassthrough, on_pod: bool, tiered: bool) -> &'static str {
+    match mode {
+        IdentityPassthrough::Full if !on_pod => "identity",
+        IdentityPassthrough::Tier if tiered => "identity",
+        _ => "brokered",
+    }
+}
+
+/// The brief line naming the session's live auth mode (WI-5134).
+pub(crate) fn auth_mode_brief_line(on_pod: bool, tiered: bool) -> String {
+    auth_mode_brief_line_from(identity_passthrough_mode(), on_pod, tiered)
+}
+
+fn auth_mode_brief_line_from(mode: IdentityPassthrough, on_pod: bool, tiered: bool) -> String {
+    match live_auth_mode_from(mode, on_pod, tiered) {
+        "identity" => "\n\nAuth mode: identity (the Infisical machine identity is in this \
+                       session; `infisical` and `secret get|set` work directly)"
+            .to_string(),
+        _ => format!(
+            "\n\nAuth mode: brokered ({}; use `secret get|set` or \
+             session_grant_request)",
+            if on_pod {
+                "pod sessions default to brokered"
+            } else {
+                "the machine identity is stripped from this session"
+            }
+        ),
+    }
+}
+
 type EnvPairs = Vec<(std::ffi::OsString, std::ffi::OsString)>;
 
 /// The Infisical identity a spawn is given, by passthrough mode (WI-4814):
@@ -3656,6 +3691,22 @@ mod secret_env_tests {
                 "{value:?}"
             );
         }
+    }
+
+    #[test]
+    fn brief_auth_mode_line_follows_placement_and_passthrough() {
+        use super::{auth_mode_brief_line_from as line, IdentityPassthrough as M};
+        // A pod session is brokered even when the engine runs `Full` for host
+        // sessions.
+        assert!(line(M::Full, true, false).contains("Auth mode: brokered (pod sessions"));
+        assert!(line(M::Off, true, false).contains("Auth mode: brokered"));
+        // A host session under `Full` keeps the identity; without it, brokered.
+        assert!(line(M::Full, false, false).contains("Auth mode: identity"));
+        assert!(line(M::Off, false, false).contains("Auth mode: brokered"));
+        // `Tier` hands the identity to tiered spawns only, host or pod.
+        assert!(line(M::Tier, true, true).contains("Auth mode: identity"));
+        assert!(line(M::Tier, false, true).contains("Auth mode: identity"));
+        assert!(line(M::Tier, false, false).contains("Auth mode: brokered"));
     }
 
     fn pairs(tag: &str) -> super::EnvPairs {
