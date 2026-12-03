@@ -490,12 +490,23 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: /root/.cargo/bin/cargo-audit
-          key: cargo-audit-0.22.2-${{ runner.os }}-${{ runner.arch }}
+          # -v2: actions/cache stores the path relative to the workspace, so an
+          # entry saved on a runner with a different workspace depth restores
+          # to the wrong place (classic /runner-work vs ARC /home/runner, WI-5126).
+          key: cargo-audit-0.22.2-v2-${{ runner.os }}-${{ runner.arch }}
 
       - name: install cargo-audit
         # Runs after a failed step too, so one round reports every failure.
-        if: always() && !cancelled() && steps.cargo-audit.outputs.cache-hit != 'true' && needs.changes.outputs.rust == 'true' && !(github.event_name == 'pull_request' && contains(fromJSON('["rust-core","rust-2","wi-1443-main-sync"]'), github.base_ref))
-        run: cargo install --locked cargo-audit --version 0.22.2 --force
+        # Installs on a cache miss, and also when the restored binary does not
+        # report 0.22.2, so a bad restore heals itself (WI-5126).
+        if: always() && !cancelled() && needs.changes.outputs.rust == 'true' && !(github.event_name == 'pull_request' && contains(fromJSON('["rust-core","rust-2","wi-1443-main-sync"]'), github.base_ref))
+        run: |
+          set -euo pipefail
+          got="$(cargo audit --version 2>&1 || true)"
+          case "$got" in
+            "cargo-audit 0.22.2"|"cargo-audit-audit 0.22.2") echo "cargo-audit 0.22.2 already present" ;;
+            *) cargo install --locked cargo-audit --version 0.22.2 --force ;;
+          esac
 
       - name: audit Rust dependencies
         # Runs after a failed step too, so one round reports every failure.
