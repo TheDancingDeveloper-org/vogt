@@ -265,6 +265,11 @@ impl GrpcGraftMinter {
         }
     }
 
+    /// The mounted mint token's path, for [`check_mint_token_file`].
+    pub fn token_file(&self) -> &std::path::Path {
+        &self.token_file
+    }
+
     async fn channel(&self) -> Result<Channel> {
         self.channel
             .get_or_try_init(|| async {
@@ -334,8 +339,9 @@ impl GrpcGraftMinter {
         .map(tonic::Response::into_inner)
         .map_err(|status| match status.code() {
             Code::Unauthenticated | Code::PermissionDenied => ApiError::Forbidden(format!(
-                "graft refused the engine's mint token ({:?})",
-                status.code()
+                "graft refused the engine's mint token ({:?}){}",
+                status.code(),
+                graft_reason(status.message())
             )),
             Code::InvalidArgument | Code::OutOfRange | Code::ResourceExhausted => {
                 ApiError::BadGateway(format!(
@@ -366,6 +372,153 @@ impl GrpcGraftMinter {
             .await?;
         Ok(())
     }
+}
+
+/// Graft's own refusal text (e.g. `permission denied: needs
+/// repo:email-rs:read`), so a refused start names the missing scope
+/// (WI-5133). Control characters are dropped and it is bounded; graft never
+/// puts a token in a status message.
+fn graft_reason(message: &str) -> String {
+    let clean: String = message
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(240)
+        .collect();
+    let clean = clean.trim();
+    if clean.is_empty() {
+        String::new()
+    } else {
+        format!(": {clean}")
+    }
+}
+
+/// Days before expiry at which the mint token counts as expiring soon.
+pub const EXPIRY_WARN_DAYS: i64 = 7;
+
+/// What the engine's mint token allows, read from its payload claims
+/// (WI-5133). Holds no token text: only the expiry and the scope strings.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MintTokenClaims {
+    /// Unix seconds; `None` when the token carries no expiry.
+    pub expires_at: Option<i64>,
+    pub scopes: Vec<String>,
+}
+
+/// The mint token's health for the graft-sourced projects (WI-5133): when it
+/// expires, whether that is within [`EXPIRY_WARN_DAYS`], and which repos it
+/// cannot mint for.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MintTokenCheck {
+    pub expires_at: Option<i64>,
+    pub expiring_soon: bool,
+    pub expired: bool,
+    /// Repos whose `repo:<name>:read` the token does not hold, sorted.
+    pub missing_repos: Vec<String>,
+}
+
+impl MintTokenCheck {
+    pub fn ok(&self) -> bool {
+        !self.expiring_soon && self.missing_repos.is_empty()
+    }
+}
+
+/// Decode a graft token's payload claims. The token is dot-separated with a
+/// base64url JSON payload (the first segment that decodes to a JSON object
+/// holding scopes);
+/// expiry is `exp` or `expires_at` (unix seconds) and scopes are `scopes` or
+/// `scope`, as an array or one space-separated string. An error never carries
+/// any of the token.
+pub fn decode_claims(token: &str) -> Result<MintTokenClaims> {
+    use base64::Engine as _;
+    let undecodable = || ApiError::Config("the graft mint token's claims cannot be read".into());
+    let payload = token
+        .trim()
+        .split('.')
+        .filter_map(|part| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(part.trim_end_matches('='))
+                .ok()
+        })
+        .find_map(|bytes| {
+            serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes)
+                .ok()
+                .filter(|m| m.contains_key("scopes") || m.contains_key("scope"))
+        })
+        .ok_or_else(undecodable)?;
+    let expires_at = ["exp", "expires_at"]
+        .iter()
+        .find_map(|k| payload.get(*k).and_then(serde_json::Value::as_i64));
+    let scopes = ["scopes", "scope"]
+        .iter()
+        .find_map(|k| payload.get(*k))
+        .map(|v| match v {
+            serde_json::Value::Array(items) => items
+                .iter()
+                .filter_map(|i| i.as_str().map(str::to_owned))
+                .collect(),
+            serde_json::Value::String(s) => s.split_whitespace().map(str::to_owned).collect(),
+            _ => Vec::new(),
+        })
+        .ok_or_else(undecodable)?;
+    Ok(MintTokenClaims { expires_at, scopes })
+}
+
+/// Whether `scopes` let the engine mint `repo:<repo>:read` for a session: an
+/// exact `repo:<repo>:<anything>` or `repo:*:<anything>` grant for that repo,
+/// or `repo:<repo>:*` / `repo:*:*`. Graft delegates only scopes the caller
+/// holds, so the read scope is the first a mint asks for and the one it
+/// refuses (`needs repo:<name>:read`); `admin` covers every action.
+pub fn covers_repo(scopes: &[String], repo: &str) -> bool {
+    scopes.iter().any(|scope| {
+        let mut parts = scope.splitn(3, ':');
+        let (Some("repo"), Some(name), Some(action)) = (parts.next(), parts.next(), parts.next())
+        else {
+            return false;
+        };
+        (name == repo || name == "*") && matches!(action, "read" | "admin" | "*")
+    })
+}
+
+/// Check claims against the graft-sourced project repos at `now` (unix s).
+pub fn check_claims<'a>(
+    claims: &MintTokenClaims,
+    repos: impl IntoIterator<Item = &'a str>,
+    now: i64,
+) -> MintTokenCheck {
+    let mut missing: Vec<String> = repos
+        .into_iter()
+        .filter(|r| !covers_repo(&claims.scopes, r))
+        .map(str::to_owned)
+        .collect();
+    missing.sort();
+    missing.dedup();
+    let expired = claims.expires_at.is_some_and(|e| e <= now);
+    let expiring_soon = claims
+        .expires_at
+        .is_some_and(|e| e - now <= EXPIRY_WARN_DAYS * 86_400);
+    MintTokenCheck {
+        expires_at: claims.expires_at,
+        expiring_soon,
+        expired,
+        missing_repos: missing,
+    }
+}
+
+/// Read `ENGINE_GRAFT_MINT_TOKEN_FILE` and check it (WI-5133). The token is
+/// read into memory, decoded and dropped; nothing of it is logged or returned.
+pub fn check_mint_token_file<'a>(
+    path: &std::path::Path,
+    repos: impl IntoIterator<Item = &'a str>,
+    now: i64,
+) -> Result<MintTokenCheck> {
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        ApiError::Config(format!(
+            "ENGINE_GRAFT_MINT_TOKEN_FILE is unreadable ({})",
+            e.kind()
+        ))
+    })?;
+    let claims = decode_claims(&text)?;
+    Ok(check_claims(&claims, repos, now))
 }
 
 fn unreachable_graft() -> ApiError {
@@ -523,7 +676,10 @@ mod tests {
                 Ok(token) => Ok(tonic::Response::new(TokenReply {
                     token: token.clone(),
                 })),
-                Err(code) => Err(tonic::Status::new(*code, "no")),
+                Err(code) => Err(tonic::Status::new(
+                    *code,
+                    "permission denied: needs repo:email-rs:read",
+                )),
             })
         }
     }
@@ -626,6 +782,127 @@ mod tests {
         assert!(matches!(err, ApiError::Forbidden(_)), "{err:?}");
         let text = format!("{err} {err:?}");
         assert!(!text.contains("engine-mint-token"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_refusal_carries_grafts_reason_naming_the_missing_scope() {
+        let (url, _) = serve(Err(tonic::Code::PermissionDenied)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let minter = GrpcGraftMinter::new(url, mint_file(&dir, "engine-mint-token"));
+        let grant = SessionGrant::new(session(), "email-rs", "backlog-1", None, None).unwrap();
+        let err = minter.mint(&grant).await.unwrap_err().to_string();
+        assert!(err.contains("needs repo:email-rs:read"), "{err}");
+        assert!(!err.contains("engine-mint-token"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn replacing_the_mint_token_file_is_used_by_the_next_mint_without_a_restart() {
+        // WI-5134: a rotated token (ExternalSecret rewrites the file) must be
+        // picked up on the next mint; the minter caches no token.
+        let (url, seen) = serve(Ok("minted".into())).await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = mint_file(&dir, "old-mint-token\n");
+        let minter = GrpcGraftMinter::new(url, path.clone());
+        let grant = SessionGrant::new(session(), "vogt", "rust-2", None, None).unwrap();
+        minter.mint(&grant).await.unwrap();
+        assert_eq!(
+            seen.lock().unwrap().authorization.as_deref(),
+            Some("Bearer old-mint-token")
+        );
+        // Replace it the way a projected secret does: write aside, rename over.
+        let next = dir.path().join("graft-mint-token.new");
+        std::fs::write(&next, "new-mint-token\n").unwrap();
+        std::fs::rename(&next, &path).unwrap();
+        minter.mint(&grant).await.unwrap();
+        assert_eq!(
+            seen.lock().unwrap().authorization.as_deref(),
+            Some("Bearer new-mint-token")
+        );
+    }
+
+    fn token_with(payload: serde_json::Value) -> String {
+        use base64::Engine as _;
+        let b64 = |b: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b);
+        format!(
+            "{}.{}.{}",
+            b64(br#"{"alg":"EdDSA"}"#),
+            b64(payload.to_string().as_bytes()),
+            b64(b"signature-bytes")
+        )
+    }
+
+    const NOW: i64 = 1_796_000_000;
+
+    #[test]
+    fn exact_and_wildcard_repo_scopes_cover_a_repo() {
+        let s = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(covers_repo(&s(&["repo:vogt:*"]), "vogt"));
+        assert!(covers_repo(&s(&["repo:vogt:read"]), "vogt"));
+        for wild in ["repo:*:admin", "repo:*:read", "repo:*:*"] {
+            assert!(covers_repo(&s(&[wild]), "email-rs"), "{wild}");
+        }
+        // Write or land alone does not let graft delegate read.
+        assert!(!covers_repo(&s(&["repo:*:write"]), "email-rs"));
+        assert!(!covers_repo(&s(&["repo:*:land:backlog-1"]), "email-rs"));
+        assert!(!covers_repo(&s(&["repo:vogt:*"]), "vogt-web"));
+        assert!(!covers_repo(&s(&["repo:vogt"]), "vogt"));
+        assert!(!covers_repo(&s(&["mirror:bind"]), "vogt"));
+    }
+
+    #[test]
+    fn the_check_names_repos_the_token_cannot_mint_for() {
+        // The 2026-12-03 incident: a token minted before email-rs and rdpapp
+        // were onboarded.
+        let token = token_with(serde_json::json!({
+            "sub": "vogt-dev-engine",
+            "exp": NOW + 30 * 86_400,
+            "scopes": ["repo:vogt:*", "repo:rusttorrent:*"]
+        }));
+        let claims = decode_claims(&token).unwrap();
+        let check = check_claims(&claims, ["vogt", "rdpapp", "email-rs", "rusttorrent"], NOW);
+        assert_eq!(check.missing_repos, ["email-rs", "rdpapp"]);
+        assert!(!check.expiring_soon && !check.expired);
+        assert!(!check.ok());
+        let wild = decode_claims(&token_with(serde_json::json!({
+            "exp": NOW + 30 * 86_400, "scope": "repo:*:admin mirror:bind"
+        })))
+        .unwrap();
+        assert!(check_claims(&wild, ["email-rs", "rdpapp"], NOW).ok());
+    }
+
+    #[test]
+    fn expiry_within_seven_days_or_past_is_expiring_soon() {
+        let at = |exp: i64| MintTokenClaims {
+            expires_at: Some(exp),
+            scopes: vec!["repo:*:read".into()],
+        };
+        let c = check_claims(&at(NOW + 8 * 86_400), ["vogt"], NOW);
+        assert!(!c.expiring_soon && c.ok());
+        let c = check_claims(&at(NOW + 7 * 86_400), ["vogt"], NOW);
+        assert!(c.expiring_soon && !c.expired && !c.ok());
+        let c = check_claims(&at(NOW - 1), ["vogt"], NOW);
+        assert!(c.expiring_soon && c.expired);
+        assert_eq!(c.expires_at, Some(NOW - 1));
+    }
+
+    #[test]
+    fn the_file_check_never_returns_the_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let token = token_with(serde_json::json!({
+            "exp": NOW + 86_400, "scopes": ["repo:vogt:*"], "nonce": "secret-nonce"
+        }));
+        let path = mint_file(&dir, &format!("{token}\n"));
+        let check = check_mint_token_file(&path, ["vogt"], NOW).unwrap();
+        assert!(check.expiring_soon);
+        let shown = format!("{check:?} {}", serde_json::to_string(&check).unwrap());
+        assert!(
+            !shown.contains("secret-nonce") && !shown.contains(&token),
+            "{shown}"
+        );
+        // An opaque token is a config error that does not echo it.
+        let opaque = mint_file(&dir, "opaque-secret-token");
+        let err = check_mint_token_file(&opaque, ["vogt"], NOW).unwrap_err();
+        assert!(!format!("{err} {err:?}").contains("opaque-secret-token"));
     }
 
     #[tokio::test]

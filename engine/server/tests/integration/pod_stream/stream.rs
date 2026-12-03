@@ -1,27 +1,78 @@
 use super::*;
 
+/// POST a pod start and return its status and body text.
+async fn post_start(h: &Harness, extra: Value) -> (reqwest::StatusCode, String) {
+    let mut body = json!({ "name": "pod-session", "template": "pod" });
+    body.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    let response = h
+        .client
+        .post(format!("{}/api/sessions", h.base))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    let status = response.status();
+    (status, response.text().await.unwrap())
+}
+
 #[tokio::test]
-async fn an_unreachable_mint_still_starts_the_pod_without_a_token() {
+async fn an_unreachable_mint_refuses_the_start_instead_of_booting_an_empty_pod() {
+    // WI-5133: a pod with no graft token boots an empty workspace and burns
+    // the session, so a failed mint refuses session_start outright.
     let mut h = core_harness(false).await;
     let minter = FakeMinter::new(Err("graft could not be reached to mint a session token"));
     install_minter(&h, minter.clone());
-    let id = h
-        .start_with(
-            json!({ "source": graft_source(), "session_ref": "ses_00000000000000000000000002" }),
-        )
-        .await;
-    // The pod starts anyway: a graft outage must not make sessions
-    // unavailable. The token is absent and the session says why.
-    let (created_id, token) = h.created.recv().await.expect("a pod is created");
-    assert_eq!(created_id, id);
-    let body: Value = h.bootstrap(id, &token).await.json().await.unwrap();
-    assert!(body.get("source_token").is_none(), "{body}");
-    assert!(body.get("graft_session").is_none(), "{body}");
-    let out = String::from_utf8_lossy(&h.scrollback(id).await).into_owned();
-    assert!(out.contains("session graft token unavailable"), "{out}");
-    assert!(out.contains("graft could not be reached"), "{out}");
+    let (status, text) = post_start(
+        &h,
+        json!({ "source": graft_source(), "session_ref": "ses_00000000000000000000000002" }),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::BAD_GATEWAY, "{text}");
+    assert!(text.contains("graft could not be reached"), "{text}");
+    assert!(text.contains(r#"for repo \"vogt\""#), "{text}");
     assert_eq!(minter.grants.lock().unwrap().len(), 1);
-    assert_eq!(h.detail(id).await.summary.exit_code, None);
+    assert!(h.created.try_recv().is_err(), "no pod is created");
+}
+
+#[tokio::test]
+async fn a_permission_denied_mint_for_a_new_repo_refuses_the_start_naming_repo_and_scope() {
+    // Regression for WI-5133 (2026-12-03, email-rs/rdpapp): graft refused
+    // the engine's mint token for a repo onboarded after it was minted. The
+    // start must fail with the repo and graft's reason, not boot a pod.
+    let mut h = core_harness(false).await;
+    let minter = FakeMinter::new(Err(
+        "forbidden: graft refused the engine's mint token (PermissionDenied): \
+         permission denied: needs repo:email-rs:read",
+    ));
+    install_minter(&h, minter.clone());
+    let mut source = graft_source();
+    source["location"]["repo"] = json!("email-rs");
+    source["ref"] = json!("backlog-1");
+    let (status, text) = post_start(
+        &h,
+        json!({ "source": source, "session_ref": "ses_00000000000000000000000009" }),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::BAD_GATEWAY, "{text}");
+    assert!(text.contains(r#"for repo \"email-rs\""#), "{text}");
+    assert!(text.contains("needs repo:email-rs:read"), "{text}");
+    assert!(text.contains("PermissionDenied"), "{text}");
+    assert!(h.created.try_recv().is_err(), "no pod is created");
+    let list: Value = h
+        .client
+        .get(format!("{}/api/sessions", h.base))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        !list.to_string().contains("ses_00000000000000000000000009"),
+        "no session row is left behind: {list}"
+    );
 }
 
 #[tokio::test]
