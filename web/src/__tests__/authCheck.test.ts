@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { setBase, setToken, validateCredentials } from "../api";
+import {
+  ApiError,
+  authRejectionDiagnosis,
+  setBase,
+  setToken,
+  validateCredentials,
+} from "../api";
 
 afterEach(() => {
   setBase("");
@@ -45,5 +51,49 @@ describe("cheap authenticated startup check", () => {
       "https://engine.test/api/auth/check",
       "https://engine.test/api/status",
     ]);
+  });
+});
+
+describe("authRejectionDiagnosis (WI-5135)", () => {
+  const refused = (body: unknown) => new ApiError(401, JSON.stringify(body));
+
+  it("reads the engine's diagnosis beside error", () => {
+    expect(
+      authRejectionDiagnosis(
+        refused({
+          error: "unauthorized: the bearer token is not valid here",
+          reason_code: "revoked",
+          revoked_at: "2026-12-03T21:00:00.000000+00:00",
+          diagnosis: "Token revoked at 2026-12-03T21:00:00.000000+00:00",
+        }),
+      ),
+    ).toBe("Token revoked at 2026-12-03T21:00:00.000000+00:00");
+  });
+
+  it("reads the core's nested diagnosis, and composes one from the fields", () => {
+    expect(
+      authRejectionDiagnosis(
+        refused({
+          error: {
+            code: "unauthenticated",
+            message: "the presented token is not valid",
+            reason_code: "expired",
+            expires_at: "2026-12-01T00:00:00.000000+00:00",
+          },
+        }),
+      ),
+    ).toBe("Token expired at 2026-12-01T00:00:00.000000+00:00");
+    expect(authRejectionDiagnosis(refused({ reason_code: "unknown_token" }))).toBe(
+      "Unknown token",
+    );
+  });
+
+  it("is null for a refusal without a reason, a non-401, or a non-JSON body", () => {
+    expect(authRejectionDiagnosis(refused({ error: "no" }))).toBeNull();
+    expect(
+      authRejectionDiagnosis(new ApiError(403, JSON.stringify({ reason_code: "revoked" }))),
+    ).toBeNull();
+    expect(authRejectionDiagnosis(new ApiError(401, "nope"))).toBeNull();
+    expect(authRejectionDiagnosis(new Error("x"))).toBeNull();
   });
 });

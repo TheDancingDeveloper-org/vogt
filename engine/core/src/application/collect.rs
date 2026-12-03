@@ -1004,7 +1004,7 @@ impl ErrorName for VogtError {
             Self::PeerUnavailable { .. } => "PeerUnavailable",
             Self::ForgejoUnavailable(_) => "ForgejoUnavailable",
             Self::TransitionRejected { .. } => "TransitionRejected",
-            Self::Unauthenticated(_) => "Unauthenticated",
+            Self::Unauthenticated(_) | Self::TokenRejected { .. } => "Unauthenticated",
             Self::Forbidden(_) => "Forbidden",
             Self::CollectorFailed(_) => "CollectorFailed",
             Self::NotImplemented(_) => "NotImplemented",

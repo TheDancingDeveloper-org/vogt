@@ -430,3 +430,59 @@ def test_issuing_a_token_for_another_actor_still_audits_the_caller(
     assert record.actor_identity_ref == "local:test-user", (
         "the acting principal, not the actor the token was issued for"
     )
+
+
+# -- the rejection diagnosis (WI-5135) --------------------------------------
+
+
+def test_an_unknown_token_is_diagnosed_as_unknown_and_nothing_more(
+    agent: AppContext,
+) -> None:
+    """A hash that matches no row learns only that it is unknown."""
+    with pytest.raises(Unauthenticated, match="not valid") as caught:
+        authenticate(agent, bearer="vogt_nonsense")
+    assert caught.value.details == {
+        "reason_code": "unknown_token",
+        "diagnosis": "Unknown token",
+    }
+
+
+def test_a_revoked_token_says_when_and_why(agent: AppContext) -> None:
+    secret = _token(agent)
+    token_id = list_tokens(agent, ListTokensParams()).tokens[0].id
+    revoke_token(agent, RevokeTokenParams(id=token_id, reason="rotated"))
+    revoked = list_tokens(agent, ListTokensParams(include_revoked=True)).tokens[0]
+    assert revoked.revoked_at is not None
+    at = revoked.revoked_at.isoformat(timespec="microseconds")
+
+    with pytest.raises(Unauthenticated, match="not valid") as caught:
+        authenticate(agent, bearer=secret)
+    assert caught.value.details == {
+        "reason_code": "revoked",
+        "revoked_at": at,
+        "revoked_reason": "rotated",
+        "diagnosis": f"Token revoked at {at}: rotated",
+    }
+
+
+def test_an_expired_token_says_when(agent: AppContext) -> None:
+    secret = _token(agent, "read", expires_in_days=1)
+    expires = list_tokens(agent, ListTokensParams()).tokens[0].expires_at
+    assert expires is not None
+    at = expires.isoformat(timespec="microseconds")
+    future = agent.clock() + timedelta(days=2)
+    aged = AppContext(
+        config=agent.config,
+        declared=agent.declared,
+        observed=agent.observed,
+        principal=agent.principal,
+        clock=lambda: future,
+        id_factory=agent.id_factory,
+    )
+    with pytest.raises(Unauthenticated) as caught:
+        authenticate(aged, bearer=secret)
+    assert caught.value.details == {
+        "reason_code": "expired",
+        "expires_at": at,
+        "diagnosis": f"Token expired at {at}",
+    }

@@ -12,7 +12,7 @@ from __future__ import annotations
 import threading
 from collections import deque
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from vogt.application.context import AppContext
@@ -87,10 +87,54 @@ BOOTSTRAP_AGENT_TOKEN_NAME = "bootstrap agent token"
 
 
 class Unauthenticated(VogtError):
-    """No usable credential was presented."""
+    """No usable credential was presented.
+
+    `details` carries the structured diagnosis of a rejected bearer
+    (WI-5135): `reason_code` and, for a token whose hash matched a stored
+    row, when it was revoked or expired. The HTTP adapter flattens it beside
+    `code` and `message`, which stay as they were.
+    """
 
     code = "unauthenticated"
     http_status = 401
+
+    def __init__(self, message: str, *, details: dict[str, str] | None = None) -> None:
+        super().__init__(message)
+        self.details: dict[str, str] = dict(details or {})
+
+
+def _diagnosis_iso(moment: datetime) -> str:
+    """A diagnosis timestamp, always with microseconds, as the Rust core writes it."""
+    return moment.astimezone(UTC).isoformat(timespec="microseconds")
+
+
+def rejection_details(code: str, token: Token | None) -> dict[str, str]:
+    """Why a presented bearer was refused, for the caller (WI-5135).
+
+    Only a token whose hash matched a stored row is described: the holder
+    already has the secret, so telling them it was revoked or expired, and
+    when, leaks nothing a guess could learn. An unknown hash learns only that
+    it is unknown, the same answer every guess gets.
+    """
+    if code == AuthDecisionCode.REVOKED and token is not None and token.revoked_at:
+        at = _diagnosis_iso(token.revoked_at)
+        details = {"reason_code": "revoked", "revoked_at": at}
+        diagnosis = f"Token revoked at {at}"
+        if token.revoked_reason:
+            details["revoked_reason"] = token.revoked_reason
+            diagnosis = f"{diagnosis}: {token.revoked_reason}"
+        details["diagnosis"] = diagnosis
+        return details
+    if code == AuthDecisionCode.EXPIRED and token is not None and token.expires_at:
+        at = _diagnosis_iso(token.expires_at)
+        return {
+            "reason_code": "expired",
+            "expires_at": at,
+            "diagnosis": f"Token expired at {at}",
+        }
+    if code == AuthDecisionCode.UNKNOWN_TOKEN:
+        return {"reason_code": "unknown_token", "diagnosis": "Unknown token"}
+    return {}
 
 
 class Forbidden(VogtError):
@@ -136,7 +180,10 @@ def authenticate(
         token = view.token_by_hash(hash_token(bearer.strip()))
         if token is None:
             _record(ctx, decision="deny", code=AuthDecisionCode.UNKNOWN_TOKEN)
-            raise Unauthenticated("the presented token is not valid")
+            raise Unauthenticated(
+                "the presented token is not valid",
+                details=rejection_details(AuthDecisionCode.UNKNOWN_TOKEN, None),
+            )
         if token.revoked_at is not None:
             _record(
                 ctx,
@@ -144,10 +191,16 @@ def authenticate(
                 code=AuthDecisionCode.REVOKED,
                 token=token,
             )
-            raise Unauthenticated("the presented token is not valid")
+            raise Unauthenticated(
+                "the presented token is not valid",
+                details=rejection_details(AuthDecisionCode.REVOKED, token),
+            )
         if is_expired(token.expires_at, now=ctx.clock()):
             _record(ctx, decision="deny", code=AuthDecisionCode.EXPIRED, token=token)
-            raise Unauthenticated("the presented token is not valid")
+            raise Unauthenticated(
+                "the presented token is not valid",
+                details=rejection_details(AuthDecisionCode.EXPIRED, token),
+            )
         actor = view.actor_by_id(token.actor_id)
         if actor is None or actor.disabled:
             _record(

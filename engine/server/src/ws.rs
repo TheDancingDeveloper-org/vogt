@@ -307,7 +307,7 @@ enum TokenVerdict {
 async fn token_ok(state: &AppState, candidate: &str) -> TokenVerdict {
     match auth::ws_session_identity(state, candidate).await {
         Ok(identity) => TokenVerdict::Ok(identity),
-        Err(auth::AuthRefusal::Unauthorized) => TokenVerdict::Refused,
+        Err(auth::AuthRefusal::Unauthorized(_)) => TokenVerdict::Refused,
         Err(auth::AuthRefusal::Unavailable(detail)) => {
             tracing::warn!(
                 target: "vogt::audit",
