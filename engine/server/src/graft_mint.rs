@@ -431,20 +431,43 @@ impl MintTokenCheck {
 pub fn decode_claims(token: &str) -> Result<MintTokenClaims> {
     use base64::Engine as _;
     let undecodable = || ApiError::Config("the graft mint token's claims cannot be read".into());
-    let payload = token
-        .trim()
-        .split('.')
-        .filter_map(|part| {
-            base64::engine::general_purpose::URL_SAFE_NO_PAD
-                .decode(part.trim_end_matches('='))
-                .ok()
-        })
-        .find_map(|bytes| {
-            serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes)
-                .ok()
-                .filter(|m| m.contains_key("scopes") || m.contains_key("scope"))
-        })
-        .ok_or_else(undecodable)?;
+    let b64 = |part: &str| {
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(part.trim_end_matches('='))
+            .ok()
+    };
+    let as_claims = |bytes: &[u8]| {
+        serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(bytes)
+            .ok()
+            .filter(|m| m.contains_key("scopes") || m.contains_key("scope"))
+    };
+    let token = token.trim();
+    // Graft tokens are PASETO v4.public:
+    // `v4.public.<b64url(payload_json || 64-byte Ed25519 sig)>[.<b64url(footer)>]`.
+    const PASETO_V4_PUBLIC: &str = "v4.public.";
+    const ED25519_SIG_LEN: usize = 64;
+    let payload = if let Some(rest) = token.strip_prefix(PASETO_V4_PUBLIC) {
+        let mut parts = rest.split('.');
+        let body = parts
+            .next()
+            .filter(|b| !b.is_empty())
+            .ok_or_else(undecodable)?;
+        if parts.count() > 1 {
+            return Err(undecodable());
+        }
+        let bytes = b64(body).ok_or_else(undecodable)?;
+        if bytes.len() <= ED25519_SIG_LEN {
+            return Err(undecodable());
+        }
+        as_claims(&bytes[..bytes.len() - ED25519_SIG_LEN]).ok_or_else(undecodable)?
+    } else {
+        // Fallback: a JWT-style token whose payload segment is plain JSON.
+        token
+            .split('.')
+            .filter_map(b64)
+            .find_map(|bytes| as_claims(&bytes))
+            .ok_or_else(undecodable)?
+    };
     let expires_at = ["exp", "expires_at"]
         .iter()
         .find_map(|k| payload.get(*k).and_then(serde_json::Value::as_i64));
@@ -903,6 +926,62 @@ mod tests {
         let opaque = mint_file(&dir, "opaque-secret-token");
         let err = check_mint_token_file(&opaque, ["vogt"], NOW).unwrap_err();
         assert!(!format!("{err} {err:?}").contains("opaque-secret-token"));
+    }
+
+    fn paseto_v4_public(payload: &serde_json::Value, footer: Option<&[u8]>) -> String {
+        use base64::Engine as _;
+        let b64 = |b: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b);
+        let mut body = payload.to_string().into_bytes();
+        body.extend_from_slice(&[0xab_u8; 64]);
+        let token = format!("v4.public.{}", b64(&body));
+        match footer {
+            Some(f) => format!("{token}.{}", b64(f)),
+            None => token,
+        }
+    }
+
+    #[test]
+    fn a_paseto_v4_public_token_yields_exp_and_scopes() {
+        let payload = serde_json::json!({
+            "sub": "vogt-engine", "kind": "service",
+            "scopes": ["repo:vogt:*", "repo:email-rs:read"],
+            "exp": NOW + 30 * 86_400, "jti": "secret-jti"
+        });
+        let dir = tempfile::tempdir().unwrap();
+        for footer in [None, Some(&br#"{"kid":"k1"}"#[..])] {
+            let token = paseto_v4_public(&payload, footer);
+            let claims = decode_claims(&token).unwrap();
+            assert_eq!(claims.expires_at, Some(NOW + 30 * 86_400));
+            assert_eq!(claims.scopes, ["repo:vogt:*", "repo:email-rs:read"]);
+            let path = mint_file(&dir, &format!("{token}\n"));
+            let check = check_mint_token_file(&path, ["vogt", "email-rs", "rdpapp"], NOW).unwrap();
+            assert_eq!(check.expires_at, Some(NOW + 30 * 86_400));
+            assert!(!check.expiring_soon && !check.expired);
+            assert_eq!(check.missing_repos, ["rdpapp"]);
+            let shown = format!("{check:?}");
+            assert!(!shown.contains("secret-jti") && !shown.contains(&token));
+        }
+    }
+
+    #[test]
+    fn a_truncated_or_malformed_paseto_token_is_a_redacted_config_error() {
+        use base64::Engine as _;
+        let b64 = |b: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b);
+        let sig_only = b64(&[0x5a_u8; 64]);
+        let truncated = format!("v4.public.{sig_only}");
+        let too_many = format!(
+            "{}.footer.extra",
+            paseto_v4_public(&serde_json::json!({"exp": 1, "scopes": []}), None)
+        );
+        for bad in [truncated.as_str(), "v4.public.", too_many.as_str()] {
+            let err = decode_claims(bad).unwrap_err();
+            assert!(matches!(err, ApiError::Config(_)), "{err:?}");
+            let shown = format!("{err} {err:?}");
+            assert!(
+                !shown.contains("v4.public") && !shown.contains(&sig_only),
+                "{shown}"
+            );
+        }
     }
 
     #[tokio::test]
