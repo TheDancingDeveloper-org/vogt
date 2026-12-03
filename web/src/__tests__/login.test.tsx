@@ -171,3 +171,65 @@ describe("the gate — a person signs in with a password", () => {
     expect(screen.getByLabelText("Username")).toBeInTheDocument();
   });
 });
+
+describe("the gate — a refused token says why (WI-5135)", () => {
+  function checkAnswering(check: () => Response) {
+    fetchMock.mockImplementation(async (input) => {
+      const url = new URL(typeof input === "string" ? input : String(input), "http://vogt.test");
+      if (url.pathname === "/api/install/status") return jsonResponse(200, { install_mode: false });
+      if (url.pathname === "/api/config") return jsonResponse(200, {});
+      if (url.pathname === "/api/auth/check") return check();
+      return new Response("not here", { status: 404 });
+    });
+  }
+
+  const refusal = (extra: Record<string, string>) =>
+    jsonResponse(401, { error: "unauthorized: the bearer token is not valid here", ...extra });
+
+  it("shows revoked and when, expired and when, or unknown", async () => {
+    let answer = () =>
+      refusal({
+        reason_code: "revoked",
+        revoked_at: "2026-12-03T21:00:00.000000+00:00",
+        revoked_reason: "rotated",
+        diagnosis: "Token revoked at 2026-12-03T21:00:00.000000+00:00: rotated",
+      });
+    checkAnswering(() => answer());
+    mountGate();
+    await screen.findByRole("heading", { name: "Sign in to Vogt" });
+    await fireEvent.click(screen.getByRole("button", { name: "Sign in with a token" }));
+    await fireEvent.input(screen.getByLabelText("Bearer token"), {
+      target: { value: "vogt_old-token" },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Token revoked at 2026-12-03T21:00:00.000000+00:00: rotated",
+    );
+    expect(getToken()).toBe("");
+
+    answer = () =>
+      refusal({
+        reason_code: "expired",
+        expires_at: "2026-12-01T00:00:00.000000+00:00",
+        diagnosis: "Token expired at 2026-12-01T00:00:00.000000+00:00",
+      });
+    await fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Token expired at 2026-12-01T00:00:00.000000+00:00",
+      ),
+    );
+
+    answer = () => refusal({ reason_code: "unknown_token", diagnosis: "Unknown token" });
+    await fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Unknown token"));
+    expect(screen.getByRole("alert")).not.toHaveTextContent("revoked");
+
+    // An older engine that gives no reason keeps the generic message.
+    answer = () => jsonResponse(401, { error: "unauthorized: the bearer token is not valid here" });
+    await fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent("That token was rejected (401)"),
+    );
+  });
+});

@@ -585,6 +585,45 @@ export class ApiError extends Error {
   }
 }
 
+/** Why the server refused a presented token, as one sentence, or `null` when
+ *  it did not say (WI-5135). The engine's `/api/auth/check` 401 carries
+ *  `reason_code` and `diagnosis` beside `error` — "Token revoked at …",
+ *  "Token expired at …" or "Unknown token" — and a core 401 nests the same
+ *  fields under `error`. Anything else, an older server included, is `null`
+ *  and the caller keeps its generic message. */
+export function authRejectionDiagnosis(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.status !== 401) return null;
+  let body: unknown;
+  try {
+    body = JSON.parse(error.body);
+  } catch {
+    return null;
+  }
+  if (!body || typeof body !== "object") return null;
+  const record = body as Record<string, unknown>;
+  const nested =
+    record.error && typeof record.error === "object"
+      ? (record.error as Record<string, unknown>)
+      : null;
+  const source = typeof record.reason_code === "string" ? record : nested;
+  if (!source || typeof source.reason_code !== "string") return null;
+  if (typeof source.diagnosis === "string" && source.diagnosis) return source.diagnosis;
+  switch (source.reason_code) {
+    case "revoked":
+      return typeof source.revoked_at === "string"
+        ? `Token revoked at ${source.revoked_at}`
+        : "Token revoked";
+    case "expired":
+      return typeof source.expires_at === "string"
+        ? `Token expired at ${source.expires_at}`
+        : "Token expired";
+    case "unknown_token":
+      return "Unknown token";
+    default:
+      return null;
+  }
+}
+
 /** Whether `error` is the engine's `409 session_hibernated`: the session's
  *  files cannot be read until it is woken. */
 export function isSessionHibernatedError(error: unknown): boolean {

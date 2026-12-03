@@ -133,6 +133,34 @@ fn unauthenticated() -> Response {
         .into_response()
 }
 
+/// A whoami refusal the way the core diagnoses it (WI-5135): a matching hash
+/// that is revoked or expired says so and when; anything else is unknown.
+fn diagnosed(bearer: Option<&str>) -> Response {
+    let detail = match bearer {
+        Some(REVOKED_BEARER) => json!({
+            "reason_code": "revoked",
+            "revoked_at": "2026-12-03T21:00:00.000000+00:00",
+            "revoked_reason": "rotated",
+            "diagnosis": "Token revoked at 2026-12-03T21:00:00.000000+00:00: rotated",
+        }),
+        Some(EXPIRED_BEARER) => json!({
+            "reason_code": "expired",
+            "expires_at": "2026-12-01T00:00:00.000000+00:00",
+            "diagnosis": "Token expired at 2026-12-01T00:00:00.000000+00:00",
+        }),
+        _ => json!({"reason_code": "unknown_token", "diagnosis": "Unknown token"}),
+    };
+    let mut error =
+        json!({"code": "unauthenticated", "message": "the presented token is not valid"});
+    for (key, value) in detail.as_object().unwrap() {
+        error[key] = value.clone();
+    }
+    (AxumStatus::UNAUTHORIZED, Json(json!({ "error": error }))).into_response()
+}
+
+const REVOKED_BEARER: &str = "revoked-token-000000000000000000000";
+const EXPIRED_BEARER: &str = "expired-token-000000000000000000000";
+
 fn forbidden(message: &str) -> Response {
     (
         AxumStatus::FORBIDDEN,
@@ -175,7 +203,7 @@ async fn core_handler(
                 })),
             )
                 .into_response(),
-            None => unauthenticated(),
+            None => diagnosed(bearer.as_deref()),
         },
         (Method::POST, "/api/auth/login") => {
             let username = payload["username"].as_str().unwrap_or_default();
@@ -759,6 +787,58 @@ async fn an_unknown_credential_is_refused_at_the_door() {
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
     assert!(body.contains("not valid"), "{body}");
+}
+
+/// WI-5135: `/api/auth/check` says why a bearer was refused — revoked and
+/// when, expired and when, or unknown — keeping `error` the string it was.
+#[tokio::test]
+async fn auth_check_reports_why_a_bearer_was_refused() {
+    let door = door().await;
+
+    let (status, body) = get(&door.base, "/api/auth/check", REVOKED_BEARER).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    let revoked: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        revoked["error"],
+        "unauthorized: the bearer token is not valid here"
+    );
+    assert_eq!(revoked["reason_code"], "revoked");
+    assert_eq!(revoked["revoked_at"], "2026-12-03T21:00:00.000000+00:00");
+    assert_eq!(revoked["revoked_reason"], "rotated");
+    assert_eq!(
+        revoked["diagnosis"],
+        "Token revoked at 2026-12-03T21:00:00.000000+00:00: rotated"
+    );
+
+    let (status, body) = get(&door.base, "/api/auth/check", EXPIRED_BEARER).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    let expired: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(expired["reason_code"], "expired");
+    assert_eq!(expired["expires_at"], "2026-12-01T00:00:00.000000+00:00");
+    assert!(expired.get("revoked_at").is_none(), "{body}");
+
+    let (status, body) = get(
+        &door.base,
+        "/api/auth/check",
+        "nobody-issued-this-token-000",
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    let unknown: Value = serde_json::from_str(&body).unwrap();
+    // An unknown token learns that it is unknown and nothing else.
+    let keys: std::collections::BTreeSet<&str> = unknown
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        keys,
+        ["diagnosis", "error", "reason_code"].into_iter().collect(),
+        "{body}"
+    );
+    assert_eq!(unknown["reason_code"], "unknown_token");
+    assert_eq!(unknown["diagnosis"], "Unknown token");
 }
 
 /// The browser's path, end to end: an open login through the door mints a

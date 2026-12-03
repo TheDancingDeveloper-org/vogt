@@ -23,7 +23,12 @@ pub enum Denial {
     /// No `Authorization: Bearer` header, or one that does not parse.
     NoBearer,
     /// A token was presented but does not resolve to a live credential.
-    Rejected { code: &'static str },
+    /// `details` is the caller-facing diagnosis (WI-5135), empty when the
+    /// refusal is not one the caller is told about.
+    Rejected {
+        code: &'static str,
+        details: serde_json::Value,
+    },
     /// The token is live but does not carry the operation's scope.
     Forbidden {
         operation: String,
@@ -42,6 +47,10 @@ impl Denial {
     pub fn error(&self) -> VogtError {
         match self {
             Denial::NoBearer => VogtError::Unauthenticated("no bearer token presented".to_string()),
+            Denial::Rejected { details, .. } if details.is_object() => VogtError::TokenRejected {
+                message: TOKEN_INVALID.to_string(),
+                details: details.clone(),
+            },
             Denial::Rejected { .. } => VogtError::Unauthenticated(TOKEN_INVALID.to_string()),
             Denial::Forbidden {
                 operation,
@@ -167,6 +176,7 @@ fn resolve<S: DeclaredStore>(
             )?;
             return Err(Denial::Rejected {
                 code: rejection.code,
+                details: rejection_details(rejection.code, rejection.token.as_ref()),
             });
         }
     };
@@ -290,8 +300,51 @@ fn lookup_failed(_: VogtError) -> Box<Rejection> {
 }
 
 /// The one message every bad token gets. The reason code in the recorded row
-/// says which check failed; the caller is told none of them.
+/// says which check failed; the structured details beside it (WI-5135) say
+/// so to the caller only for unknown, revoked and expired tokens.
 const TOKEN_INVALID: &str = "the presented token is not valid";
+
+/// Why a presented bearer was refused, for the caller (WI-5135). Ports
+/// `rejection_details` in `services/auth.py`.
+///
+/// Only a token whose hash matched a stored row is described: its holder
+/// already has the secret, so learning it was revoked or expired, and when,
+/// tells them nothing a guess could. An unknown hash learns only that it is
+/// unknown, which every guess learns. Anything else (a disabled actor, a
+/// failed lookup) carries no details, `Value::Null`.
+pub fn rejection_details(code: &str, token: Option<&Token>) -> serde_json::Value {
+    match (code, token) {
+        ("token_revoked", Some(token)) => {
+            let Some(at) = token.revoked_at else {
+                return serde_json::Value::Null;
+            };
+            let at = at.to_iso();
+            let mut details = serde_json::json!({"reason_code": "revoked", "revoked_at": at});
+            let mut diagnosis = format!("Token revoked at {at}");
+            if let Some(reason) = token.revoked_reason.as_deref().filter(|r| !r.is_empty()) {
+                details["revoked_reason"] = serde_json::Value::from(reason);
+                diagnosis = format!("{diagnosis}: {reason}");
+            }
+            details["diagnosis"] = serde_json::Value::from(diagnosis);
+            details
+        }
+        ("token_expired", Some(token)) => {
+            let Some(at) = token.expires_at else {
+                return serde_json::Value::Null;
+            };
+            let at = at.to_iso();
+            serde_json::json!({
+                "reason_code": "expired",
+                "expires_at": at,
+                "diagnosis": format!("Token expired at {at}"),
+            })
+        }
+        ("unknown_token", _) => {
+            serde_json::json!({"reason_code": "unknown_token", "diagnosis": "Unknown token"})
+        }
+        _ => serde_json::Value::Null,
+    }
+}
 
 fn lookup<S: DeclaredStore>(
     store: &S,

@@ -1370,6 +1370,12 @@ mod tests {
         serde_json::from_value(value["token"].clone()).unwrap()
     }
 
+    /// The token row the store holds, secret-free.
+    fn token_row(built: &crate::application::context::Built, token_id: &str) -> Token {
+        let view = crate::with_ctx!(built, |ctx| ctx.declared.read()).unwrap();
+        view.token_by_id(token_id).unwrap().unwrap()
+    }
+
     /// The expiry the store holds for a token, in whole seconds.
     fn expiry_of(built: &crate::application::context::Built, token_id: &str) -> i64 {
         let view = crate::with_ctx!(built, |ctx| ctx.declared.read()).unwrap();
@@ -1681,7 +1687,8 @@ mod tests {
             matches!(
                 refused,
                 auth_gate::Denial::Rejected {
-                    code: "token_revoked"
+                    code: "token_revoked",
+                    ..
                 }
             ),
             "{refused:?}"
@@ -1782,10 +1789,42 @@ mod tests {
             matches!(
                 refused,
                 auth_gate::Denial::Rejected {
-                    code: "token_expired"
+                    code: "token_expired",
+                    ..
                 }
             ),
             "{refused:?}"
+        );
+        // WI-5135: the holder of a matching hash is told it expired, and when.
+        let expired_iso = token_row(&built, &idle_token.id)
+            .expires_at
+            .expect("a session expires")
+            .to_iso();
+        let VogtError::TokenRejected { message, details } = refused.error() else {
+            panic!("an expired token carries its diagnosis: {refused:?}");
+        };
+        assert_eq!(message, "the presented token is not valid");
+        assert_eq!(
+            details,
+            serde_json::json!({
+                "reason_code": "expired",
+                "expires_at": expired_iso,
+                "diagnosis": format!("Token expired at {expired_iso}"),
+            })
+        );
+        assert_eq!(refused.error().http_status(), 401);
+        assert_eq!(refused.error().code(), "unauthenticated");
+
+        // An unknown hash learns that it is unknown and nothing else.
+        let guessed = presented(&built, "vogt_not-a-real-token", past)
+            .err()
+            .unwrap();
+        let VogtError::TokenRejected { details, .. } = guessed.error() else {
+            panic!("an unknown token carries its diagnosis: {guessed:?}");
+        };
+        assert_eq!(
+            details,
+            serde_json::json!({"reason_code": "unknown_token", "diagnosis": "Unknown token"})
         );
 
         let live = login_op(
@@ -1815,10 +1854,28 @@ mod tests {
             matches!(
                 revived,
                 auth_gate::Denial::Rejected {
-                    code: "token_revoked"
+                    code: "token_revoked",
+                    ..
                 }
             ),
             "{revived:?}"
+        );
+        // WI-5135: a revoked token says when, and the reason it was given.
+        let revoked_iso = token_row(&built, &live_token.id)
+            .revoked_at
+            .expect("logout revoked it")
+            .to_iso();
+        let VogtError::TokenRejected { details, .. } = revived.error() else {
+            panic!("a revoked token carries its diagnosis: {revived:?}");
+        };
+        assert_eq!(
+            details,
+            serde_json::json!({
+                "reason_code": "revoked",
+                "revoked_at": revoked_iso,
+                "revoked_reason": "revoke",
+                "diagnosis": format!("Token revoked at {revoked_iso}: revoke"),
+            })
         );
         assert_eq!(
             expiry_of(&built, &live_token.id),

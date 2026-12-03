@@ -49,7 +49,13 @@ import {
   type TemplateContext,
 } from "./customTemplates";
 import { isBookmarked, toggleBookmark, bookmarks } from "./bookmarks";
-import { api as apiModule, ApiError, getBase, validateCredentials } from "./api";
+import {
+  api as apiModule,
+  ApiError,
+  authRejectionDiagnosis,
+  getBase,
+  validateCredentials,
+} from "./api";
 import type { PublicConfig, SessionTemplate } from "./api";
 import { clearStoredAuth, subscribeAuthRejected, subscribeAuthState } from "./api";
 import { signOutAndRevoke } from "./session";
@@ -288,6 +294,10 @@ const LoginScreen: Component<LoginScreenProps> = (props) => {
   const describe = (value: unknown): string => {
     if (value instanceof ApiError) {
       if (value.status === 401) {
+        // The server's diagnosis of a presented token (WI-5135): revoked
+        // and when, expired and when, or unknown.
+        const diagnosis = authRejectionDiagnosis(value);
+        if (diagnosis) return `That token was rejected: ${diagnosis}.`;
         return mode() === "password"
           ? "That username or password was not accepted (401). Check them and try again."
           : "That token was rejected (401). Check the current Vogt token and try again.";
@@ -1007,7 +1017,12 @@ const App: Component = () => {
         void savedInboxFilter.load();
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
-          setAuthError("Your saved session was rejected. Sign in again to continue.");
+          const diagnosis = authRejectionDiagnosis(error);
+          setAuthError(
+            diagnosis
+              ? `Your saved session was rejected: ${diagnosis}. Sign in again to continue.`
+              : "Your saved session was rejected. Sign in again to continue.",
+          );
           setAuthState("unauthenticated");
           return;
         }
