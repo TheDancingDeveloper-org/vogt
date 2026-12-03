@@ -172,3 +172,27 @@ def test_the_openapi_document_is_generated(client: TestClient) -> None:
     document = client.get("/openapi.json").json()
     assert f"{API_PREFIX}/projects" in document["paths"]
     assert document["info"]["title"] == "Vogt"
+
+
+def test_a_rejected_bearer_401_carries_its_diagnosis(instance: AppContext) -> None:
+    """WI-5135: the envelope keeps `code`/`message` and adds the diagnosis."""
+
+    def refuse(_request: object) -> tuple[AppContext, Authenticated]:
+        raise Unauthenticated(
+            "the presented token is not valid",
+            details={"reason_code": "unknown_token", "diagnosis": "Unknown token"},
+        )
+
+    with TestClient(
+        build_app(context_factory=lambda: instance, authorize_request=refuse)
+    ) as client:
+        response = client.get(f"{API_PREFIX}/projects")
+    assert response.status_code == 401
+    assert response.json() == {
+        "error": {
+            "code": "unauthenticated",
+            "message": "the presented token is not valid",
+            "reason_code": "unknown_token",
+            "diagnosis": "Unknown token",
+        }
+    }

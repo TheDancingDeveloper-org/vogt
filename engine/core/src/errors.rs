@@ -112,6 +112,14 @@ pub enum VogtError {
     },
     /// No usable credential was presented (`services/auth.py`).
     Unauthenticated(String),
+    /// A presented bearer was refused, with its diagnosis beside the message
+    /// (WI-5135): `reason_code`, and for a token whose hash matched a row,
+    /// when it was revoked or expired. `code` `unauthenticated`, 401, exactly
+    /// as `Unauthenticated`; the details are flattened into the envelope.
+    TokenRejected {
+        message: String,
+        details: serde_json::Value,
+    },
     /// A valid principal that does not hold the required scope.
     Forbidden(String),
     /// A collector raised rather than returning findings (`collectors/base.py`).
@@ -147,7 +155,7 @@ impl VogtError {
     /// keys), `None` for every other error.
     pub fn details(&self) -> Option<&serde_json::Value> {
         match self {
-            Self::Escalated { details, .. } => Some(details),
+            Self::Escalated { details, .. } | Self::TokenRejected { details, .. } => Some(details),
             _ => None,
         }
     }
@@ -169,7 +177,7 @@ impl VogtError {
 
     pub fn message(&self) -> &str {
         match self {
-            Self::Escalated { message, .. } => message,
+            Self::Escalated { message, .. } | Self::TokenRejected { message, .. } => message,
             Self::InvalidArguments(report) => &report.text,
             Self::NotInitialized(m)
             | Self::AlreadyInitialized(m)
@@ -281,7 +289,7 @@ impl VogtError {
             Self::PeerUnavailable { .. } => "peer_unavailable",
             Self::ForgejoUnavailable(_) => "forgejo_unavailable",
             Self::TransitionRejected { .. } => "transition_rejected",
-            Self::Unauthenticated(_) => "unauthenticated",
+            Self::Unauthenticated(_) | Self::TokenRejected { .. } => "unauthenticated",
             Self::Forbidden(_) => "forbidden",
             Self::CollectorFailed(_) => "collector_failed",
             Self::NotImplemented(_) => "invalid_request",
@@ -348,7 +356,7 @@ impl VogtError {
             Self::MigrationError(_) => 500,
             Self::MigrationLocked(_) | Self::StorageBusy(_) | Self::GitHubRateLimited(_) => 503,
             Self::TransitionRejected { .. } => 409,
-            Self::Unauthenticated(_) => 401,
+            Self::Unauthenticated(_) | Self::TokenRejected { .. } => 401,
             Self::Forbidden(_) => 403,
             Self::CollectorFailed(_) => 500,
             Self::NotImplemented(_) => 501,

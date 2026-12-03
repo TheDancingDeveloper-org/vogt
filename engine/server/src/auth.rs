@@ -242,8 +242,9 @@ impl AuthorizedIdentity {
 /// Why a bearer was not accepted.
 #[derive(Debug)]
 pub enum AuthRefusal {
-    /// Nobody recognises it. A 401: try a different credential.
-    Unauthorized,
+    /// Nobody recognises it. A 401: try a different credential. Carries the
+    /// core's diagnosis (WI-5135), empty when there is none.
+    Unauthorized(crate::core_auth::Rejection),
     /// The core — the only party who could recognise it — could not be
     /// asked. A 503 naming the outage, never a 401.
     Unavailable(String),
@@ -298,7 +299,7 @@ pub async fn authorize(
         }
     }
     let Some(core) = state.vogt_core.as_ref() else {
-        return Err(AuthRefusal::Unauthorized);
+        return Err(AuthRefusal::Unauthorized(Default::default()));
     };
     let outcome = match state.core_identities.get(candidate) {
         Some(remembered) => remembered,
@@ -310,7 +311,7 @@ pub async fn authorize(
     };
     match outcome {
         Ok(identity) => Ok(from_core(identity, candidate, cfg)),
-        Err(ResolveError::Rejected) => Err(AuthRefusal::Unauthorized),
+        Err(ResolveError::Rejected(rejection)) => Err(AuthRefusal::Unauthorized(rejection)),
         Err(ResolveError::Unavailable(detail)) => Err(AuthRefusal::Unavailable(detail)),
     }
 }
@@ -396,13 +397,14 @@ pub async fn require_bearer(
 
     let access = match authorize(state.as_ref(), token).await {
         Ok(access) => access,
-        Err(AuthRefusal::Unauthorized) => {
-            record_auth_failure(&method, &path, &request_id, "wrong-token").await;
-            return Err(refusal(
+        Err(AuthRefusal::Unauthorized(rejection)) => {
+            record_auth_failure(&method, &path, &request_id, rejection.log_reason()).await;
+            return Err(refusal_with(
                 StatusCode::UNAUTHORIZED,
                 &request_id,
                 None,
                 "unauthorized: the bearer token is not valid here",
+                Some(&rejection),
             ));
         }
         Err(AuthRefusal::Unavailable(detail)) => {
@@ -557,7 +559,7 @@ pub async fn ws_session_identity(
     if access.allows(TokenCapability::Sessions) {
         Ok(access)
     } else {
-        Err(AuthRefusal::Unauthorized)
+        Err(AuthRefusal::Unauthorized(Default::default()))
     }
 }
 
@@ -750,7 +752,28 @@ fn refusal(
     retry_after: Option<Duration>,
     message: &str,
 ) -> Response {
-    let mut response = (status, Json(json!({ "error": message }))).into_response();
+    refusal_with(status, request_id, retry_after, message, None)
+}
+
+/// `refusal`, with the core's diagnosis of a rejected bearer beside `error`
+/// (WI-5135): `reason_code`, `diagnosis`, and `revoked_at`/`revoked_reason`
+/// or `expires_at` when the core gave them. `error` stays the string every
+/// client already reads.
+fn refusal_with(
+    status: StatusCode,
+    request_id: &str,
+    retry_after: Option<Duration>,
+    message: &str,
+    rejection: Option<&crate::core_auth::Rejection>,
+) -> Response {
+    let mut body = json!({ "error": message });
+    if let (Some(target), Some(serde_json::Value::Object(extra))) = (
+        body.as_object_mut(),
+        rejection.and_then(|r| serde_json::to_value(r).ok()),
+    ) {
+        target.extend(extra);
+    }
+    let mut response = (status, Json(body)).into_response();
     if let Ok(value) = HeaderValue::from_str(request_id) {
         response.headers_mut().insert(&REQUEST_ID_HEADER, value);
     }

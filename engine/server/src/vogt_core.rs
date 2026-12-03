@@ -297,7 +297,12 @@ impl VogtCore {
             .map_err(|e| ResolveError::Unavailable(terse(&e).to_string()))?;
         let status = response.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-            return Err(ResolveError::Rejected);
+            // The core's diagnosis (WI-5135), read leniently: a body that
+            // does not parse still leaves the refusal a refusal.
+            let body = response.bytes().await.unwrap_or_default();
+            return Err(ResolveError::Rejected(
+                crate::core_auth::Rejection::from_core_body(&body),
+            ));
         }
         if !status.is_success() {
             return Err(ResolveError::Unavailable(format!(
