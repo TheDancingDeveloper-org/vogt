@@ -2881,7 +2881,7 @@ impl FromRow for CodingSession {
 }
 impl FromRow for SessionGrant {
     const TABLE: &'static str = "session_grants";
-    const COLUMNS: &'static str = "id, target_engine_session_id, kind, var, project_id, secret_name, capability, uses, ttl_seconds, reason, requested_by, requested_at, state, decided_by, decided_at, decision_reason, expires_at, revoked_by, revoked_at";
+    const COLUMNS: &'static str = "id, target_engine_session_id, kind, var, project_id, secret_name, capability, uses, ttl_seconds, reason, requested_by, requested_at, state, decided_by, decided_at, decision_reason, expires_at, revoked_by, revoked_at, mode";
     fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         row_session_grant(row)
     }

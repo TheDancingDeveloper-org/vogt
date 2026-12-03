@@ -5296,6 +5296,16 @@
             "minLength": 1,
             "title": "Reason",
             "type": "string"
+          },
+          "mode": {
+            "default": "read",
+            "description": "`read` (default): fetch the secret with `vogt-agent-auth fetch VAR`. `write`: store one value into it with `vogt-agent-auth store VAR`, for a credential the session just produced or rotated; a write grant never fetches, and a read grant never stores.",
+            "enum": [
+              "read",
+              "write"
+            ],
+            "title": "Mode",
+            "type": "string"
           }
         },
         "required": [
