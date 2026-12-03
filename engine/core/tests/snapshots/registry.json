@@ -36483,6 +36483,45 @@
                 "description": "First 120 characters of the last reply. Null when the session has a `report`: the report says it better.",
                 "title": "Last Reply Excerpt"
               },
+              "current_step": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Current step or plan (from latest report next_step/summary, bounded).",
+                "title": "Current Step"
+              },
+              "done_line": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Done line (e.g. AUTOPILOT: DONE or done timestamp) when declared.",
+                "title": "Done Line"
+              },
+              "latest_handoff_ref": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Comment id of the latest handoff comment on the bound work item.",
+                "title": "Latest Handoff Ref"
+              },
               "report": {
                 "anyOf": [
                   {
@@ -38267,6 +38306,45 @@
                 "default": null,
                 "description": "First 120 characters of the last reply. Null when the session has a `report`: the report says it better.",
                 "title": "Last Reply Excerpt"
+              },
+              "current_step": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Current step or plan (from latest report next_step/summary, bounded).",
+                "title": "Current Step"
+              },
+              "done_line": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Done line (e.g. AUTOPILOT: DONE or done timestamp) when declared.",
+                "title": "Done Line"
+              },
+              "latest_handoff_ref": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Comment id of the latest handoff comment on the bound work item.",
+                "title": "Latest Handoff Ref"
               },
               "report": {
                 "anyOf": [
@@ -40226,6 +40304,45 @@
                 "description": "First 120 characters of the last reply. Null when the session has a `report`: the report says it better.",
                 "title": "Last Reply Excerpt"
               },
+              "current_step": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Current step or plan (from latest report next_step/summary, bounded).",
+                "title": "Current Step"
+              },
+              "done_line": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Done line (e.g. AUTOPILOT: DONE or done timestamp) when declared.",
+                "title": "Done Line"
+              },
+              "latest_handoff_ref": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Comment id of the latest handoff comment on the bound work item.",
+                "title": "Latest Handoff Ref"
+              },
               "report": {
                 "anyOf": [
                   {
@@ -41745,6 +41862,45 @@
                 "description": "First 120 characters of the last reply. Null when the session has a `report`: the report says it better.",
                 "title": "Last Reply Excerpt"
               },
+              "current_step": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Current step or plan (from latest report next_step/summary, bounded).",
+                "title": "Current Step"
+              },
+              "done_line": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Done line (e.g. AUTOPILOT: DONE or done timestamp) when declared.",
+                "title": "Done Line"
+              },
+              "latest_handoff_ref": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Comment id of the latest handoff comment on the bound work item.",
+                "title": "Latest Handoff Ref"
+              },
               "report": {
                 "anyOf": [
                   {
@@ -42676,6 +42832,45 @@
                 "default": null,
                 "description": "First 120 characters of the last reply. Null when the session has a `report`: the report says it better.",
                 "title": "Last Reply Excerpt"
+              },
+              "current_step": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Current step or plan (from latest report next_step/summary, bounded).",
+                "title": "Current Step"
+              },
+              "done_line": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Done line (e.g. AUTOPILOT: DONE or done timestamp) when declared.",
+                "title": "Done Line"
+              },
+              "latest_handoff_ref": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Comment id of the latest handoff comment on the bound work item.",
+                "title": "Latest Handoff Ref"
               },
               "report": {
                 "anyOf": [
@@ -44700,6 +44895,45 @@
                 "description": "First 120 characters of the last reply. Null when the session has a `report`: the report says it better.",
                 "title": "Last Reply Excerpt"
               },
+              "current_step": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Current step or plan (from latest report next_step/summary, bounded).",
+                "title": "Current Step"
+              },
+              "done_line": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Done line (e.g. AUTOPILOT: DONE or done timestamp) when declared.",
+                "title": "Done Line"
+              },
+              "latest_handoff_ref": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Comment id of the latest handoff comment on the bound work item.",
+                "title": "Latest Handoff Ref"
+              },
               "report": {
                 "anyOf": [
                   {
@@ -46437,6 +46671,45 @@
                 "description": "First 120 characters of the last reply. Null when the session has a `report`: the report says it better.",
                 "title": "Last Reply Excerpt"
               },
+              "current_step": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Current step or plan (from latest report next_step/summary, bounded).",
+                "title": "Current Step"
+              },
+              "done_line": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Done line (e.g. AUTOPILOT: DONE or done timestamp) when declared.",
+                "title": "Done Line"
+              },
+              "latest_handoff_ref": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Comment id of the latest handoff comment on the bound work item.",
+                "title": "Latest Handoff Ref"
+              },
               "report": {
                 "anyOf": [
                   {
@@ -48163,6 +48436,45 @@
                 "default": null,
                 "description": "First 120 characters of the last reply. Null when the session has a `report`: the report says it better.",
                 "title": "Last Reply Excerpt"
+              },
+              "current_step": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Current step or plan (from latest report next_step/summary, bounded).",
+                "title": "Current Step"
+              },
+              "done_line": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Done line (e.g. AUTOPILOT: DONE or done timestamp) when declared.",
+                "title": "Done Line"
+              },
+              "latest_handoff_ref": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Comment id of the latest handoff comment on the bound work item.",
+                "title": "Latest Handoff Ref"
               },
               "report": {
                 "anyOf": [
@@ -50017,6 +50329,45 @@
                 "description": "First 120 characters of the last reply. Null when the session has a `report`: the report says it better.",
                 "title": "Last Reply Excerpt"
               },
+              "current_step": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Current step or plan (from latest report next_step/summary, bounded).",
+                "title": "Current Step"
+              },
+              "done_line": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Done line (e.g. AUTOPILOT: DONE or done timestamp) when declared.",
+                "title": "Done Line"
+              },
+              "latest_handoff_ref": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Comment id of the latest handoff comment on the bound work item.",
+                "title": "Latest Handoff Ref"
+              },
               "report": {
                 "anyOf": [
                   {
@@ -51737,6 +52088,45 @@
                 "default": null,
                 "description": "First 120 characters of the last reply. Null when the session has a `report`: the report says it better.",
                 "title": "Last Reply Excerpt"
+              },
+              "current_step": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Current step or plan (from latest report next_step/summary, bounded).",
+                "title": "Current Step"
+              },
+              "done_line": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Done line (e.g. AUTOPILOT: DONE or done timestamp) when declared.",
+                "title": "Done Line"
+              },
+              "latest_handoff_ref": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Comment id of the latest handoff comment on the bound work item.",
+                "title": "Latest Handoff Ref"
               },
               "report": {
                 "anyOf": [
@@ -53468,6 +53858,45 @@
                 "default": null,
                 "description": "First 120 characters of the last reply. Null when the session has a `report`: the report says it better.",
                 "title": "Last Reply Excerpt"
+              },
+              "current_step": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Current step or plan (from latest report next_step/summary, bounded).",
+                "title": "Current Step"
+              },
+              "done_line": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Done line (e.g. AUTOPILOT: DONE or done timestamp) when declared.",
+                "title": "Done Line"
+              },
+              "latest_handoff_ref": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Comment id of the latest handoff comment on the bound work item.",
+                "title": "Latest Handoff Ref"
               },
               "report": {
                 "anyOf": [
@@ -56299,6 +56728,16 @@
             "minLength": 1,
             "title": "Reason",
             "type": "string"
+          },
+          "mode": {
+            "default": "read",
+            "description": "`read` (default): fetch the secret with `vogt-agent-auth fetch VAR`. `write`: store one value into it with `vogt-agent-auth store VAR`, for a credential the session just produced or rotated; a write grant never fetches, and a read grant never stores.",
+            "enum": [
+              "read",
+              "write"
+            ],
+            "title": "Mode",
+            "type": "string"
           }
         },
         "required": [
@@ -56491,6 +56930,16 @@
                 ],
                 "default": null,
                 "title": "Revoked At"
+              },
+              "mode": {
+                "default": "read",
+                "description": "`read`: the session may fetch the secret. `write`: it may store one value there (`vogt-agent-auth store VAR`), never fetch it.",
+                "enum": [
+                  "read",
+                  "write"
+                ],
+                "title": "Mode",
+                "type": "string"
               }
             },
             "required": [
@@ -56755,6 +57204,16 @@
                 ],
                 "default": null,
                 "title": "Revoked At"
+              },
+              "mode": {
+                "default": "read",
+                "description": "`read`: the session may fetch the secret. `write`: it may store one value there (`vogt-agent-auth store VAR`), never fetch it.",
+                "enum": [
+                  "read",
+                  "write"
+                ],
+                "title": "Mode",
+                "type": "string"
               }
             },
             "required": [
@@ -57010,6 +57469,16 @@
                 ],
                 "default": null,
                 "title": "Revoked At"
+              },
+              "mode": {
+                "default": "read",
+                "description": "`read`: the session may fetch the secret. `write`: it may store one value there (`vogt-agent-auth store VAR`), never fetch it.",
+                "enum": [
+                  "read",
+                  "write"
+                ],
+                "title": "Mode",
+                "type": "string"
               }
             },
             "required": [
@@ -57289,6 +57758,16 @@
                 ],
                 "default": null,
                 "title": "Revoked At"
+              },
+              "mode": {
+                "default": "read",
+                "description": "`read`: the session may fetch the secret. `write`: it may store one value there (`vogt-agent-auth store VAR`), never fetch it.",
+                "enum": [
+                  "read",
+                  "write"
+                ],
+                "title": "Mode",
+                "type": "string"
               }
             },
             "required": [
@@ -60607,6 +61086,45 @@
             "description": "The row's last-reply excerpt, at most 120 characters.",
             "title": "Last Reply Excerpt"
           },
+          "current_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Current step or plan (from latest report next_step/summary, bounded).",
+            "title": "Current Step"
+          },
+          "done_line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Done line (e.g. AUTOPILOT: DONE or done timestamp) when declared.",
+            "title": "Done Line"
+          },
+          "latest_handoff_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Comment id of the latest handoff comment on the bound work item.",
+            "title": "Latest Handoff Ref"
+          },
           "latest_report": {
             "anyOf": [
               {
@@ -61115,6 +61633,45 @@
                 "default": null,
                 "description": "First 120 characters of the last reply. Null when the session has a `report`: the report says it better.",
                 "title": "Last Reply Excerpt"
+              },
+              "current_step": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Current step or plan (from latest report next_step/summary, bounded).",
+                "title": "Current Step"
+              },
+              "done_line": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Done line (e.g. AUTOPILOT: DONE or done timestamp) when declared.",
+                "title": "Done Line"
+              },
+              "latest_handoff_ref": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Comment id of the latest handoff comment on the bound work item.",
+                "title": "Latest Handoff Ref"
               },
               "report": {
                 "anyOf": [
@@ -62285,6 +62842,45 @@
                 "default": null,
                 "description": "The row's last-reply excerpt, at most 120 characters.",
                 "title": "Last Reply Excerpt"
+              },
+              "current_step": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Current step or plan (from latest report next_step/summary, bounded).",
+                "title": "Current Step"
+              },
+              "done_line": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Done line (e.g. AUTOPILOT: DONE or done timestamp) when declared.",
+                "title": "Done Line"
+              },
+              "latest_handoff_ref": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Comment id of the latest handoff comment on the bound work item.",
+                "title": "Latest Handoff Ref"
               },
               "latest_report": {
                 "anyOf": [

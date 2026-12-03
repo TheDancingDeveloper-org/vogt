@@ -554,7 +554,14 @@ mod tests {
             }
         }
         let mut conn = connect(&dir.join("db.sqlite")).unwrap();
-        migrate(&mut conn, "declared", Some(&old), "old", "2026-01-01T00:00:00Z").unwrap();
+        migrate(
+            &mut conn,
+            "declared",
+            Some(&old),
+            "old",
+            "2026-01-01T00:00:00Z",
+        )
+        .unwrap();
         conn.execute_batch(
             "INSERT INTO actors (id, identity_ref, kind, display_name, created_at) \
              VALUES ('act_old', 'local:old', 'human', 'Old', '2026-01-01T00:00:00Z'); \
@@ -565,9 +572,16 @@ mod tests {
         )
         .unwrap();
         let report = migrate(&mut conn, "declared", None, "new", "2026-01-02T00:00:00Z").unwrap();
-        assert!(report.applied.iter().any(|id| id == "0034_session_grant_mode"));
+        assert!(report
+            .applied
+            .iter()
+            .any(|id| id == "0034_session_grant_mode"));
         let mode: String = conn
-            .query_row("SELECT mode FROM session_grants WHERE id = 'grt_old'", [], |r| r.get(0))
+            .query_row(
+                "SELECT mode FROM session_grants WHERE id = 'grt_old'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(mode, "read");
         drop(conn);
