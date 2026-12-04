@@ -55371,7 +55371,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55500,7 +55501,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55564,7 +55566,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55609,7 +55612,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55742,7 +55746,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55765,7 +55770,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55832,7 +55838,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55855,7 +55862,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55878,7 +55886,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55945,7 +55954,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55968,7 +55978,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -55991,7 +56002,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -56058,7 +56070,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -56081,7 +56094,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -56104,7 +56118,8 @@
     "capability": "x",
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -56171,7 +56186,8 @@
     "capability": "é😀",
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -56216,7 +56232,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -56371,7 +56388,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 60,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -56570,7 +56588,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 60,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -56615,7 +56634,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 86400,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -56658,7 +56678,8 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "x"
+    "reason": "x",
+    "mode": "read"
    }
   }
  },
@@ -56764,8 +56785,165 @@
     "capability": null,
     "uses": "once",
     "ttl_seconds": 3600,
-    "reason": "é😀"
+    "reason": "é😀",
+    "mode": "read"
    }
+  }
+ },
+ {
+  "op": "session.grant_request",
+  "tag": "mode:null",
+  "params": {
+   "target": "x",
+   "reason": "x",
+   "mode": null
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.grant_request:\n1 validation error for RequestGrantParams\nmode\n  Input should be 'read' or 'write' [type=literal_error, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "sent": "{\"target\": \"x\", \"reason\": \"x\", \"mode\": null}",
+   "errors": [
+    {
+     "loc": [
+      "mode"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.grant_request",
+  "tag": "mode:valid",
+  "params": {
+   "target": "x",
+   "reason": "x",
+   "mode": "read"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "target": "x",
+    "kind": "credential",
+    "secret_name": null,
+    "project_id": null,
+    "var": null,
+    "capability": null,
+    "uses": "once",
+    "ttl_seconds": 3600,
+    "reason": "x",
+    "mode": "read"
+   }
+  }
+ },
+ {
+  "op": "session.grant_request",
+  "tag": "mode:enum-bad",
+  "params": {
+   "target": "x",
+   "reason": "x",
+   "mode": "zzz-bad"
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.grant_request:\n1 validation error for RequestGrantParams\nmode\n  Input should be 'read' or 'write' [type=literal_error, input_value='zzz-bad', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "sent": "{\"target\": \"x\", \"reason\": \"x\", \"mode\": \"zzz-bad\"}",
+   "errors": [
+    {
+     "loc": [
+      "mode"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.grant_request",
+  "tag": "mode:enum-case",
+  "params": {
+   "target": "x",
+   "reason": "x",
+   "mode": "READ"
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.grant_request:\n1 validation error for RequestGrantParams\nmode\n  Input should be 'read' or 'write' [type=literal_error, input_value='READ', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "sent": "{\"target\": \"x\", \"reason\": \"x\", \"mode\": \"READ\"}",
+   "errors": [
+    {
+     "loc": [
+      "mode"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.grant_request",
+  "tag": "mode:int",
+  "params": {
+   "target": "x",
+   "reason": "x",
+   "mode": 5
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.grant_request:\n1 validation error for RequestGrantParams\nmode\n  Input should be 'read' or 'write' [type=literal_error, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "sent": "{\"target\": \"x\", \"reason\": \"x\", \"mode\": 5}",
+   "errors": [
+    {
+     "loc": [
+      "mode"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.grant_request",
+  "tag": "mode:bool",
+  "params": {
+   "target": "x",
+   "reason": "x",
+   "mode": true
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.grant_request:\n1 validation error for RequestGrantParams\nmode\n  Input should be 'read' or 'write' [type=literal_error, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "sent": "{\"target\": \"x\", \"reason\": \"x\", \"mode\": true}",
+   "errors": [
+    {
+     "loc": [
+      "mode"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.grant_request",
+  "tag": "mode:unicode",
+  "params": {
+   "target": "x",
+   "reason": "x",
+   "mode": "é😀"
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.grant_request:\n1 validation error for RequestGrantParams\nmode\n  Input should be 'read' or 'write' [type=literal_error, input_value='é😀', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "sent": "{\"target\": \"x\", \"reason\": \"x\", \"mode\": \"é😀\"}",
+   "errors": [
+    {
+     "loc": [
+      "mode"
+     ],
+     "type": "literal_error"
+    }
+   ]
   }
  },
  {

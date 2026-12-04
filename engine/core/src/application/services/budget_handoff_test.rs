@@ -63,6 +63,7 @@ struct BudgetScript {
     seen: Mutex<Vec<String>>,
     cwd: Mutex<String>,
     budgets: Mutex<Vec<(String, Value)>>,
+    accounts: Mutex<Vec<(String, String)>>,
 }
 
 fn budget_script(ids: Vec<&str>) -> Arc<BudgetScript> {
@@ -72,6 +73,7 @@ fn budget_script(ids: Vec<&str>) -> Arc<BudgetScript> {
         seen: Mutex::new(Vec::new()),
         cwd: Mutex::new("/work/tree".to_string()),
         budgets: Mutex::new(Vec::new()),
+        accounts: Mutex::new(Vec::new()),
     })
 }
 
@@ -88,6 +90,7 @@ fn engine_for(script: Arc<BudgetScript>) -> crate::adapters::engine::EngineClien
             if method == "GET" && path.ends_with("/api/sessions") {
                 let cwd = script.cwd.lock().unwrap().clone();
                 let budgets = script.budgets.lock().unwrap().clone();
+                let accounts = script.accounts.lock().unwrap().clone();
                 let sessions: Vec<Value> = script
                     .created
                     .lock()
@@ -98,6 +101,10 @@ fn engine_for(script: Arc<BudgetScript>) -> crate::adapters::engine::EngineClien
                             .iter()
                             .find(|(key, _)| key == id)
                             .map(|(_, value)| value.clone());
+                        let account = accounts
+                            .iter()
+                            .find(|(key, _)| key == id)
+                            .map(|(_, value)| value.clone());
                         json!({
                             "id": id,
                             "name": id,
@@ -105,6 +112,7 @@ fn engine_for(script: Arc<BudgetScript>) -> crate::adapters::engine::EngineClien
                             "cwd": cwd,
                             "alive": false,
                             "budget": budget,
+                            "account": account,
                             "hibernation": {
                                 "at": "2026-10-18T00:00:00Z",
                                 "trigger": "budget",
@@ -404,4 +412,39 @@ fn a_purpose_started_session_restarts_on_its_own_model_and_budget() {
     assert!(restart.contains(r#""effort":"high""#), "{restart}");
     assert!(restart.contains(r#""turns":200"#), "{restart}");
     assert!(restart.contains(r#""wall_clock_minutes":90"#), "{restart}");
+}
+
+/// WI-5027: an agy2 session's budget-handoff successor runs on agy2, not the
+/// deployment's default account.
+#[test]
+fn a_budget_restart_stays_on_the_stopped_sessions_account() {
+    let script = budget_script(vec!["eng-2", "eng-1"]);
+    script
+        .accounts
+        .lock()
+        .unwrap()
+        .push(("eng-1".to_string(), "agy2".to_string()));
+    let built = opened_budget(Arc::clone(&script));
+    insert_project(&built, "vogt");
+    let reference = item(&built, "WI-1", "Agy loop");
+    start_for(
+        &built,
+        &reference,
+        json!({"task": "loop on CI", "template": "claude"}),
+    );
+    let Built::StepSequential(ctx) = &built else {
+        unreachable!();
+    };
+    let first = settle_budget_stops(ctx).unwrap();
+    assert_eq!(first.restarted, vec![reference.clone()]);
+    let posts: Vec<String> = script
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|line| line.starts_with("POST"))
+        .cloned()
+        .collect();
+    let restart = posts.last().unwrap();
+    assert!(restart.contains(r#""account":"agy2""#), "{restart}");
 }

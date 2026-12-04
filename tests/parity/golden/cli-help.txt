@@ -1530,12 +1530,14 @@ options:
                         people-only. A named Codex requirements file that is
                         missing, empty or unreadable refuses the Codex launch
                         (400) and does not fall through to bypass.
-  --account ACCOUNT     Run the session under a named Claude Code subscription
-                        account (a name from the engine's
-                        ENGINE_AGENT_CLAUDE_ACCOUNTS). Omitted uses the
-                        engine's default account. Claude Code templates only;
-                        an unknown name is refused, never started on the
-                        default login.
+  --account ACCOUNT     Run the session under a named account: a slug
+                        ([a-z0-9][a-z0-9_-]{0,31}), never an email address. A
+                        Claude Code template takes a name from the engine's
+                        ENGINE_AGENT_CLAUDE_ACCOUNTS; an Antigravity (agy)
+                        template takes one from ENGINE_AGENT_AGY_ACCOUNTS
+                        (e.g. workspace, agy2). Omitted uses the deployment's
+                        default account. An unknown name is refused, never
+                        started on another login.
   --resume RESUME       Continue a previous conversation of the template's
                         agent CLI instead of starting a new one: its own
                         conversation id, mapped to `claude --resume <id>`,
@@ -1996,6 +1998,7 @@ usage: vogt session grant-request [-h] --target TARGET
                                   [--capability CAPABILITY]
                                   [--uses {once,ttl}]
                                   [--ttl-seconds TTL_SECONDS] --reason REASON
+                                  [--mode {read,write}]
 
 options:
   -h, --help            show this help message and exit
@@ -2020,6 +2023,11 @@ options:
   --ttl-seconds TTL_SECONDS
                         Lifetime once approved, 60 s to 24 h.
   --reason REASON       Why the target needs it. The approver reads this.
+  --mode {read,write}   `read` (default): fetch the secret with `vogt-agent-
+                        auth fetch VAR`. `write`: store one value into it with
+                        `vogt-agent-auth store VAR`, for a credential the
+                        session just produced or rotated; a write grant never
+                        fetches, and a read grant never stores.
 
 $ vogt session grant-decide --help
 [exit 0]
@@ -2729,12 +2737,23 @@ options:
 $ vogt token list --help
 [exit 0]
 usage: vogt token list [-h] [--include-revoked | --no-include-revoked]
-                       [--limit LIMIT]
+                       [--actor ACTOR] [--kind {api,session,agent}]
+                       [--name NAME] [--limit LIMIT] [--offset OFFSET]
 
 options:
   -h, --help            show this help message and exit
   --include-revoked, --no-include-revoked
+                        Include revoked tokens; each then carries revoked_at
+                        and revoked_reason.
+  --actor ACTOR         Actor identity_ref, matched exactly (human:sprooty). A
+                        value ending in ':' matches as a prefix (human:,
+                        agent:session:).
+  --kind {api,session,agent}
+                        Token kind: api (minted or adopted), session (a
+                        password login), agent (a coding session's own token).
+  --name NAME           Case-insensitive substring of the token name.
   --limit LIMIT
+  --offset OFFSET       Tokens to skip.
 
 $ vogt token revoke --help
 [exit 0]
