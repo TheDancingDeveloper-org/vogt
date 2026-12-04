@@ -151,9 +151,10 @@ def _restart_params(
     n: int,
     cap: int,
     budget: dict[str, object] | None = None,
+    account: str | None = None,
 ) -> StartSessionParams | None:
     """The start that continues `link`'s item: its own purpose, template,
-    model, effort and budget, so a restart runs on what the stopped session
+    model, effort, budget and account, so a restart runs on what the stopped session
     ran rather than on the profile's defaults."""
     if link.purpose is None and link.template is None:
         return None
@@ -175,6 +176,9 @@ def _restart_params(
         fields["model"] = link.model
     if link.effort is not None:
         fields["effort"] = link.effort
+    if account:
+        # An agy2 or named Claude session stays on its own login.
+        fields["account"] = account
     limits = {
         key: value
         for key in _BUDGET_KEYS
@@ -259,7 +263,7 @@ def settle_budget_stops(ctx: AppContext) -> BudgetSettlement:
         )
         if used >= cap:
             continue
-        params = _restart_params(link, item.ref, used + 1, cap, row.budget)
+        params = _restart_params(link, item.ref, used + 1, cap, row.budget, row.account)
         if params is None:
             continue
         try:
