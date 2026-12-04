@@ -18349,7 +18349,7 @@
                 "type": "null"
               }
             ],
-            "description": "Run the session under a named Claude Code subscription account (a name from the engine's ENGINE_AGENT_CLAUDE_ACCOUNTS). Omitted uses the engine's default account. Claude Code templates only; an unknown name is refused, never started on the default login.",
+            "description": "Run the session under a named account: a slug ([a-z0-9][a-z0-9_-]{0,31}), never an email address. A Claude Code template takes a name from the engine's ENGINE_AGENT_CLAUDE_ACCOUNTS; an Antigravity (agy) template takes one from ENGINE_AGENT_AGY_ACCOUNTS (e.g. workspace, agy2). Omitted uses the deployment's default account. An unknown name is refused, never started on another login.",
             "title": "Account"
           },
           "resume": {

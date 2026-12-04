@@ -206,7 +206,7 @@ pub fn git_state_handoff(
 }
 
 /// The start that continues `link`'s item: its own purpose, template, model,
-/// effort and budget, so a restart runs on what the stopped session ran rather
+/// effort, budget and account, so a restart runs on what the stopped session ran rather
 /// than on the profile's defaults. `None` when the session named neither a
 /// purpose nor a template.
 fn restart_params(
@@ -215,6 +215,7 @@ fn restart_params(
     n: i64,
     cap: i64,
     budget: Option<&Map<String, Value>>,
+    account: Option<&str>,
 ) -> Option<StartSessionParams> {
     if link.purpose.is_none() && link.template.is_none() {
         return None;
@@ -265,7 +266,8 @@ fn restart_params(
         wake_on: Vec::new(),
         explicit_null: Vec::new(),
         override_reason: None,
-        account: None,
+        // An agy2 or named Claude session stays on its own login.
+        account: account.filter(|name| !name.is_empty()).map(str::to_string),
     })
 }
 
@@ -368,9 +370,14 @@ where
         if used >= cap {
             continue;
         }
-        let Some(params) =
-            restart_params(&link, &item.reference, used + 1, cap, row.budget.as_ref())
-        else {
+        let Some(params) = restart_params(
+            &link,
+            &item.reference,
+            used + 1,
+            cap,
+            row.budget.as_ref(),
+            row.account.as_deref(),
+        ) else {
             continue;
         };
         let started = match start_session(ctx, &params) {
