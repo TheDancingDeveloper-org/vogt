@@ -426,6 +426,12 @@ The worker profile also refuses a `session.start` naming `role=oversight` or
 
 The profile narrows the list only. Calls are not narrowed; the grant still decides.
 
+A worker's token carries `project.write`, yet `project_register`, `project_create`,
+`project_import`, `project_update` and `project_scaffold` are not in its list:
+they are withheld on purpose (oversight's admin set). The supported route is an
+oversight or operator session on the full list; see "Scope is not tool
+visibility" in `AGENT_GUIDE.md`.
+
 **Rust LSP.** `vogt-rust-analyzer-mcp` wraps `rust-analyzer-mcp` and
 starts it from the nearest parent directory containing a `Cargo.toml`, which
 keeps the analyzer anchored to the active workspace when an agent launches it

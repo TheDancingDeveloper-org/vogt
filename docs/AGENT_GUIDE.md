@@ -88,6 +88,19 @@ list and explain work but not move it.
 | `work.write` | Work-item writes: `work_create`, `work_transition`, `work_comment`, `work_relate`, `work_adopt`, `suppress`, … |
 | `project.write` | Project writes: `project_register`, `project_create`, `contract_adopt`, `initiative_create`, `initiative_publish`, … |
 
+**Scope is not tool visibility.** A worker session's `tools/list` names only the
+worker tool profile (`WORKER_TOOLS` in `engine/core/src/adapters/mcp/framing.rs`,
+WI-2833, WI-4489), so `project_register`, `project_create`, `project_import`,
+`project_update` and `project_scaffold` are absent from a worker's tool list even
+though its token carries `project.write`. This is deliberate, not a missing
+registration: project and forge admin stay oversight's, and the omitted tools
+were most of ~170 KB of schema a worker paid for on every turn. A worker holds
+`project_get` and `project_brief` (read). To change a project (`mcp_extra`,
+`agent_policy`, registration), ask oversight or the operator, whose full-set
+session lists those tools; a worker cannot start one (`session_start` refuses
+`role=oversight` and `mcp_set=full`). To add a tool to the worker list, edit
+`WORKER_TOOLS` and the snapshot test deliberately; do not work around it.
+
 Ask your operator for a token scoped to the work you will actually do; do not ask
 for more. (If you are driving Vogt *through the engine's* browser or agent-task
 surfaces, the same token works there: the engine asks the core who it is and
