@@ -187,6 +187,22 @@ if [ "$VOGT_CLI" = claude ] || [ "$shell_pod" = true ]; then
     # is written. Best effort, and only the servers the engine owns are replaced.
     user_cfg="$CLAUDE_CONFIG_DIR/.claude.json"
     [ -s "$user_cfg" ] || printf '{}' >"$user_cfg"
+    # The account's user config outlives the image that wrote it. An older
+    # image's `vogt-mcp-bootstrap` may have registered a read-only server
+    # (`*-ro`) whose wrapper this image lacks; Claude then reports
+    # `ENOENT ... posix_spawn '/usr/local/bin/vogt-readonly-mcp'` at every
+    # start. Drop only `-ro` stdio entries whose absolute command is not
+    # executable here; the next bootstrap re-registers them where it can run.
+    jq -r '(.mcpServers // {}) | to_entries[]
+        | select((.key | endswith("-ro")) and ((.value.command // "") | startswith("/")))
+        | [.key, .value.command] | @tsv' "$user_cfg" 2>/dev/null \
+      | while IFS="$(printf '\t')" read -r stale_name stale_cmd; do
+          [ -x "$stale_cmd" ] && continue
+          jq --arg n "$stale_name" 'del(.mcpServers[$n])' "$user_cfg" >"$user_cfg.new" 2>/dev/null \
+            && chmod 600 "$user_cfg.new" && mv "$user_cfg.new" "$user_cfg" \
+            && printf 'session-entrypoint: dropped stale MCP server %s (%s is not installed)\n' "$stale_name" "$stale_cmd" >&2
+          rm -f "$user_cfg.new"
+        done
     if jq --slurpfile m "$mcp_file" '.mcpServers = ((.mcpServers // {}) + ($m[0].mcpServers // {}))' "$user_cfg" >"$user_cfg.new" 2>/dev/null; then
       chmod 600 "$user_cfg.new"; mv "$user_cfg.new" "$user_cfg"
     else
