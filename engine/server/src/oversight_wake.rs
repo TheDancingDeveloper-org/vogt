@@ -279,6 +279,21 @@ impl Coalescer {
         }
     }
 
+    /// Drop a pending `blocked` entry for `target` because the block was
+    /// cleared before the line was typed (GitHub agent-workspace-config#172).
+    /// An emptied batch is removed so no empty line is typed.
+    pub fn retract_blocked(&mut self, overseer: Uuid, target: &str) {
+        let Some(batch) = self.pending.get_mut(&overseer) else {
+            return;
+        };
+        batch
+            .changes
+            .retain(|(w, k)| !(w == target && k == "blocked"));
+        if batch.changes.is_empty() {
+            self.pending.remove(&overseer);
+        }
+    }
+
     /// Lines due now, each with its overseer. `state` says whether one can
     /// take a line; a busy overseer keeps its batch for the next call.
     #[cfg(test)]
@@ -1157,6 +1172,17 @@ async fn handle_event(
         dismiss_tracker.forget(change.session);
     }
 
+    // A cleared block supersedes a `blocked` notice still waiting in the
+    // window, so oversight is not told about a block that is already gone.
+    if change.kind == "unblocked" {
+        if let Ok(worker) = state.sessions.get(change.session) {
+            if let Some(overseer) = worker.supervisor() {
+                coalescer.retract_blocked(overseer, &label(&worker));
+            }
+        }
+        return;
+    }
+
     if let Some((overseer, worker, kind)) = route(&state.sessions, &change) {
         // The typed line names only a WAKE_KINDS constant.
         let change = SessionChange {
@@ -1349,6 +1375,25 @@ mod tests {
             due[0].1,
             "[vogt] 1 worker changed (quota_paused: w1) — session_changes(since=9)"
         );
+    }
+
+    #[test]
+    fn unblock_before_delivery_drops_the_blocked_notice() {
+        let overseer = Uuid::new_v4();
+        let t0 = Instant::now();
+        let mut c = Coalescer::default();
+        c.add(overseer, "w1".into(), &change(10, "blocked"), t0);
+        c.add(overseer, "w2".into(), &change(11, "done"), t0);
+        c.retract_blocked(overseer, "w1");
+        let due = c.due(t0 + WINDOW, |_| Overseer::Ready);
+        assert_eq!(
+            due[0].1,
+            "[vogt] 1 worker changed (done: w2) — session_changes(since=9)"
+        );
+        // A batch holding only the cleared block is dropped, not typed empty.
+        c.add(overseer, "w1".into(), &change(20, "blocked"), t0);
+        c.retract_blocked(overseer, "w1");
+        assert!(c.due(t0 + WINDOW * 3, |_| Overseer::Ready).is_empty());
     }
 
     #[test]
