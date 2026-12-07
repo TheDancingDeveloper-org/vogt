@@ -109,6 +109,29 @@ on — from these scopes, and every Vogt write it forwards carries **your own
 bearer**, so it is audited to your actor, never a shared one.
 [`API.md`](API.md) has that derivation.)
 
+### Registering a project: `project_import`, not `project_register`
+
+A caller that reaches Vogt over the network (a token principal, not a `local:`
+one) may not name an arbitrary server path. `project_register`, `project_create`
+and `project_import` with an explicit `root_path` all refuse a `root_path` outside
+the core's import root (`import_root`, default `/var/lib/vogt/core/repos`) with
+`root_path must be within the configured import root`.
+
+- **Remote caller, repository on a forge:** use `project_import` with no
+  `root_path`. The server clones the repository itself.
+- **Where it clones:** `<workspace_root>/<slug>` when the session engine reports a
+  `workspace_root` (so sessions can open in the project with no later move),
+  otherwise `<import_root>/<slug>`. The stored `root_path` is therefore the
+  engine's workspace path (for example `/home/sprooty/Working/Active/<slug>`),
+  which can differ from the import root. That is deliberate: the register check
+  guards what a caller may *name*, while import chooses the destination itself.
+- **`agent_policy` starts empty.** `project_import` (like `project_register`)
+  records `agent_policy` as `{}`. Follow it with `project_update` to set
+  `agent_policy` (base branch, review rules, and so on) before starting
+  sessions that depend on it.
+- `project_register` is for `local:` principals (the CLI on the host) and for paths
+  already inside the import root.
+
 ### The `reason` rule — every write carries one
 
 Every mutating operation takes a required, non-empty `reason`. This is not form
