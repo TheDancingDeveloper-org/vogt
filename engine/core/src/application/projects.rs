@@ -283,7 +283,7 @@ fn guard_remote_root_path(
     }
     if !within(Path::new(root_path), import_root) {
         return Err(VogtError::InvalidRequest(format!(
-            "root_path must be within the configured import root ({}); a remote caller may not name an arbitrary server filesystem path",
+            "root_path must be within the configured import root ({}); a remote caller may not name an arbitrary server filesystem path. To bring in a repository from a remote client, use project_import (it clones into the server's workspace for you), then set agent_policy with project_update",
             import_root.display()
         )));
     }
@@ -1887,7 +1887,7 @@ mod tests {
         let ctx = context("token:remote", Some(import.clone()));
         let error = register_op(&ctx, registration("Widget", "/etc/passwd")).unwrap_err();
         assert!(
-            matches!(error, VogtError::InvalidRequest(ref message) if message.contains("root_path must be within the configured import root")),
+            matches!(error, VogtError::InvalidRequest(ref message) if message.contains("root_path must be within the configured import root") && message.contains("project_import")),
             "{error}"
         );
 
