@@ -339,7 +339,8 @@ impl GrpcGraftMinter {
         .map(tonic::Response::into_inner)
         .map_err(|status| match status.code() {
             Code::Unauthenticated | Code::PermissionDenied => ApiError::Forbidden(format!(
-                "graft refused the engine's mint token ({:?}){}",
+                "graft refused the engine's mint token ({:?}){}; if the repo is new, widen \
+                 the mint token to its scopes (docs/ENGINE.md, \"Onboarding a graft repo\")",
                 status.code(),
                 graft_reason(status.message())
             )),
@@ -815,6 +816,7 @@ mod tests {
         let grant = SessionGrant::new(session(), "email-rs", "backlog-1", None, None).unwrap();
         let err = minter.mint(&grant).await.unwrap_err().to_string();
         assert!(err.contains("needs repo:email-rs:read"), "{err}");
+        assert!(err.contains("Onboarding a graft repo"), "{err}");
         assert!(!err.contains("engine-mint-token"), "{err}");
     }
 
