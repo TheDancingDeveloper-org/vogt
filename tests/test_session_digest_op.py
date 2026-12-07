@@ -90,6 +90,20 @@ def test_digest_reads_economics_the_row_already_carries(instance: AppContext) ->
     assert result.last_reply_excerpt is None
 
 
+def test_budget_line_shows_used_over_the_started_turn_limit(
+    instance: AppContext,
+) -> None:
+    ctx = _wired(
+        instance,
+        _row(
+            economics={"turns": 41, "context_tokens": 120, "compactions": 0},
+            budget={"turns": 120, "wall_clock_minutes": 90},
+        ),
+    )
+    result = digest(ctx, SessionDigestParams(id=ENGINE_ID))
+    assert result.budget_line == "41/120 turns"
+
+
 def test_absent_economics_stays_null(instance: AppContext) -> None:
     result = digest(_wired(instance, _row()), SessionDigestParams(id=ENGINE_ID))
     assert result.turns is None
