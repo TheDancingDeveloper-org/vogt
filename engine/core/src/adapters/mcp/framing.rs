@@ -736,6 +736,25 @@ mod tests {
         OperationRegistry::new(crate::registry::operations::build_operations()).unwrap()
     }
 
+    /// Project and forge admin tools are withheld from workers on purpose
+    /// (WI-4489), though a worker token carries `project.write`. Pinned so
+    /// adding one is a deliberate edit, documented in AGENT_GUIDE.md.
+    #[test]
+    fn worker_tools_withhold_project_admin() {
+        for tool in [
+            "project_register",
+            "project_create",
+            "project_import",
+            "project_update",
+            "project_scaffold",
+        ] {
+            assert!(!WORKER_TOOLS.contains(&tool), "{tool}");
+        }
+        for tool in ["project_get", "project_brief"] {
+            assert!(WORKER_TOOLS.contains(&tool), "{tool}");
+        }
+    }
+
     fn line(message: Value) -> String {
         format!("{message}\n")
     }
