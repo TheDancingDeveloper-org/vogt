@@ -6493,6 +6493,27 @@ revoked, so the file is kept for a later teardown that has one; the TTL is the
 backstop. A
 session hibernated or removed with no pod running has nothing left to revoke.
 
+**Onboarding a graft repo (WI-5231).** Graft delegates only scopes the mint
+token holds, so a repo created after the mint token was issued gets no session
+token: every start prints `session graft token unavailable ... PermissionDenied`
+and the pod has no `config.toml`. Creating the repo or the Vogt project is not
+enough; as part of onboarding, widen the mint token (do not re-mint it as
+oversight) before the first worker starts:
+
+1. Mint a new `service`-kind token (subject `vogt-engine`) holding every
+   existing repo's scopes plus, for the new repo, `repo:<repo>:read`, `:write`,
+   `:drafts` and `:land:<line>` (`graft-server admin token mint --kind service
+   ...`, skill `graft-dev-stack`).
+2. Store it where the engine mounts it (Infisical, e.g.
+   `VOGT_DEV_ENGINE_GRAFT_MINT_TOKEN`); the file is re-read on every mint, so no
+   restart is needed.
+3. Check with `graft_mint::check_mint_token_file` (`missing_repos` lists graft
+   repos the token does not cover) and start a session on the new project.
+
+If the graft server accepts a repo wildcard in a service token's scopes
+(`repo:*:read|write|drafts`), a single wildcard-scoped mint token removes this
+step; verify that against the server before relying on it.
+
 For a **host-backed** session with the same graft source, the provider
 still keeps its private copy under `state_dir`, then atomically delivers a
 second `0600` copy at
