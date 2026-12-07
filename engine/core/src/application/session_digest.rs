@@ -264,6 +264,13 @@ fn result(
     done_line: Option<String>,
     latest_handoff_ref: Option<String>,
 ) -> Value {
+    // The turn limit the session was started with, so the line reads
+    // `41/120 turns` (used/limit), not a bare `41 turns` that could be taken
+    // for the limit. No budget on the row leaves the bare "used" form.
+    let turn_budget = live
+        .and_then(|session| session.budget.as_ref())
+        .and_then(|budget| budget.get("turns"))
+        .and_then(Value::as_i64);
     let budget_line = numbers.reported.then(|| {
         SessionEconomics {
             turns: numbers.turns.unwrap_or(0),
@@ -274,7 +281,7 @@ fn result(
             usage_measured: numbers.usage_measured.unwrap_or(false),
             ..SessionEconomics::default()
         }
-        .budget_line(None, window)
+        .budget_line(turn_budget, window)
     });
     let percent = match (window, numbers.context) {
         (Some(window), Some(context)) => Some(context_pct(context, window)),
@@ -387,6 +394,19 @@ mod tests {
         .unwrap();
         assert_eq!(stale["unchanged"], false);
         assert_eq!(stale["activity"], "idle");
+    }
+
+    #[test]
+    fn budget_line_shows_used_over_the_started_turn_limit() {
+        let result = digest(
+            "digest-limit",
+            row(json!({
+                "economics": {"turns": 41, "context_tokens": 120},
+                "budget": {"turns": 120, "wall_clock_minutes": 90}
+            })),
+            json!({"id": ENGINE_ID}),
+        );
+        assert_eq!(result["budget_line"], "41/120 turns");
     }
 
     #[test]
