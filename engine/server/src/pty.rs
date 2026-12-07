@@ -4027,18 +4027,17 @@ pub fn escalation_key(session: Uuid, report: &vogt_engine_contract::BlockedRepor
     format!("{session}:{}:{hex}", report.boundary.as_str())
 }
 
-/// A blocked report as the engine keeps it (WI-996): a `credential` or
-/// `permission_prompt` boundary always needs a person, whatever the worker
-/// sent, and the content key is stamped.
+/// A blocked report as the engine keeps it (WI-996): a `permission_prompt`
+/// boundary always needs a person, whatever the worker sent. A `credential`
+/// report keeps the `needs` the agent asked for (`overseer` or `either`), so a
+/// blocker oversight can fix, such as minting a graft token, does not land in
+/// the operator's Inbox. The content key is stamped.
 pub fn stamp_report(
     session: Uuid,
     mut report: vogt_engine_contract::BlockedReport,
 ) -> vogt_engine_contract::BlockedReport {
     use vogt_engine_contract::{EscalationBoundary, EscalationNeeds};
-    if matches!(
-        report.boundary,
-        EscalationBoundary::Credential | EscalationBoundary::PermissionPrompt
-    ) {
+    if report.boundary == EscalationBoundary::PermissionPrompt {
         report.needs = EscalationNeeds::Person;
     }
     report.key = escalation_key(session, &report);
@@ -4085,11 +4084,11 @@ mod escalation_key_tests {
     }
 
     #[test]
-    fn a_credential_or_dialog_report_always_needs_a_person() {
+    fn only_a_dialog_report_is_forced_to_a_person() {
         use vogt_engine_contract::EscalationNeeds;
         let id = Uuid::from_u128(3);
         for (boundary, want) in [
-            (EscalationBoundary::Credential, EscalationNeeds::Person),
+            (EscalationBoundary::Credential, EscalationNeeds::Overseer),
             (
                 EscalationBoundary::PermissionPrompt,
                 EscalationNeeds::Person,
@@ -4105,6 +4104,19 @@ mod escalation_key_tests {
             };
             let kept = stamp_report(id, sent.clone());
             assert_eq!(kept.needs, want, "{boundary:?}");
+            let either = stamp_report(
+                id,
+                BlockedReport {
+                    needs: EscalationNeeds::Either,
+                    ..sent.clone()
+                },
+            );
+            let want_either = if boundary == EscalationBoundary::PermissionPrompt {
+                EscalationNeeds::Person
+            } else {
+                EscalationNeeds::Either
+            };
+            assert_eq!(either.needs, want_either, "{boundary:?}");
             assert_eq!(kept.key, escalation_key(id, &sent));
         }
     }
