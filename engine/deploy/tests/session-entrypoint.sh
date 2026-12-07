@@ -253,6 +253,17 @@ uc=$(find "$tmp/happy" -name .claude.json -type f | head -1)
 if [[ -z $uc ]] || ! jq -e '.mcpServers.vogt.url=="https://e/mcp"' "$uc" >/dev/null; then
   fail "vogt not registered at user scope (WI-4327)"
 fi
+# A stale read-only registration from an older image (its wrapper is not
+# installed here) is dropped; an installed one and a hand-added server stay.
+STALE_BUNDLE=$(jq -nc --arg config "$(jq -nc '{mcpServers:{
+    "github-ro":{type:"stdio",command:"/nonexistent/vogt-readonly-mcp",args:["github"]},
+    "k8s-ro":{type:"stdio",command:"/bin/sh",args:["k8s"]},
+    "mine":{type:"stdio",command:"/nonexistent/mine"}}}' | base64 -w0)" '{".claude.json":$config}')
+run_case "$tmp/stale" BUNDLE_JSON="$STALE_BUNDLE" MCP_CONFIG="$MCP" VOGT_CLAUDE_SETTINGS_FILE=off >"$tmp/stale.out" 2>&1 || fail "stale-ro case: $(cat "$tmp/stale.out")"
+suc=$(find "$tmp/stale" -name .claude.json -type f | head -1)
+jq -e '(.mcpServers|has("github-ro")|not) and (.mcpServers|has("k8s-ro")) and (.mcpServers|has("mine")) and .mcpServers.vogt.url=="https://e/mcp"' "$suc" >/dev/null \
+  || fail "stale -ro server handling: $(jq -c .mcpServers "$suc")"
+grep -q 'dropped stale MCP server github-ro' "$tmp/stale.out" || fail "stale drop not reported"
 grep -q "^VOGT_CLAUDE_MCP_CONFIG=$tmp/happy/run/mcp.json$" "$tmp/happy/agent.env" || fail "mcp config path not exported"
 grep -q '^NODE_EXTRA_CA_CERTS=/etc/ca.pem$' "$tmp/happy/agent.env" || fail "extra CA not given to Claude Code"
 [[ $(<"$tmp/happy/vogt-claude-session-hook.calls") == install ]] || fail "conversation hook not installed"
