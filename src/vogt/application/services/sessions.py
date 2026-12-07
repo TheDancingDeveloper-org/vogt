@@ -1770,7 +1770,11 @@ def _digest_body(ctx: AppContext, params: SessionDigestParams) -> SessionDigestR
             output_tokens=output or 0,
             usage_measured=bool(usage_measured),
         )
-        budget = reading.budget_line(None, params.context_window)
+        turn_budget = (engine_session.budget or {}).get("turns")
+        budget = reading.budget_line(
+            turn_budget if isinstance(turn_budget, int) else None,
+            params.context_window,
+        )
         if params.context_window and context is not None:
             context_pct = min(100, round(100 * context / params.context_window))
     excerpt, full_reply = _digest_excerpt_and_reply(
