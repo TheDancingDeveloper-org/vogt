@@ -235,11 +235,22 @@ pub const DEFAULT_WORKSPACE_DIR: &str = "/home/vogt/Working";
 /// container creates it in the workspace volume, so the nested writable mount
 /// has a mount point; the session container only ever sees it writable.
 pub const WORKSPACE_SESSION_DIR: &str = "session";
+/// Where design docs and other notes go inside the workspace tree
+/// (`~/Working/notes`, as the `design-breakdown` skill says). The workspace
+/// tree is mounted read-only, so this is its own nested writable emptyDir;
+/// the init container creates the mount point. Pod-local: it goes with the pod.
+pub const WORKSPACE_NOTES_DIR: &str = "notes";
+const NOTES_VOLUME: &str = "session-notes";
 
 impl PodWorkspace {
     /// The clone root: `<dir>/session`.
     pub fn session_dir(&self) -> String {
         format!("{}/{WORKSPACE_SESSION_DIR}", self.dir.trim_end_matches('/'))
+    }
+
+    /// The notes directory: `<dir>/notes`.
+    pub fn notes_dir(&self) -> String {
+        format!("{}/{WORKSPACE_NOTES_DIR}", self.dir.trim_end_matches('/'))
     }
 }
 
@@ -2445,6 +2456,18 @@ pub fn pod_template(
             empty_dir: Some(bounded_work_dir(cfg)),
             ..Default::default()
         });
+        // `~/Working/notes` must be writable although the tree is not (the
+        // design-breakdown skill writes design docs there).
+        mounts.push(VolumeMount {
+            name: NOTES_VOLUME.into(),
+            mount_path: workspace.notes_dir(),
+            ..Default::default()
+        });
+        volumes.push(Volume {
+            name: NOTES_VOLUME.into(),
+            empty_dir: Some(bounded_empty_dir(cfg)),
+            ..Default::default()
+        });
     }
     // The tool caches are private to the pod: an emptyDir that goes with it.
     // The shared per-node claim is mounted read-only beside it, never at the
@@ -2782,7 +2805,7 @@ umask 077
 root=${WORKSPACE_ROOT:?WORKSPACE_ROOT is required}
 url=${WORKSPACE_SNAPSHOT_URL:?WORKSPACE_SNAPSHOT_URL is required}
 token_file=${WORKSPACE_TOKEN_FILE:?WORKSPACE_TOKEN_FILE is required}
-mkdir -p "$root/session"
+mkdir -p "$root/session" "$root/notes"
 if [ ! -r "$token_file" ]; then
   echo 'workspace-init: bootstrap credential is not readable; continuing without the workspace tree' >&2
   exit 0
@@ -6029,6 +6052,18 @@ mod tests {
         let work = mounts.iter().find(|m| m.name == "session-work").unwrap();
         assert_eq!(work.mount_path, "/home/vogt/Working/session");
         assert_ne!(work.read_only, Some(true));
+        // `~/Working/notes` is a writable nested emptyDir under the read-only
+        // tree, and the init container creates its mount point.
+        let notes = mounts.iter().find(|m| m.name == NOTES_VOLUME).unwrap();
+        assert_eq!(notes.mount_path, "/home/vogt/Working/notes");
+        assert_ne!(notes.read_only, Some(true));
+        assert!(spec
+            .volumes
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|v| v.name == NOTES_VOLUME && v.empty_dir.is_some()));
+        assert!(script.contains("\"$root/notes\""));
         // The workspace volume is pod-local: never a claim, host path or NFS
         // share another session could also mount.
         let volume = spec
