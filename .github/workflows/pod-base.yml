@@ -75,13 +75,6 @@ on:
   # push to main and dev, so a push trigger would start a second run computing
   # the same tag and racing its own caller to publish it.
 
-  schedule:
-    # Weekly, early Monday UTC — the rebuild that keeps the "latest at build
-    # time" tools from silently freezing. Deliberately before the working week
-    # rather than during it: the first build of the week is the slow one, and
-    # it should be the schedule that pays for it and not somebody's push.
-    - cron: "40 4 * * 1"
-
 permissions:
   contents: read
 
@@ -115,7 +108,7 @@ jobs:
       - id: plan
         env:
           # `inputs.variant` is set on workflow_call and workflow_dispatch and
-          # empty on schedule, where both variants are wanted.
+          # empty on a bare dispatch, where both variants are wanted.
           WANTED: ${{ inputs.variant }}
         run: |
           set -euo pipefail
@@ -153,7 +146,7 @@ jobs:
     outputs:
       # Only ever read through `workflow_call`, which passes exactly one
       # variant, so this is a single-entry matrix at the only time it is
-      # consumed. On dispatch/schedule both variants build and this output is
+      # consumed. On a bare dispatch both variants build and this output is
       # last-writer-wins and nothing reads it.
       image: ${{ steps.resolve.outputs.image }}
     steps:

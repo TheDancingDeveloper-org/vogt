@@ -24,7 +24,7 @@
 #
 # ── Where it runs, and when ──────────────────────────────────────────────
 #
-# On `main` merges and nightly, plus manual — never on pull requests, which keep
+# On `main` merges and manual — never on pull requests, which keep
 # the mocked suites (that is the whole point). Self-hosted by design, with
 # the `docker` label because it builds and runs the compose stack.
 #
@@ -35,7 +35,7 @@
 name: e2e
 
 on:
-  # `main` merges, nightly to catch drift no merge would, and manual re-runs.
+  # `main` merges and manual re-runs (no scheduled run; WI-5299).
   # Not `pull_request` — PRs keep the mocked suites. A docs-only push skips the
   # expensive build.
   push:
@@ -43,12 +43,10 @@ on:
     paths-ignore:
       - "docs/**"
       - "**/*.md"
-  schedule:
-    - cron: "0 3 * * *"
   workflow_dispatch:
 concurrency:
   # One live stack per ref at a time — two builds racing for the same loopback
-  # port would fight. Not cancel-in-progress: a nightly and a push should not
+  # port would fight. Not cancel-in-progress: a manual re-run and a push should not
   # evict each other's teardown, and every run tears its own stack down.
   group: e2e-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false

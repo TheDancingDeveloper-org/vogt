@@ -46,10 +46,9 @@ name: mirror base images
 # prerequisite rather than a companion: the private engine jobs call it with
 # uses/needs, so no private stack build can start against a reference that is
 # not in GHCR yet. The push trigger below
-# makes the mirror current the moment a bump merges, and the daily schedule
-# is the backstop for the paths neither covers (a tag cut from an old
-# checkout, a manual dispatch, a bump that merged while the runners were
-# down).
+# makes the mirror current the moment a bump merges. There is no scheduled
+# backstop (WI-5299); a manual dispatch covers a tag cut from an old checkout
+# or a bump that merged while the runners were down.
 #
 # Copying is done with `docker buildx imagetools create`, which is already
 # on these runners (`docker/setup-buildx-action` and the `docker` runner
@@ -80,14 +79,6 @@ on:
       - "engine/Dockerfile.pod"
       - "voice/Dockerfile"
       - ".github/workflows/mirror-base-images.yml"
-  schedule:
-    # Renovate's window is "before 5am on monday" (`.github/renovate.json5`).
-    # Daily rather than weekly because the cost of a run that has nothing to
-    # do is two manifest HEADs against GHCR — the copy is skipped when the
-    # digest is already there. A scheduled run only ever sees the default
-    # branch; `dev`'s pins are covered by the `push` trigger and by the
-    # prerequisite call from `build.yml`.
-    - cron: "30 5 * * *"
   workflow_dispatch:
 
 permissions:
@@ -172,8 +163,8 @@ jobs:
     # from-source build (DEPLOYMENT.md) pulls them with no auth. If one is
     # flipped private or renamed, a fork breaks at FROM with a bare 403/404.
     # This asserts anonymous pullability loudly here instead — on every
-    # Dockerfile change and on the daily cron, so a package going private is
-    # caught within a day rather than by the next stranger to try a build.
+    # Dockerfile change, so a package going private is caught on the next
+    # Dockerfile change or manual dispatch.
     runs-on: [self-hosted]
     timeout-minutes: 15
     steps:
