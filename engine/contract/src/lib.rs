@@ -1318,6 +1318,31 @@ pub struct SessionScreen {
     pub approval: Option<ApprovalPrompt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked: Option<BlockedReport>,
+    /// What the agent's input box holds, and whether it is a real draft
+    /// (WI-5311). Only for agents whose box the engine reads from cell
+    /// styling (Claude Code); absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<ScreenInput>,
+}
+
+/// The text in an agent's input box and what kind it is (WI-5311).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenInput {
+    /// The box's text as rendered, trimmed.
+    pub text: String,
+    pub kind: InputKind,
+}
+
+/// What an input box holds: nothing; a greyed suggestion or placeholder
+/// (dim/faint cells, which Enter does not send as typed text); a draft
+/// someone typed; or a box the engine found but cannot classify.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InputKind {
+    Empty,
+    Suggestion,
+    Draft,
+    Unknown,
 }
 
 /// One row of `GET /api/sessions/sweep`: a session's summary and the last

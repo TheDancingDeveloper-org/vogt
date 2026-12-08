@@ -379,6 +379,7 @@ impl<'de> serde::Deserialize<'de> for InputParams {
                 reason: require_string(params, "reason")?,
                 confirm: optional_bool(params, "confirm")?.unwrap_or(true),
                 wake_timeout_s: optional_i64(params, "wake_timeout_s", 120)?,
+                require_empty_input: optional_bool(params, "require_empty_input")?.unwrap_or(false),
             })
         })
     }
