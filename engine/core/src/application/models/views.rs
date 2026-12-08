@@ -2051,6 +2051,32 @@ pub struct SessionScreenResult {
     pub approval: Option<SessionApproval>,
     #[serde(default)]
     pub blocked: Option<SessionBlocked>,
+    /// What the input box holds: {text, kind: empty|suggestion|draft|unknown}. A greyed suggestion is not a draft: typing replaces it. Only for Claude Code sessions; absent otherwise.
+    #[serde(default)]
+    pub input: Option<SessionScreenInput>,
+}
+
+/// What the agent's input box holds, read from the cells' styling.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionScreenInput {
+    /// The box's text as rendered, trimmed.
+    pub text: String,
+    /// empty (nothing in the box) / suggestion (greyed, dim text: a placeholder or suggested prompt, not typed) / draft (text someone typed and has not sent) / unknown (a box the engine could not classify).
+    pub kind: SessionScreenInputKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
+pub enum SessionScreenInputKind {
+    #[serde(rename = "empty")]
+    Empty,
+    #[serde(rename = "suggestion")]
+    Suggestion,
+    #[serde(rename = "draft")]
+    Draft,
+    #[serde(rename = "unknown")]
+    Unknown,
 }
 
 /// One session delta, oldest first in a page.

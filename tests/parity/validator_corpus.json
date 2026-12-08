@@ -47499,7 +47499,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -47627,7 +47628,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -47690,7 +47692,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -47712,7 +47715,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -47734,7 +47738,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -47800,7 +47805,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -47822,7 +47828,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -47844,7 +47851,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -47959,7 +47967,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -47981,7 +47990,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -48003,7 +48013,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -48047,7 +48058,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -48069,7 +48081,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -48113,7 +48126,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -48157,7 +48171,8 @@
     "draft": true,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -48179,7 +48194,8 @@
     "draft": true,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -48201,7 +48217,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -48245,7 +48262,8 @@
     "draft": true,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -48267,7 +48285,8 @@
     "draft": true,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -48311,7 +48330,8 @@
     "draft": true,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -48353,7 +48373,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -48458,7 +48479,8 @@
     "draft": false,
     "reason": "é😀",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -48502,7 +48524,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -48524,7 +48547,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -48546,7 +48570,8 @@
     "draft": false,
     "reason": "x",
     "confirm": false,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -48590,7 +48615,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -48612,7 +48638,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -48656,7 +48683,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 120
+    "wake_timeout_s": 120,
+    "require_empty_input": false
    }
   }
  },
@@ -48700,7 +48728,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 1
+    "wake_timeout_s": 1,
+    "require_empty_input": false
    }
   }
  },
@@ -48722,7 +48751,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 5
+    "wake_timeout_s": 5,
+    "require_empty_input": false
    }
   }
  },
@@ -48744,7 +48774,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 5
+    "wake_timeout_s": 5,
+    "require_empty_input": false
    }
   }
  },
@@ -48788,7 +48819,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 1
+    "wake_timeout_s": 1,
+    "require_empty_input": false
    }
   }
  },
@@ -48832,7 +48864,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 5
+    "wake_timeout_s": 5,
+    "require_empty_input": false
    }
   }
  },
@@ -48898,7 +48931,8 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 1
+    "wake_timeout_s": 1,
+    "require_empty_input": false
    }
   }
  },
@@ -48942,7 +48976,212 @@
     "draft": false,
     "reason": "x",
     "confirm": true,
-    "wake_timeout_s": 600
+    "wake_timeout_s": 600,
+    "require_empty_input": false
+   }
+  }
+ },
+ {
+  "op": "session.input",
+  "tag": "require_empty_input:null",
+  "params": {
+   "id": "x",
+   "reason": "x",
+   "require_empty_input": null
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.input:\n1 validation error for SessionInputParams\nrequire_empty_input\n  Input should be a valid boolean [type=bool_type, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.13/v/bool_type",
+   "sent": "{\"id\": \"x\", \"reason\": \"x\", \"require_empty_input\": null}",
+   "errors": [
+    {
+     "loc": [
+      "require_empty_input"
+     ],
+     "type": "bool_type"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.input",
+  "tag": "require_empty_input:valid",
+  "params": {
+   "id": "x",
+   "reason": "x",
+   "require_empty_input": true
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "id": "x",
+    "text": null,
+    "keys": null,
+    "submit": true,
+    "draft": false,
+    "reason": "x",
+    "confirm": true,
+    "wake_timeout_s": 120,
+    "require_empty_input": true
+   }
+  }
+ },
+ {
+  "op": "session.input",
+  "tag": "require_empty_input:int1",
+  "params": {
+   "id": "x",
+   "reason": "x",
+   "require_empty_input": 1
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "id": "x",
+    "text": null,
+    "keys": null,
+    "submit": true,
+    "draft": false,
+    "reason": "x",
+    "confirm": true,
+    "wake_timeout_s": 120,
+    "require_empty_input": true
+   }
+  }
+ },
+ {
+  "op": "session.input",
+  "tag": "require_empty_input:int0",
+  "params": {
+   "id": "x",
+   "reason": "x",
+   "require_empty_input": 0
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "id": "x",
+    "text": null,
+    "keys": null,
+    "submit": true,
+    "draft": false,
+    "reason": "x",
+    "confirm": true,
+    "wake_timeout_s": 120,
+    "require_empty_input": false
+   }
+  }
+ },
+ {
+  "op": "session.input",
+  "tag": "require_empty_input:int2",
+  "params": {
+   "id": "x",
+   "reason": "x",
+   "require_empty_input": 2
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.input:\n1 validation error for SessionInputParams\nrequire_empty_input\n  Input should be a valid boolean, unable to interpret input [type=bool_parsing, input_value=2, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/bool_parsing",
+   "sent": "{\"id\": \"x\", \"reason\": \"x\", \"require_empty_input\": 2}",
+   "errors": [
+    {
+     "loc": [
+      "require_empty_input"
+     ],
+     "type": "bool_parsing"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.input",
+  "tag": "require_empty_input:strtrue",
+  "params": {
+   "id": "x",
+   "reason": "x",
+   "require_empty_input": "true"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "id": "x",
+    "text": null,
+    "keys": null,
+    "submit": true,
+    "draft": false,
+    "reason": "x",
+    "confirm": true,
+    "wake_timeout_s": 120,
+    "require_empty_input": true
+   }
+  }
+ },
+ {
+  "op": "session.input",
+  "tag": "require_empty_input:stryes",
+  "params": {
+   "id": "x",
+   "reason": "x",
+   "require_empty_input": "yes"
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "id": "x",
+    "text": null,
+    "keys": null,
+    "submit": true,
+    "draft": false,
+    "reason": "x",
+    "confirm": true,
+    "wake_timeout_s": 120,
+    "require_empty_input": true
+   }
+  }
+ },
+ {
+  "op": "session.input",
+  "tag": "require_empty_input:strjunk",
+  "params": {
+   "id": "x",
+   "reason": "x",
+   "require_empty_input": "maybe"
+  },
+  "py": {
+   "ok": false,
+   "text": "invalid arguments for session.input:\n1 validation error for SessionInputParams\nrequire_empty_input\n  Input should be a valid boolean, unable to interpret input [type=bool_parsing, input_value='maybe', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/bool_parsing",
+   "sent": "{\"id\": \"x\", \"reason\": \"x\", \"require_empty_input\": \"maybe\"}",
+   "errors": [
+    {
+     "loc": [
+      "require_empty_input"
+     ],
+     "type": "bool_parsing"
+    }
+   ]
+  }
+ },
+ {
+  "op": "session.input",
+  "tag": "require_empty_input:float1",
+  "params": {
+   "id": "x",
+   "reason": "x",
+   "require_empty_input": 1.0
+  },
+  "py": {
+   "ok": true,
+   "dump": {
+    "id": "x",
+    "text": null,
+    "keys": null,
+    "submit": true,
+    "draft": false,
+    "reason": "x",
+    "confirm": true,
+    "wake_timeout_s": 120,
+    "require_empty_input": true
    }
   }
  },

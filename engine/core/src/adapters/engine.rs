@@ -1667,6 +1667,10 @@ pub struct EngineScreen {
     pub last_output_at: Option<String>,
     pub approval: Option<EngineApproval>,
     pub blocked: Option<EngineBlocked>,
+    /// The input box (WI-5311): its text, and `empty`, `suggestion`, `draft`
+    /// or `unknown`. Both `None` when the engine reports no box.
+    pub input_text: Option<String>,
+    pub input_kind: Option<String>,
 }
 
 /// Why `GET /api/sessions/{id}/wait` returned, and the screen then.

@@ -508,6 +508,16 @@ pub(super) fn screen(payload: &Value) -> Result<EngineScreen, VogtError> {
         last_output_at: clean(screen.last_output_at),
         approval: screen.approval.map(EngineApproval::from),
         blocked: screen.blocked.map(EngineBlocked::from),
+        input_text: screen.input.as_ref().map(|input| input.text.clone()),
+        input_kind: screen.input.map(|input| {
+            match input.kind {
+                c::InputKind::Empty => "empty",
+                c::InputKind::Suggestion => "suggestion",
+                c::InputKind::Draft => "draft",
+                c::InputKind::Unknown => "unknown",
+            }
+            .to_string()
+        }),
     })
 }
 
