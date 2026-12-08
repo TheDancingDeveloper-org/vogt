@@ -89,7 +89,44 @@ pub(super) fn screen_result(
         last_output_at: screen.last_output_at.clone(),
         approval: screen.approval.as_ref().map(approval_of),
         blocked: screen.blocked.as_ref().map(blocked_of),
+        input: input_box_of(screen),
     }
+}
+
+/// The engine's read of the input box (WI-5311), when it gave one.
+pub(super) fn input_box_of(screen: &EngineScreen) -> Option<SessionInputBox> {
+    let text = screen.input_text.clone()?;
+    let kind = screen.input_kind.clone()?;
+    matches!(kind.as_str(), "empty" | "suggestion" | "draft" | "unknown")
+        .then_some(SessionInputBox { text, kind })
+}
+
+/// The session's input box now, or `None` when it cannot be read. Best
+/// effort: a failed read costs only the answer, never the input.
+pub(super) fn read_input_box(engine: &EngineClient, engine_id: &str) -> Option<SessionInputBox> {
+    engine
+        .session_screen(engine_id, 0)
+        .ok()
+        .flatten()
+        .and_then(|screen| input_box_of(&screen))
+}
+
+/// `require_empty_input`: refuse when the box holds a typed draft, before
+/// anything is written. Returns the box as read.
+pub(super) fn refuse_over_draft(
+    engine: &EngineClient,
+    engine_id: &str,
+    named: &str,
+) -> Result<Option<SessionInputBox>, VogtError> {
+    let found = read_input_box(engine, engine_id);
+    if let Some(found) = found.as_ref().filter(|b| b.kind == "draft") {
+        return Err(VogtError::Conflict(format!(
+            "session {} has a draft in its input box ({} characters) and require_empty_input is set; nothing was typed. Read session_screen, then clear the box (keys: ctrl-c clears Claude Code's input) or send without require_empty_input to append to it",
+            py_repr(named),
+            found.text.chars().count()
+        )));
+    }
+    Ok(found)
 }
 
 /// A missing screen is either an engine without the route, or a session the

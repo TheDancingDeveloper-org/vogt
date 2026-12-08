@@ -20,6 +20,7 @@ fn named_keys_are_their_own_writes_and_text_submits_after_it() {
                     reason: "pressing a key".to_string(),
                     confirm: false,
                     wake_timeout_s: 120,
+                    require_empty_input: false,
                 },
             )
             .unwrap();
@@ -34,6 +35,7 @@ fn named_keys_are_their_own_writes_and_text_submits_after_it() {
                 reason: "typing".to_string(),
                 confirm: false,
                 wake_timeout_s: 120,
+                require_empty_input: false,
             },
         )
         .unwrap();
@@ -82,6 +84,7 @@ fn an_input_write_leaves_one_audit_row_and_never_the_typed_text() {
                 reason: "steering".to_string(),
                 confirm: false,
                 wake_timeout_s: 120,
+                require_empty_input: false,
             },
         )
         .unwrap();
@@ -146,6 +149,8 @@ fn wait_at(outcome: &str, activity: Option<&str>, ready: Option<bool>) -> Engine
             last_output_at: None,
             approval: None,
             blocked: None,
+            input_text: None,
+            input_kind: None,
         },
     }
 }

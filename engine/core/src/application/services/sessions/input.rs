@@ -39,6 +39,13 @@ where
     let found = resolve_target(ctx, &params.id)?;
     let engine_id = found.engine_session_id.clone();
     let linked = found.session.is_some();
+    // Before any write: a refusal types nothing (WI-5311). The box as read is
+    // what the result reports; without the flag nothing extra is read.
+    let input_box = if params.require_empty_input {
+        refuse_over_draft(engine, &engine_id, &params.id)?
+    } else {
+        None
+    };
 
     // Text, then each named key, then Enter — each its own engine write, so a
     // terminal reading an Esc does not take the bytes after it as an Alt-chord.
@@ -204,6 +211,7 @@ where
         delivery_evidence: verdict.evidence,
         woke,
         digest,
+        input: input_box,
     })
 }
 

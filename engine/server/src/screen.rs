@@ -15,7 +15,7 @@
 
 use std::sync::Arc;
 
-use vogt_engine_contract::{ActivityState, ScreenCursor, SessionScreen};
+use vogt_engine_contract::{ActivityState, InputKind, ScreenCursor, ScreenInput, SessionScreen};
 
 use crate::{
     error::{ApiError, Result},
@@ -255,6 +255,10 @@ pub struct Rendered {
     pub lines: Vec<String>,
     pub cursor: ScreenCursor,
     pub title: Option<String>,
+    /// The input box a Claude Code style prompt (`❯`) holds, read from the
+    /// cells' styling ([`prompt_input`]). Whether it applies is the
+    /// session's agent's to say: [`session_screen`] keeps it for Claude Code.
+    pub input: Option<ScreenInput>,
 }
 
 /// The bytes `/input` writes for `text`, then Enter when `submit`.
@@ -373,6 +377,7 @@ fn read_parser(
         .collect();
     lines.resize(rows as usize, String::new());
     let (row, col) = screen.cursor_position();
+    let input = prompt_input(screen);
     let title = parser
         .callbacks()
         .title
@@ -385,9 +390,86 @@ fn read_parser(
             lines,
             cursor: ScreenCursor { row, col },
             title,
+            input,
         },
         history,
     )
+}
+
+/// What Claude Code's input box holds (WI-5311), read from the grid's cells.
+///
+/// The box is the lowest row, among the bottom twelve, that starts (after
+/// any box border) with the `❯` prompt glyph, or the `>` older releases
+/// drew. Claude Code greys a placeholder (`Try "…"`) or a suggested next
+/// prompt with SGR 2 (dim/faint) and draws typed text plain, so the text
+/// after the glyph is:
+///
+/// - `empty` when it is blank;
+/// - `suggestion` when every visible cell is dim;
+/// - `draft` when any visible cell is not;
+/// - `unknown` when the only visible cell is the cursor's — Claude Code draws
+///   its cursor in reverse video, which hides the cell's own styling, so
+///   cells in reverse video are left out of the judgement.
+///
+/// `None` when no row holds the glyph. Only the prompt row is read: a draft
+/// whose first line is empty and whose text is below it reads `empty`.
+pub fn prompt_input(screen: &vt100::Screen) -> Option<ScreenInput> {
+    const BORDER: &[&str] = &["│", "┃", "║", "|", " ", "\u{a0}", ""];
+    let (rows, cols) = screen.size();
+    let lowest = rows.saturating_sub(12);
+    let (row, start) = (lowest..rows).rev().find_map(|row| {
+        let mut col = 0;
+        while col < cols {
+            let cell = screen.cell(row, col)?;
+            let glyph = cell.contents();
+            if glyph == "❯" || glyph == ">" {
+                // The glyph is followed by a space, or ends the row.
+                let next = screen.cell(row, col + 1).map(|c| c.contents());
+                return matches!(next, None | Some("" | " " | "\u{a0}")).then_some((row, col + 2));
+            }
+            if !BORDER.contains(&glyph) {
+                return None;
+            }
+            col += 1;
+        }
+        None
+    })?;
+    let mut text = String::new();
+    let mut plain = 0usize;
+    let mut dim = 0usize;
+    for col in start..cols {
+        let Some(cell) = screen.cell(row, col) else {
+            break;
+        };
+        if cell.is_wide_continuation() {
+            continue;
+        }
+        let glyph = cell.contents();
+        // A right-hand box border closes the box.
+        if matches!(glyph, "│" | "┃" | "║") {
+            break;
+        }
+        text.push_str(if glyph.is_empty() { " " } else { glyph });
+        if glyph.trim().is_empty() || glyph == "\u{a0}" || cell.inverse() {
+            continue;
+        }
+        if cell.dim() {
+            dim += 1;
+        } else {
+            plain += 1;
+        }
+    }
+    let text = text.trim().to_string();
+    let kind = if text.is_empty() {
+        InputKind::Empty
+    } else if plain > 0 {
+        InputKind::Draft
+    } else if dim > 0 {
+        InputKind::Suggestion
+    } else {
+        InputKind::Unknown
+    };
+    Some(ScreenInput { text, kind })
 }
 
 /// The permission mode Claude Code's footer shows, as the engine names it:
@@ -800,6 +882,9 @@ pub async fn session_screen(
         last_output_at: summary.last_output_at,
         approval: summary.approval,
         blocked: summary.blocked,
+        input: (agent.as_deref() == Some("claude"))
+            .then_some(rendered.input)
+            .flatten(),
     })
 }
 
@@ -834,6 +919,7 @@ pub async fn kept_screen(
         last_output_at: None,
         approval: None,
         blocked: None,
+        input: None,
     })
 }
 
@@ -900,6 +986,68 @@ pub fn render_frame(screen: &mut vt100::Screen) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    fn input_of(bytes: &[u8]) -> Option<ScreenInput> {
+        render(bytes, 30, 100).input
+    }
+
+    #[test]
+    fn a_dim_placeholder_is_a_suggestion() {
+        let got = input_of(include_bytes!(
+            "../tests/fixtures/input-box/claude-code-2.1.322-suggestion.bin"
+        ));
+        assert_eq!(
+            got,
+            Some(ScreenInput {
+                text: "Try \"write a test for server.ts\"".to_string(),
+                kind: InputKind::Suggestion,
+            })
+        );
+    }
+
+    #[test]
+    fn typed_text_is_a_draft() {
+        let got = input_of(include_bytes!(
+            "../tests/fixtures/input-box/claude-code-2.1.322-draft.bin"
+        ));
+        assert_eq!(
+            got,
+            Some(ScreenInput {
+                text: "draft text here".to_string(),
+                kind: InputKind::Draft,
+            })
+        );
+    }
+
+    #[test]
+    fn a_cleared_box_is_empty() {
+        let got = input_of(include_bytes!(
+            "../tests/fixtures/input-box/claude-code-2.1.322-empty.bin"
+        ));
+        assert_eq!(
+            got,
+            Some(ScreenInput {
+                text: String::new(),
+                kind: InputKind::Empty,
+            })
+        );
+    }
+
+    #[test]
+    fn the_reverse_video_cursor_does_not_make_a_suggestion_a_draft() {
+        // Claude Code's own cursor sits on the suggestion's first cell.
+        let got = input_of(b"\x1b[29;1H\xe2\x9d\xaf\xc2\xa0\x1b[7mT\x1b[0m\x1b[2mry it\x1b[0m");
+        assert_eq!(got.map(|i| i.kind), Some(InputKind::Suggestion));
+        let got = input_of(b"\x1b[29;1H\xe2\x9d\xaf \x1b[7mT\x1b[0m");
+        assert_eq!(got.map(|i| i.kind), Some(InputKind::Unknown));
+    }
+
+    #[test]
+    fn a_draft_with_a_dim_tail_is_a_draft_and_no_glyph_is_no_box() {
+        let got = input_of(b"\x1b[29;1H\xe2\x9d\xaf fix the\x1b[2m bug\x1b[0m");
+        assert_eq!(got.map(|i| i.kind), Some(InputKind::Draft));
+        assert_eq!(input_of(b"$ ls\r\nfile\r\n"), None);
+    }
+
     #[test]
     fn a_served_screen_masks_a_printed_key() {
         let mut screen = SessionScreen {
@@ -920,6 +1068,7 @@ mod tests {
             last_output_at: None,
             approval: None,
             blocked: None,
+            input: None,
         };
         redact_screen(&mut screen);
         let served = format!(
@@ -959,6 +1108,7 @@ mod tests {
             last_output_at: None,
             approval: None,
             blocked: None,
+            input: None,
         };
         redact_screen(&mut screen);
         let served = format!("{:?}{:?}", screen.lines, screen.scrollback);
@@ -997,6 +1147,7 @@ mod tests {
             last_output_at: None,
             approval: None,
             blocked: None,
+            input: None,
         };
         redact_screen(&mut screen);
         let served = format!("{:?}", screen.lines);

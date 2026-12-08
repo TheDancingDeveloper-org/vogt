@@ -117,6 +117,8 @@ pub struct InputParams {
     pub reason: String,
     pub confirm: bool,
     pub wake_timeout_s: i64,
+    /// Refuse when the input box holds a typed draft (WI-5311).
+    pub require_empty_input: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -455,6 +457,15 @@ pub struct SessionScreenResult {
     pub last_output_at: Option<String>,
     pub approval: Option<SessionApproval>,
     pub blocked: Option<SessionBlocked>,
+    pub input: Option<SessionInputBox>,
+}
+
+/// What an agent's input box holds (WI-5311): its text and `empty`,
+/// `suggestion`, `draft` or `unknown`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SessionInputBox {
+    pub text: String,
+    pub kind: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -487,4 +498,6 @@ pub struct SessionInputResult {
     pub delivery_evidence: String,
     pub woke: bool,
     pub digest: Option<SessionDigestRow>,
+    /// With `require_empty_input`: the box as checked before the write.
+    pub input: Option<SessionInputBox>,
 }
