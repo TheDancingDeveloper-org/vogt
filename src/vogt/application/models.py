@@ -6314,6 +6314,34 @@ class SessionInputParams(Params):
             "waits until it is ready, for at most this many seconds."
         ),
     )
+    require_empty_input: bool = Field(
+        default=False,
+        description=(
+            "Refuse (conflict) when the session's input box already holds a "
+            "draft someone typed, so the text is not appended to it. An "
+            "empty box or a greyed suggestion passes. Only Claude Code "
+            "sessions report their box (session_screen `input`); for others, "
+            "and a hibernated session, there is nothing to check and the "
+            "input goes ahead."
+        ),
+    )
+
+
+SessionInputKind = Literal["empty", "suggestion", "draft", "unknown"]
+
+
+class SessionScreenInput(Result):
+    """What the agent's input box holds, read from the cells' styling."""
+
+    text: str = Field(description="The box's text as rendered, trimmed.")
+    kind: SessionInputKind = Field(
+        description=(
+            "empty (nothing in the box) / suggestion (greyed, dim text: a "
+            "placeholder or suggested prompt, not typed) / draft (text "
+            "someone typed and has not sent) / unknown (a box the engine "
+            "could not classify)."
+        )
+    )
 
 
 class SessionInputResult(Result):
@@ -6354,6 +6382,14 @@ class SessionInputResult(Result):
         description="True when the session was hibernated and was woken first.",
     )
     digest: SessionDigest | None = None
+    input: SessionScreenInput | None = Field(
+        default=None,
+        description=(
+            "With require_empty_input: the input box as checked before the "
+            "write, as session_screen reports it. Absent otherwise, and where "
+            "the engine cannot read the agent's box."
+        ),
+    )
 
 
 class SessionScreenParams(Params):
@@ -6406,6 +6442,14 @@ class SessionScreenResult(Result):
     last_output_at: datetime | None = None
     approval: SessionApproval | None = None
     blocked: SessionBlocked | None = None
+    input: SessionScreenInput | None = Field(
+        default=None,
+        description=(
+            "What the input box holds: {text, kind: empty|suggestion|draft|"
+            "unknown}. A greyed suggestion is not a draft: typing replaces "
+            "it. Only for Claude Code sessions; absent otherwise."
+        ),
+    )
 
 
 SessionWaitUntil = Literal["ready", "exited", "any_change"]

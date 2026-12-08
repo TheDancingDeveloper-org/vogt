@@ -98,3 +98,13 @@ def test_session_screen_explains_ready(tools: dict[str, Any]) -> None:
 
 def test_session_log_tail_is_not_the_screen(tools: dict[str, Any]) -> None:
     assert "session_screen" in tools["session_log_tail"].description
+
+
+def test_the_input_box_kind_and_its_guard_are_described(
+    tools: dict[str, Any],
+) -> None:
+    """WI-5311: a suggestion is not a draft, and the guard says so."""
+    assert "suggestion is not a draft" in tools["session_screen"].description
+    assert "require_empty_input" in tools["session_input"].description
+    guard = _param(tools["session_input"], "require_empty_input")
+    assert "draft" in guard and "suggestion passes" in guard

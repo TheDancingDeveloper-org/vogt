@@ -38,7 +38,7 @@ import time
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal, TypeVar, cast
 
 from pydantic import BaseModel
 
@@ -100,6 +100,7 @@ from vogt.application.models import (
     SessionEconomicsParams,
     SessionEconomicsResult,
     SessionHibernation,
+    SessionInputKind,
     SessionInputParams,
     SessionInputResult,
     SessionKey,
@@ -111,6 +112,7 @@ from vogt.application.models import (
     SessionResult,
     SessionRuntime,
     SessionScreenCursor,
+    SessionScreenInput,
     SessionScreenParams,
     SessionScreenResult,
     SessionSummary,
@@ -2008,6 +2010,13 @@ def session_input(ctx: AppContext, params: SessionInputParams) -> SessionInputRe
         if not person and _is_oversight_caller(ctx, engine)
         else None
     )
+    # Before any write: a refusal types nothing (WI-5311). The box as read
+    # is what the result reports; without the flag nothing extra is read.
+    box = (
+        _refuse_over_draft(engine, engine_id, params.id)
+        if params.require_empty_input
+        else None
+    )
 
     writes_in_order: list[tuple[str, bool]] = []
     if text:
@@ -2144,6 +2153,7 @@ def session_input(ctx: AppContext, params: SessionInputParams) -> SessionInputRe
         delivery_evidence=verdict.evidence,
         woke=woke,
         digest=digest,
+        input=box,
     )
 
 
@@ -2482,7 +2492,53 @@ def _screen_result(
         last_output_at=_parse_engine_timestamp(screen.last_output_at),
         approval=_approval(screen.approval),
         blocked=_blocked(screen.blocked),
+        input=_screen_input(screen),
     )
+
+
+def _screen_input(screen: EngineScreen) -> SessionScreenInput | None:
+    """The engine's read of the input box (WI-5311), when it gave one."""
+    if screen.input_text is None or screen.input_kind not in _INPUT_KINDS:
+        return None
+    return SessionScreenInput(
+        text=screen.input_text,
+        kind=cast("SessionInputKind", screen.input_kind),
+    )
+
+
+_INPUT_KINDS = frozenset({"empty", "suggestion", "draft", "unknown"})
+
+
+def _read_input_box(engine: EngineClient, engine_id: str) -> SessionScreenInput | None:
+    """The session's input box now, or `None` when it cannot be read.
+
+    Best effort: a failed read costs only the answer, never the input.
+    """
+    try:
+        screen = engine.session_screen(engine_id, scrollback_lines=0)
+    except EngineUnavailable:
+        return None
+    return None if screen is None else _screen_input(screen)
+
+
+def _refuse_over_draft(
+    engine: EngineClient, engine_id: str, named: str
+) -> SessionScreenInput | None:
+    """`require_empty_input`: refuse when the box holds a typed draft.
+
+    Returns the box as read, `None` when the engine reports none.
+    """
+    box = _read_input_box(engine, engine_id)
+    if box is not None and box.kind == "draft":
+        msg = (
+            f"session {named!r} has a draft in its input box "
+            f"({len(box.text)} characters) and require_empty_input is set; "
+            "nothing was typed. Read session_screen, then clear the box "
+            "(keys: ctrl-c clears Claude Code's input) or send without "
+            "require_empty_input to append to it"
+        )
+        raise Conflict(msg)
+    return box
 
 
 def session_wait(ctx: AppContext, params: SessionWaitParams) -> SessionWaitResult:

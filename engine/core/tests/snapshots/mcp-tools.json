@@ -4414,7 +4414,7 @@
     },
     {
       "name": "session_input",
-      "description": "Type into a session: text, then named keys (enter, esc, tab, arrows, ctrl-c, ctrl-d, backspace), then Enter. Enter is pressed by default; pass draft=true (or submit=false) to type without sending. Takes either id: ses_… or the engine UUID. Read session_screen first and never send a blind Enter: at a menu it accepts whatever is highlighted (dismiss with esc). While a permission prompt shows, only a person's input is typed: an agent's is refused (403 person_required), except an oversight session's on a permission prompt. On a hibernated session it wakes first, and that wake is never forced: a session handed to a successor, or whose work item is already live in the same directory, is refused (409). Audited (byte count and keys, never the text).",
+      "description": "Type into a session: text, then named keys (enter, esc, tab, arrows, ctrl-c, ctrl-d, backspace), then Enter. Enter is pressed by default; pass draft=true (or submit=false) to type without sending. Takes either id: ses_… or the engine UUID. Read session_screen first and never send a blind Enter: at a menu it accepts whatever is highlighted (dismiss with esc). require_empty_input=true refuses (409) when the box already holds a typed draft, so text is never appended to one; a greyed suggestion passes. While a permission prompt shows, only a person's input is typed: an agent's is refused (403 person_required), except an oversight session's on a permission prompt. On a hibernated session it wakes first, and that wake is never forced: a session handed to a successor, or whose work item is already live in the same directory, is refused (409). Audited (byte count and keys, never the text).",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -4495,6 +4495,12 @@
             "minimum": 1,
             "title": "Wake Timeout S",
             "type": "integer"
+          },
+          "require_empty_input": {
+            "default": false,
+            "description": "Refuse (conflict) when the session's input box already holds a draft someone typed, so the text is not appended to it. An empty box or a greyed suggestion passes. Only Claude Code sessions report their box (session_screen `input`); for others, and a hibernated session, there is nothing to check and the input goes ahead.",
+            "title": "Require Empty Input",
+            "type": "boolean"
           }
         },
         "required": [
@@ -6040,7 +6046,7 @@
     },
     {
       "name": "session_screen",
-      "description": "Read what a session's terminal shows right now: visible lines, cursor, title, activity and readiness. `ready` true means the program is waiting for input — wait for it before typing. Takes either id: ses_… or the engine UUID. Needs an engine with the screen route.",
+      "description": "Read what a session's terminal shows right now: visible lines, cursor, title, activity and readiness. `ready` true means the program is waiting for input — wait for it before typing. For Claude Code, `input` says what the input box holds: {text, kind: empty|suggestion|draft} — a greyed suggestion is not a draft. Takes either id: ses_… or the engine UUID. Needs an engine with the screen route.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

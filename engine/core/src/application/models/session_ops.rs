@@ -13,10 +13,10 @@ use super::views::{
     ListGrantsParamsState, ListSessionsParamsMode, ListSessionsParamsOrder, RequestGrantParamsKind,
     RequestGrantParamsMode, RequestGrantParamsUses, SessionApprovalOption, SessionBlocked,
     SessionBudgetParams, SessionChange, SessionDigest, SessionGrantView,
-    SessionInputParamsKeysItem, SessionInputResultKeysItem, SessionReply, SessionScreenResult,
-    SessionSummary, SessionSweepRow, SessionWaitAnyParamsCursor, SessionWaitParamsUntil,
-    SetSessionRoleParamsRole, StartSessionParamsPermissionMode, StartSessionParamsPurpose,
-    StartSessionParamsRole, SweepSessionsParamsMode, WriteResultMode,
+    SessionInputParamsKeysItem, SessionInputResultKeysItem, SessionReply, SessionScreenInput,
+    SessionScreenResult, SessionSummary, SessionSweepRow, SessionWaitAnyParamsCursor,
+    SessionWaitParamsUntil, SetSessionRoleParamsRole, StartSessionParamsPermissionMode,
+    StartSessionParamsPurpose, StartSessionParamsRole, SweepSessionsParamsMode, WriteResultMode,
 };
 use super::{date_time, optional_date_time, optional_string};
 
@@ -354,6 +354,9 @@ pub struct SessionInputParams {
     #[serde(default = "default_session_input_params_wake_timeout_s")]
     #[schemars(range(min = 1, max = 600))]
     pub wake_timeout_s: i64,
+    /// Refuse (conflict) when the session's input box already holds a draft someone typed, so the text is not appended to it. An empty box or a greyed suggestion passes. Only Claude Code sessions report their box (session_screen `input`); for others, and a hibernated session, there is nothing to check and the input goes ahead.
+    #[serde(default)]
+    pub require_empty_input: bool,
 }
 /// What was sent. The text itself is never echoed or audited.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -383,6 +386,9 @@ pub struct SessionInputResult {
     pub woke: bool,
     #[serde(default)]
     pub digest: Option<SessionDigest>,
+    /// With require_empty_input: the input box as checked before the write, as session_screen reports it. Absent otherwise, and where the engine cannot read the agent's box.
+    #[serde(default)]
+    pub input: Option<SessionScreenInput>,
 }
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

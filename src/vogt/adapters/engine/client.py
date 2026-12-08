@@ -521,6 +521,10 @@ class EngineScreen:
     last_output_at: str | None = None
     approval: EngineApproval | None = None
     blocked: EngineBlocked | None = None
+    #: The input box (WI-5311): its text and `empty`/`suggestion`/`draft`/
+    #: `unknown`, both `None` when the engine reports no box.
+    input_text: str | None = None
+    input_kind: str | None = None
 
     @classmethod
     def from_payload(cls, payload: dict[str, Any]) -> EngineScreen:
@@ -548,6 +552,8 @@ class EngineScreen:
             last_output_at=_optional_str(payload.get("last_output_at")),
             approval=EngineApproval.from_payload(payload.get("approval")),
             blocked=EngineBlocked.from_payload(payload.get("blocked")),
+            input_text=_input_field(payload.get("input"), "text"),
+            input_kind=_input_field(payload.get("input"), "kind"),
         )
 
 
@@ -773,6 +779,14 @@ def _optional_str(value: object) -> str | None:
         return None
     text = str(value).strip()
     return text or None
+
+
+def _input_field(value: object, key: str) -> str | None:
+    """One field of a screen's `input` object; `""` stays `""` (an empty box)."""
+    if not isinstance(value, dict):
+        return None
+    field = value.get(key)
+    return field if isinstance(field, str) else None
 
 
 def _optional_int(value: object) -> int | None:

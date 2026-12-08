@@ -41626,7 +41626,7 @@
     },
     {
       "name": "session.input",
-      "summary": "Type into a session: text, then named keys (enter, esc, tab, arrows, ctrl-c, ctrl-d, backspace), then Enter. Enter is pressed by default; pass draft=true (or submit=false) to type without sending. Takes either id: ses_… or the engine UUID. Read session_screen first and never send a blind Enter: at a menu it accepts whatever is highlighted (dismiss with esc). While a permission prompt shows, only a person's input is typed: an agent's is refused (403 person_required), except an oversight session's on a permission prompt. On a hibernated session it wakes first, and that wake is never forced: a session handed to a successor, or whose work item is already live in the same directory, is refused (409). Audited (byte count and keys, never the text).",
+      "summary": "Type into a session: text, then named keys (enter, esc, tab, arrows, ctrl-c, ctrl-d, backspace), then Enter. Enter is pressed by default; pass draft=true (or submit=false) to type without sending. Takes either id: ses_… or the engine UUID. Read session_screen first and never send a blind Enter: at a menu it accepts whatever is highlighted (dismiss with esc). require_empty_input=true refuses (409) when the box already holds a typed draft, so text is never appended to one; a greyed suggestion passes. While a permission prompt shows, only a person's input is typed: an agent's is refused (403 person_required), except an oversight session's on a permission prompt. On a hibernated session it wakes first, and that wake is never forced: a session handed to a successor, or whose work item is already live in the same directory, is refused (409). Audited (byte count and keys, never the text).",
       "scope": "work.write",
       "mutating": true,
       "reason_required": true,
@@ -41717,6 +41717,12 @@
             "minimum": 1,
             "title": "Wake Timeout S",
             "type": "integer"
+          },
+          "require_empty_input": {
+            "default": false,
+            "description": "Refuse (conflict) when the session's input box already holds a draft someone typed, so the text is not appended to it. An empty box or a greyed suggestion passes. Only Claude Code sessions report their box (session_screen `input`); for others, and a hibernated session, there is nothing to check and the input goes ahead.",
+            "title": "Require Empty Input",
+            "type": "boolean"
           }
         },
         "required": [
@@ -42026,6 +42032,34 @@
             ],
             "title": "SessionDigest",
             "type": "object"
+          },
+          "SessionScreenInput": {
+            "additionalProperties": false,
+            "description": "What the agent's input box holds, read from the cells' styling.",
+            "properties": {
+              "text": {
+                "description": "The box's text as rendered, trimmed.",
+                "title": "Text",
+                "type": "string"
+              },
+              "kind": {
+                "description": "empty (nothing in the box) / suggestion (greyed, dim text: a placeholder or suggested prompt, not typed) / draft (text someone typed and has not sent) / unknown (a box the engine could not classify).",
+                "enum": [
+                  "empty",
+                  "suggestion",
+                  "draft",
+                  "unknown"
+                ],
+                "title": "Kind",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "kind"
+            ],
+            "title": "SessionScreenInput",
+            "type": "object"
           }
         },
         "additionalProperties": false,
@@ -42104,6 +42138,18 @@
               }
             ],
             "default": null
+          },
+          "input": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SessionScreenInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "With require_empty_input: the input box as checked before the write, as session_screen reports it. Absent otherwise, and where the engine cannot read the agent's box."
           }
         },
         "required": [
@@ -59890,7 +59936,7 @@
     },
     {
       "name": "session.screen",
-      "summary": "Read what a session's terminal shows right now: visible lines, cursor, title, activity and readiness. `ready` true means the program is waiting for input — wait for it before typing. Takes either id: ses_… or the engine UUID. Needs an engine with the screen route.",
+      "summary": "Read what a session's terminal shows right now: visible lines, cursor, title, activity and readiness. `ready` true means the program is waiting for input — wait for it before typing. For Claude Code, `input` says what the input box holds: {text, kind: empty|suggestion|draft} — a greyed suggestion is not a draft. Takes either id: ses_… or the engine UUID. Needs an engine with the screen route.",
       "scope": "read",
       "mutating": false,
       "reason_required": false,
@@ -60105,6 +60151,34 @@
             ],
             "title": "SessionScreenCursor",
             "type": "object"
+          },
+          "SessionScreenInput": {
+            "additionalProperties": false,
+            "description": "What the agent's input box holds, read from the cells' styling.",
+            "properties": {
+              "text": {
+                "description": "The box's text as rendered, trimmed.",
+                "title": "Text",
+                "type": "string"
+              },
+              "kind": {
+                "description": "empty (nothing in the box) / suggestion (greyed, dim text: a placeholder or suggested prompt, not typed) / draft (text someone typed and has not sent) / unknown (a box the engine could not classify).",
+                "enum": [
+                  "empty",
+                  "suggestion",
+                  "draft",
+                  "unknown"
+                ],
+                "title": "Kind",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "kind"
+            ],
+            "title": "SessionScreenInput",
+            "type": "object"
           }
         },
         "additionalProperties": false,
@@ -60253,6 +60327,18 @@
               }
             ],
             "default": null
+          },
+          "input": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SessionScreenInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What the input box holds: {text, kind: empty|suggestion|draft|unknown}. A greyed suggestion is not a draft: typing replaces it. Only for Claude Code sessions; absent otherwise."
           }
         },
         "required": [
@@ -61818,6 +61904,34 @@
             "title": "SessionScreenCursor",
             "type": "object"
           },
+          "SessionScreenInput": {
+            "additionalProperties": false,
+            "description": "What the agent's input box holds, read from the cells' styling.",
+            "properties": {
+              "text": {
+                "description": "The box's text as rendered, trimmed.",
+                "title": "Text",
+                "type": "string"
+              },
+              "kind": {
+                "description": "empty (nothing in the box) / suggestion (greyed, dim text: a placeholder or suggested prompt, not typed) / draft (text someone typed and has not sent) / unknown (a box the engine could not classify).",
+                "enum": [
+                  "empty",
+                  "suggestion",
+                  "draft",
+                  "unknown"
+                ],
+                "title": "Kind",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "kind"
+            ],
+            "title": "SessionScreenInput",
+            "type": "object"
+          },
           "SessionScreenResult": {
             "additionalProperties": false,
             "description": "The terminal's current visible screen, as rendered text.\n\nWhat a person looking at the terminal would see right now — not the\noutput log (`session.log_tail`). Terminal content is untrusted data.",
@@ -61965,6 +62079,18 @@
                   }
                 ],
                 "default": null
+              },
+              "input": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SessionScreenInput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "What the input box holds: {text, kind: empty|suggestion|draft|unknown}. A greyed suggestion is not a draft: typing replaces it. Only for Claude Code sessions; absent otherwise."
               }
             },
             "required": [

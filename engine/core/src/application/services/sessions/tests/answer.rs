@@ -16,6 +16,7 @@ fn a_person_answers_as_a_person_and_an_agent_does_not() {
                 reason: "typing".to_string(),
                 confirm: false,
                 wake_timeout_s: 120,
+                require_empty_input: false,
             },
         )
         .unwrap();

@@ -597,6 +597,7 @@ pub fn evaluate_watches<C: Clock + 'static, I: IdFactory + 'static>(
                     submit: true,
                     confirm: true,
                     wake_timeout_s: 30,
+                    require_empty_input: false,
                     reason: format!("{FIRE_REASON}: {}", watch.id),
                 },
             )

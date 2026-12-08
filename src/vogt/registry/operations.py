@@ -1178,8 +1178,11 @@ def build_operations() -> list[Operation[Any, Any]]:
                 "Read "
                 "session_screen first and never send a blind Enter: at a "
                 "menu it accepts whatever is highlighted (dismiss with esc). "
-                "While a permission prompt shows, only a person's input is "
-                "typed: an agent's is refused (403 person_required), "
+                "require_empty_input=true refuses (409) when the box already "
+                "holds a typed draft, so text is never appended to one; a "
+                "greyed suggestion passes. While a permission prompt shows, "
+                "only a person's input is typed: an agent's is refused "
+                "(403 person_required), "
                 "except an oversight session's on a permission prompt. "
                 "On a hibernated session it wakes first, and that wake is "
                 "never forced: a session handed to a successor, or whose work "
@@ -1587,8 +1590,10 @@ def build_operations() -> list[Operation[Any, Any]]:
                 "Read what a session's terminal shows right now: visible "
                 "lines, cursor, title, activity and readiness. `ready` true "
                 "means the program is waiting for input — wait for it before "
-                "typing. Takes either id: ses_… or the engine UUID. Needs an "
-                "engine with the screen route."
+                "typing. For Claude Code, `input` says what the input box "
+                "holds: {text, kind: empty|suggestion|draft} — a greyed "
+                "suggestion is not a draft. Takes either id: ses_… or the "
+                "engine UUID. Needs an engine with the screen route."
             ),
             scope="read",
             mutating=False,
