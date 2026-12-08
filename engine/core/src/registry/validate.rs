@@ -1556,9 +1556,13 @@ mod tests {
 
     /// `project.list` gained `mode` (WI-4317, parity_divergence.rs) and
     /// `session.list` gained `starters_only` (WI-4543); the Python corpus
-    /// predates both, so the defaulted field is not compared.
+    /// predates both, so the defaulted field is not compared. Likewise
+    /// `session.input`'s `require_empty_input` (WI-5311).
     fn without_recorded_divergence(op: &str, value: &serde_json::Value) -> serde_json::Value {
         let mut value = value.clone();
+        if op == "session.input" && value["require_empty_input"] == false {
+            value.as_object_mut().unwrap().remove("require_empty_input");
+        }
         if op == "project.list" && value["mode"] == "full" {
             value.as_object_mut().unwrap().remove("mode");
         }

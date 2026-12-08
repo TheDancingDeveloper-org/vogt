@@ -556,7 +556,7 @@ pub fn build_operations() -> Vec<Operation> {
         ),
         Operation::new(
             "session.input",
-            "Type into a session: text, then named keys (enter, esc, tab, arrows, ctrl-c, ctrl-d, backspace), then Enter. Enter is pressed by default; pass draft=true (or submit=false) to type without sending. Takes either id: ses_\u{2026} or the engine UUID. Read session_screen first and never send a blind Enter: at a menu it accepts whatever is highlighted (dismiss with esc). While a permission prompt shows, only a person's input is typed: an agent's is refused (403 person_required), except an oversight session's on a permission prompt. On a hibernated session it wakes first, and that wake is never forced: a session handed to a successor, or whose work item is already live in the same directory, is refused (409). Audited (byte count and keys, never the text).",
+            "Type into a session: text, then named keys (enter, esc, tab, arrows, ctrl-c, ctrl-d, backspace), then Enter. Enter is pressed by default; pass draft=true (or submit=false) to type without sending. Takes either id: ses_\u{2026} or the engine UUID. Read session_screen first and never send a blind Enter: at a menu it accepts whatever is highlighted (dismiss with esc). require_empty_input=true refuses (409) when the box already holds a typed draft, so text is never appended to one; a greyed suggestion passes. While a permission prompt shows, only a person's input is typed: an agent's is refused (403 person_required), except an oversight session's on a permission prompt. On a hibernated session it wakes first, and that wake is never forced: a session handed to a successor, or whose work item is already live in the same directory, is refused (409). Audited (byte count and keys, never the text).",
             Scope::WorkWrite,
             true,
             HttpRoute::new(HttpMethod::Post, "/sessions/input"),
@@ -740,7 +740,7 @@ pub fn build_operations() -> Vec<Operation> {
         ),
         Operation::new(
             "session.screen",
-            "Read what a session's terminal shows right now: visible lines, cursor, title, activity and readiness. `ready` true means the program is waiting for input \u{2014} wait for it before typing. Takes either id: ses_\u{2026} or the engine UUID. Needs an engine with the screen route.",
+            "Read what a session's terminal shows right now: visible lines, cursor, title, activity and readiness. `ready` true means the program is waiting for input \u{2014} wait for it before typing. For Claude Code, `input` says what the input box holds: {text, kind: empty|suggestion|draft} \u{2014} a greyed suggestion is not a draft. Takes either id: ses_\u{2026} or the engine UUID. Needs an engine with the screen route.",
             Scope::Read,
             false,
             HttpRoute::new(HttpMethod::Get, "/sessions/screen"),

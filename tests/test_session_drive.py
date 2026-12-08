@@ -48,7 +48,7 @@ from vogt.application.services import (
 )
 from vogt.application.services._brief import DRIVING_OTHER_SESSIONS
 from vogt.core.principal import Principal
-from vogt.errors import InvalidRequest, MissingReason, NotFound
+from vogt.errors import Conflict, InvalidRequest, MissingReason, NotFound
 
 WHY = "drive test"
 ROOT = "/srv/estate/vogt"
@@ -1202,3 +1202,76 @@ def test_an_overseer_still_drives_a_session_with_no_permission_prompt(
     with wired.declared.read() as view:
         rows = [r for r in view.list_audit(limit=50) if r.operation == "session.answer"]
     assert rows[0].actor_identity_ref == AGENTS[0]
+
+
+# WI-5311: the engine's read of the input box. The `input` payloads are what
+# the engine serves for its captured Claude Code 2.1.322 fixtures
+# (engine/server/tests/fixtures/input-box).
+INPUT_BOXES = {
+    "empty": {"text": "", "kind": "empty"},
+    "suggestion": {"text": 'Try "write a test for server.ts"', "kind": "suggestion"},
+    "draft": {"text": "draft text here", "kind": "draft"},
+}
+
+
+@pytest.mark.parametrize("kind", sorted(INPUT_BOXES))
+def test_screen_carries_the_input_box(
+    wired: AppContext, engine: Engine, kind: str
+) -> None:
+    engine.extra = {"input": INPUT_BOXES[kind]}
+    ses_id, _ = _started(wired)
+    screen = session_screen(wired, SessionScreenParams(id=ses_id))
+    assert screen.input is not None
+    assert screen.input.model_dump() == INPUT_BOXES[kind]
+
+
+def test_screen_without_an_input_box_omits_it(wired: AppContext) -> None:
+    ses_id, _ = _started(wired)
+    assert session_screen(wired, SessionScreenParams(id=ses_id)).input is None
+
+
+def test_require_empty_input_refuses_a_draft_and_types_nothing(
+    wired: AppContext, engine: Engine
+) -> None:
+    engine.extra = {"input": INPUT_BOXES["draft"]}
+    ses_id, _ = _started(wired)
+    with pytest.raises(Conflict, match="draft in its input box"):
+        session_input(
+            wired,
+            SessionInputParams(
+                id=ses_id, text="hi", require_empty_input=True, reason=WHY
+            ),
+        )
+    assert engine.inputs() == []
+
+
+@pytest.mark.parametrize("kind", ["empty", "suggestion"])
+def test_require_empty_input_passes_an_empty_box_or_a_suggestion(
+    wired: AppContext, engine: Engine, kind: str
+) -> None:
+    engine.extra = {"input": INPUT_BOXES[kind]}
+    ses_id, engine_id = _started(wired)
+    result = session_input(
+        wired,
+        SessionInputParams(
+            id=ses_id,
+            text="hi",
+            draft=True,
+            require_empty_input=True,
+            reason=WHY,
+        ),
+    )
+    assert engine.inputs() == [(engine_id, {"text": "hi", "submit": False})]
+    assert result.input is not None
+    assert result.input.kind == kind
+
+
+def test_a_draft_without_require_empty_input_is_appended_to(
+    wired: AppContext, engine: Engine
+) -> None:
+    engine.extra = {"input": INPUT_BOXES["draft"]}
+    ses_id, engine_id = _started(wired)
+    session_input(
+        wired, SessionInputParams(id=ses_id, text="hi", draft=True, reason=WHY)
+    )
+    assert engine.inputs() == [(engine_id, {"text": "hi", "submit": False})]
