@@ -42,6 +42,176 @@ pub struct Invocation {
     pub params: Value,
     pub json: bool,
     pub data_dir: Option<String>,
+    /// CLI-only handling of a freshly issued secret (`token issue`).
+    pub secret_output: Option<SecretOutput>,
+}
+
+/// Where `token issue` puts the secret it mints. These flags exist only on the
+/// CLI: HTTP and MCP callers get the secret in the result and never name a
+/// file on the server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecretOutput {
+    pub file: Option<String>,
+    pub force: bool,
+    pub print: bool,
+}
+
+/// The CLI-only properties added to an operation's parameter schema, so flag
+/// parsing, abbreviation and help treat them like any other flag. They are
+/// split off before the parameters reach the service.
+fn cli_only_properties(operation: &str) -> Vec<(&'static str, Value)> {
+    match operation {
+        "token.issue" => vec![
+            (
+                "secret_file",
+                serde_json::json!({
+                    "type": "string",
+                    "description": "Write the secret, and only the secret, to this file (mode 0600, created exclusively)."
+                }),
+            ),
+            (
+                "force",
+                serde_json::json!({
+                    "type": "boolean",
+                    "default": false,
+                    "description": "With --secret-file, overwrite the file if it already exists."
+                }),
+            ),
+            (
+                "print_secret",
+                serde_json::json!({
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Print the secret to stdout. Off by default so it stays out of scrollback and chat."
+                }),
+            ),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+fn cli_schema(operation: &str) -> Option<Value> {
+    let mut schema = registry::params_schema_for(operation).cloned()?;
+    let extra = cli_only_properties(operation);
+    if extra.is_empty() {
+        return Some(schema);
+    }
+    if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+        for (name, property) in extra {
+            properties.insert(name.to_string(), property);
+        }
+    }
+    Some(schema)
+}
+
+/// Take the CLI-only flags out of the parameters. `None` for any other
+/// operation.
+fn split_secret_output(operation: &str, params: &mut Value) -> Option<SecretOutput> {
+    if cli_only_properties(operation).is_empty() {
+        return None;
+    }
+    let map = params.as_object_mut()?;
+    let file = match map.remove("secret_file") {
+        Some(Value::String(path)) => Some(path),
+        _ => None,
+    };
+    let force = matches!(map.remove("force"), Some(Value::Bool(true)));
+    let print = matches!(map.remove("print_secret"), Some(Value::Bool(true)));
+    Some(SecretOutput { file, force, print })
+}
+
+/// The file a secret will be written to, created before the token is issued so
+/// that a refusal costs nothing: an issued secret that cannot be stored would
+/// be lost.
+struct SecretSink {
+    path: String,
+    file: std::fs::File,
+}
+
+fn prepare_secret_output(output: &SecretOutput) -> Result<Option<SecretSink>, String> {
+    let Some(path) = &output.file else {
+        if output.force {
+            return Err("--force only applies with --secret-file".to_string());
+        }
+        if !output.print {
+            return Err(
+                "the secret is shown once and is not printed by default: pass \
+                 --secret-file PATH to write it to a file, or --print-secret to print it"
+                    .to_string(),
+            );
+        }
+        return Ok(None);
+    };
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true);
+    if output.force {
+        options.create(true).truncate(true);
+    } else {
+        options.create_new(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path).map_err(|error| {
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            format!("{path} already exists; pass --force to overwrite it")
+        } else {
+            format!("cannot write secret file {path}: {error}")
+        }
+    })?;
+    #[cfg(unix)]
+    {
+        // An overwritten file keeps its old mode; tighten it before the secret
+        // goes in.
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(|error| format!("cannot restrict secret file {path}: {error}"))?;
+    }
+    Ok(Some(SecretSink {
+        path: path.clone(),
+        file,
+    }))
+}
+
+/// Write the secret where it was asked to go, and take it out of the result
+/// unless `--print-secret` was given.
+fn finish_secret_output(
+    mut result: Value,
+    output: &SecretOutput,
+    sink: Option<SecretSink>,
+) -> Result<Value, String> {
+    let Some(map) = result.as_object_mut() else {
+        return Ok(result);
+    };
+    if let Some(mut sink) = sink {
+        let secret = map.get("secret").and_then(Value::as_str).unwrap_or("");
+        let written = sink
+            .file
+            .write_all(secret.as_bytes())
+            .and_then(|()| sink.file.flush());
+        if let Err(error) = written {
+            return Err(format!(
+                "the token was issued but its secret could not be written to {}: {error}; \
+                 revoke it and issue another",
+                sink.path
+            ));
+        }
+        map.insert("secret_file".to_string(), Value::String(sink.path));
+    }
+    let warning = if output.print {
+        "This is the only time the secret is shown. Store it in a file and point \
+         VOGT_TOKEN_FILE at it — never in argv or a URL."
+    } else {
+        "The secret is not shown again. It was written to the file named in \
+         secret_file; point VOGT_TOKEN_FILE at it — never put it in argv or a URL."
+    };
+    map.insert("warning".to_string(), Value::String(warning.to_string()));
+    if !output.print {
+        map.remove("secret");
+    }
+    Ok(result)
 }
 
 /// Execute one invocation.
@@ -82,8 +252,34 @@ pub fn run(
                     };
                 }
             };
+            let mut secret_sink = None;
+            if let Some(output) = &invocation.secret_output {
+                match prepare_secret_output(output) {
+                    Ok(sink) => secret_sink = sink,
+                    Err(message) => {
+                        return CliResult {
+                            exit_code: EXIT_ERROR,
+                            stdout: String::new(),
+                            stderr: format!("error: {message}\n"),
+                        };
+                    }
+                }
+            }
             match dispatch(operation, params) {
                 Ok(result) => {
+                    let result = match &invocation.secret_output {
+                        Some(output) => match finish_secret_output(result, output, secret_sink) {
+                            Ok(result) => result,
+                            Err(message) => {
+                                return CliResult {
+                                    exit_code: EXIT_ERROR,
+                                    stdout: String::new(),
+                                    stderr: format!("error: {message}\n"),
+                                };
+                            }
+                        },
+                        None => result,
+                    };
                     let rendered = if invocation.json {
                         to_json(&result)
                     } else {
@@ -95,11 +291,18 @@ pub fn run(
                         stderr: String::new(),
                     }
                 }
-                Err(error) => CliResult {
-                    exit_code: EXIT_ERROR,
-                    stdout: String::new(),
-                    stderr: format!("error: {}: {error}\n", error.code()),
-                },
+                Err(error) => {
+                    // The token was never issued, so the file made for it is
+                    // an empty leftover.
+                    if let Some(sink) = secret_sink {
+                        let _ = std::fs::remove_file(&sink.path);
+                    }
+                    CliResult {
+                        exit_code: EXIT_ERROR,
+                        stdout: String::new(),
+                        stderr: format!("error: {}: {error}\n", error.code()),
+                    }
+                }
             }
         }
     }
@@ -290,16 +493,20 @@ fn parse(argv: &[String], registry: &OperationRegistry, version: &str) -> ParseO
         return ParseOutcome::Result(ok_out(format_operation(operation)));
     }
 
-    let schema = registry::params_schema_for(operation.name).cloned().unwrap_or_else(|| {
-        serde_json::json!({"type": "object", "properties": {}, "additionalProperties": false})
-    });
+    let schema = cli_schema(operation.name).unwrap_or_else(
+        || serde_json::json!({"type": "object", "properties": {}, "additionalProperties": false}),
+    );
     match collect_params(flags, &schema) {
-        Ok(params) => ParseOutcome::Ready(Invocation {
-            operation: operation.name,
-            params,
-            json,
-            data_dir,
-        }),
+        Ok(mut params) => {
+            let secret_output = split_secret_output(operation.name, &mut params);
+            ParseOutcome::Ready(Invocation {
+                operation: operation.name,
+                params,
+                json,
+                data_dir,
+                secret_output,
+            })
+        }
         Err(message) if message.starts_with("root: ") => {
             let detail = message.trim_start_matches("root: ");
             if let Some(arguments) = detail.strip_prefix("unrecognized arguments: ") {
@@ -1214,7 +1421,8 @@ fn group_rows(registry: &OperationRegistry, path: &[String]) -> Vec<(String, Str
 
 fn format_operation(operation: &Operation) -> String {
     let path = operation.cli.path.join(" ");
-    let schema = registry::params_schema_for(operation.name);
+    let schema = cli_schema(operation.name);
+    let schema = schema.as_ref();
     let mut out = String::new();
     // argparse's usage for a subcommand: the program is `vogt <path>`, `[-h]`
     // leads the optionals, and the positionals (there are none here) would
