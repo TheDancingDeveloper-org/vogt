@@ -462,6 +462,7 @@ async fn boot_real_core() -> RealCore {
                 actor,
                 "--scopes",
                 "read,work.write",
+                "--print-secret",
                 "--reason",
                 "front door test",
             ],
