@@ -115,6 +115,7 @@ fn user_create_then_token_issue_returns_a_secret_shown_once() {
             "claude-code",
             "--scopes",
             "read,work.write",
+            "--print-secret",
             "--reason",
             "admin test",
         ],
@@ -159,6 +160,7 @@ fn token_issue_refuses_an_unknown_scope_and_an_unknown_actor() {
             "x",
             "--scopes",
             "read,bogus",
+            "--print-secret",
             "--reason",
             "admin test",
         ],
@@ -179,6 +181,7 @@ fn token_issue_refuses_an_unknown_scope_and_an_unknown_actor() {
             "human:nobody",
             "--name",
             "x",
+            "--print-secret",
             "--reason",
             "admin test",
         ],
@@ -188,6 +191,143 @@ fn token_issue_refuses_an_unknown_scope_and_an_unknown_actor() {
         text(&no_actor.stderr).contains("not_found"),
         "{}",
         text(&no_actor.stderr)
+    );
+}
+
+/// An instance with the user `ada`, for the `--secret-file` tests.
+fn with_ada(name: &str) -> (PathBuf, PathBuf) {
+    let (root, data) = fresh(name);
+    let password = password_file(&root);
+    let created = run(
+        &data,
+        &[
+            "user",
+            "create",
+            "--username",
+            "ada",
+            "--password-file",
+            password.to_str().unwrap(),
+            "--reason",
+            "admin test",
+        ],
+    );
+    assert_eq!(created.status.code(), Some(0), "{}", text(&created.stderr));
+    (root, data)
+}
+
+fn issue_with(data: &Path, extra: &[&str]) -> Output {
+    let mut args = vec![
+        "token",
+        "issue",
+        "--actor",
+        "human:ada",
+        "--name",
+        "t",
+        "--reason",
+        "admin test",
+    ];
+    args.extend_from_slice(extra);
+    run(data, &args)
+}
+
+#[test]
+fn secret_file_holds_only_the_secret_at_mode_0600_and_stdout_never_shows_it() {
+    let (root, data) = with_ada("secret-file");
+    let path = root.join("token.secret");
+    let output = issue_with(&data, &["--secret-file", path.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let secret = std::fs::read_to_string(&path).unwrap();
+    assert!(secret.len() > 20, "{secret}");
+    assert!(
+        !secret.contains('\n') && !secret.contains("secret"),
+        "{secret}"
+    );
+    let stdout = text(&output.stdout);
+    assert!(!stdout.contains(&secret), "{stdout}");
+    let body = json_of(&output);
+    assert!(body.get("secret").is_none(), "{body}");
+    assert_eq!(body["token"]["name"], "t");
+    assert_eq!(body["secret_file"], path.to_str().unwrap());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+}
+
+#[test]
+fn secret_file_refuses_to_overwrite_without_force_and_issues_nothing() {
+    let (root, data) = with_ada("secret-file-refuse");
+    let path = root.join("token.secret");
+    std::fs::write(&path, "keep me").unwrap();
+    let output = issue_with(&data, &["--secret-file", path.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stderr).contains("--force"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "keep me");
+    let listed = run(&data, &["token", "list"]);
+    assert!(
+        !text(&listed.stdout).contains("\"name\": \"t\""),
+        "{}",
+        text(&listed.stdout)
+    );
+}
+
+#[test]
+fn force_overwrites_an_existing_secret_file_and_tightens_its_mode() {
+    let (root, data) = with_ada("secret-file-force");
+    let path = root.join("token.secret");
+    std::fs::write(
+        &path,
+        "old contents that are longer than any secret could be, really",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    let output = issue_with(&data, &["--secret-file", path.to_str().unwrap(), "--force"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let secret = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        secret.len() > 20 && !secret.contains("old contents"),
+        "{secret}"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+}
+
+#[test]
+fn print_secret_brings_back_the_old_output() {
+    let (_root, data) = with_ada("print-secret");
+    let output = issue_with(&data, &["--print-secret"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let body = json_of(&output);
+    assert!(
+        body["secret"].as_str().is_some_and(|s| s.len() > 20),
+        "{body}"
+    );
+}
+
+#[test]
+fn without_a_destination_the_secret_is_refused_not_lost() {
+    let (_root, data) = with_ada("no-destination");
+    let output = issue_with(&data, &[]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stdout).is_empty(), "{}", text(&output.stdout));
+    assert!(
+        text(&output.stderr).contains("--secret-file"),
+        "{}",
+        text(&output.stderr)
     );
 }
 
