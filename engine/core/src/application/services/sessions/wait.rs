@@ -12,6 +12,9 @@ where
     let engine = engine_of(ctx)?;
     let engine_id = resolve_target(ctx, &params.id)?.engine_session_id;
     let until = params.until.replace('_', "-");
+    if until == "reply" {
+        return wait_for_reply(ctx, params, &engine_id);
+    }
     let found = match engine.wait_session(
         &engine_id,
         &until,
@@ -90,6 +93,60 @@ where
             Vec::new()
         } else {
             tail_of(&shown)
+        },
+    })
+}
+
+/// `until=reply` (WI-5314 item B): hold on the engine's wait-any route for
+/// a `reply` change on this one session, rather than a route of its own. The
+/// cursor is `now`, so a reply posted before the call does not end the wait.
+/// The change is only a hint: the message row commits before its event is
+/// published, so the caller reads it with `session.messages(since=…)`.
+fn wait_for_reply<C, I>(
+    ctx: &AppContext<C, I>,
+    params: &WaitParams,
+    engine_id: &str,
+) -> Result<SessionWaitResult, VogtError>
+where
+    C: Clock + 'static,
+    I: IdFactory + 'static,
+{
+    let engine = engine_of(ctx)?;
+    let started = std::time::Instant::now();
+    let waited = engine
+        .wait_any(
+            Some(&[engine_id.to_string()]),
+            Some(&["reply".to_string()]),
+            Some("now"),
+            params.timeout_s.clamp(1, 600) as u64,
+        )?
+        .ok_or_else(|| {
+            VogtError::EngineUnavailable(
+                "the session engine does not support wait-any yet (it has no GET \
+                 /api/sessions/wait-any route); upgrade the engine, or poll \
+                 session.messages"
+                    .to_string(),
+            )
+        })?;
+    let matched = waited.change.as_ref().is_some_and(|c| c.kind == "reply");
+    let shown = engine
+        .session_screen(engine_id, 0)?
+        .map(|screen| screen_result(&params.id, engine_id, &screen));
+    Ok(SessionWaitResult {
+        id: params.id.clone(),
+        engine_session_id: engine_id.to_string(),
+        outcome: if matched { "reply" } else { "timeout" }.to_string(),
+        matched,
+        waited_ms: i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX),
+        screen: if params.screen { shown.clone() } else { None },
+        digest: if params.screen {
+            None
+        } else {
+            wait_digest(ctx, &params.id, engine_id)
+        },
+        screen_tail: match (&shown, params.screen) {
+            (Some(shown), false) => tail_of(shown),
+            _ => Vec::new(),
         },
     })
 }
