@@ -1464,8 +1464,18 @@ fn format_operation(operation: &Operation) -> String {
     for (flag, help) in &rows {
         out.push_str(&option_row(flag, help, help_column, indent));
     }
+    if operation.name == "token.issue" {
+        out.push('\n');
+        for line in wrap_text(TOKEN_ISSUE_RULE, width) {
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
     out
 }
+
+/// The rule `token issue --help` ends with.
+const TOKEN_ISSUE_RULE: &str = "Mint one token per client, bound to its own actor, and never hand out the engine's own or the bootstrap token. Use --secret-file PATH to keep the secret out of scrollback.";
 
 /// `usage: <prog> <options> <positionals>`, wrapped like argparse. Optionals and
 /// positionals are separate groups, so a positional starts its own line once the
@@ -1974,6 +1984,26 @@ mod tests {
         );
         assert_eq!(result.exit_code, EXIT_OK, "{}", result.stderr);
         assert!(result.stdout.contains("--ref"), "{}", result.stdout);
+    }
+
+    #[test]
+    fn token_issue_help_states_the_one_token_per_client_rule() {
+        let registry = default_registry();
+        let result = at_eighty(
+            &argv(&["token", "issue", "--help"]),
+            &registry,
+            "test",
+            &mut no_dispatch,
+        );
+        assert_eq!(result.exit_code, EXIT_OK, "{}", result.stderr);
+        let flat = result
+            .stdout
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(flat.contains("Mint one token per client"), "{flat}");
+        assert!(flat.contains("never hand out the engine's own"), "{flat}");
+        assert!(flat.contains("--secret-file PATH"), "{flat}");
     }
 
     #[test]
