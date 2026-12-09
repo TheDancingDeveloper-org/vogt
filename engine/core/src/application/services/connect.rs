@@ -102,6 +102,8 @@ fn http_config(mcp_url: Option<&str>, format: &str) -> String {
             String::new(),
             "Nothing needs installing. Issue a token with `vogt token issue`, and send it as a header \u{2014} never in the URL, which ends up in logs, proxies and history.".to_string(),
             String::new(),
+            "Held calls (`session_wait`, `session_wait_any`) keep one request open for up to 600 s. Send `Accept: application/json, text/event-stream` and the endpoint answers as SSE with a keep-alive comment every 15 s, so a 60-120 s read timeout never fires. Without that header there is no keep-alive: keep the client read timeout above `timeout_s`.".to_string(),
+            String::new(),
             "```console".to_string(),
             format!("$ claude mcp add --transport http vogt \"{target}\" \\"),
             "    --header \"Authorization: Bearer $VOGT_TOKEN\"".to_string(),
