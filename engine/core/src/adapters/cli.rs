@@ -123,9 +123,36 @@ fn split_secret_output(operation: &str, params: &mut Value) -> Option<SecretOutp
 /// The file a secret will be written to, created before the token is issued so
 /// that a refusal costs nothing: an issued secret that cannot be stored would
 /// be lost.
+///
+/// Without `--force` the file is PATH itself, created exclusively. With
+/// `--force` it is a fresh temp file beside PATH, renamed over PATH only once
+/// the secret is in it, so a failed issue leaves PATH untouched.
 struct SecretSink {
     path: String,
     file: std::fs::File,
+    temp: Option<std::path::PathBuf>,
+}
+
+impl SecretSink {
+    /// The token was not stored: drop whatever this sink created.
+    fn discard(self) {
+        let created = self
+            .temp
+            .unwrap_or_else(|| std::path::PathBuf::from(&self.path));
+        drop(self.file);
+        let _ = std::fs::remove_file(created);
+    }
+}
+
+fn secret_open_options() -> std::fs::OpenOptions {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    options
 }
 
 fn prepare_secret_output(output: &SecretOutput) -> Result<Option<SecretSink>, String> {
@@ -142,37 +169,67 @@ fn prepare_secret_output(output: &SecretOutput) -> Result<Option<SecretSink>, St
         }
         return Ok(None);
     };
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true);
-    if output.force {
-        options.create(true).truncate(true);
-    } else {
-        options.create_new(true);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let file = options.open(path).map_err(|error| {
-        if error.kind() == io::ErrorKind::AlreadyExists {
-            format!("{path} already exists; pass --force to overwrite it")
-        } else {
-            format!("cannot write secret file {path}: {error}")
+    // Never follow a symlink at PATH: the secret would land wherever it points.
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(format!(
+                "{path} is a symbolic link; refusing to write a secret through it"
+            ));
         }
-    })?;
-    #[cfg(unix)]
-    {
-        // An overwritten file keeps its old mode; tighten it before the secret
-        // goes in.
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))
-            .map_err(|error| format!("cannot restrict secret file {path}: {error}"))?;
     }
-    Ok(Some(SecretSink {
-        path: path.clone(),
-        file,
-    }))
+    if !output.force {
+        let file = secret_open_options().open(path).map_err(|error| {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                format!("{path} already exists; pass --force to overwrite it")
+            } else {
+                format!("cannot write secret file {path}: {error}")
+            }
+        })?;
+        return Ok(Some(SecretSink {
+            path: path.clone(),
+            file,
+            temp: None,
+        }));
+    }
+    let target = std::path::Path::new(path);
+    let dir = match target.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+        _ => std::path::PathBuf::from("."),
+    };
+    let base = target
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "secret".to_string());
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut last_error = None;
+    for attempt in 0..16u32 {
+        let temp = dir.join(format!(
+            ".{base}.vogt-tmp-{}-{stamp}-{attempt}",
+            std::process::id()
+        ));
+        match secret_open_options().open(&temp) {
+            Ok(file) => {
+                return Ok(Some(SecretSink {
+                    path: path.clone(),
+                    file,
+                    temp: Some(temp),
+                }));
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                last_error = Some(error);
+            }
+            Err(error) => {
+                return Err(format!("cannot write secret file {path}: {error}"));
+            }
+        }
+    }
+    Err(format!(
+        "cannot write secret file {path}: {}",
+        last_error.map_or_else(|| "no temp name".to_string(), |e| e.to_string())
+    ))
 }
 
 /// Write the secret where it was asked to go, and take it out of the result
@@ -187,15 +244,22 @@ fn finish_secret_output(
     };
     if let Some(mut sink) = sink {
         let secret = map.get("secret").and_then(Value::as_str).unwrap_or("");
-        let written = sink
+        let mut written = sink
             .file
             .write_all(secret.as_bytes())
-            .and_then(|()| sink.file.flush());
+            .and_then(|()| sink.file.sync_all());
+        if written.is_ok() {
+            if let Some(temp) = &sink.temp {
+                written = std::fs::rename(temp, &sink.path);
+            }
+        }
         if let Err(error) = written {
+            let path = sink.path.clone();
+            sink.discard();
             return Err(format!(
                 "the token was issued but its secret could not be written to {}: {error}; \
                  revoke it and issue another",
-                sink.path
+                path
             ));
         }
         map.insert("secret_file".to_string(), Value::String(sink.path));
@@ -292,10 +356,10 @@ pub fn run(
                     }
                 }
                 Err(error) => {
-                    // The token was never issued, so the file made for it is
-                    // an empty leftover.
+                    // The token was never issued: remove the file (or temp
+                    // file) made for it; PATH under --force is untouched.
                     if let Some(sink) = secret_sink {
-                        let _ = std::fs::remove_file(&sink.path);
+                        sink.discard();
                     }
                     CliResult {
                         exit_code: EXIT_ERROR,
