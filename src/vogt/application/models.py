@@ -6459,7 +6459,7 @@ class SessionScreenResult(Result):
     )
 
 
-SessionWaitUntil = Literal["ready", "exited", "any_change"]
+SessionWaitUntil = Literal["ready", "exited", "any_change", "reply"]
 
 
 class SessionWaitParams(Params):
@@ -6471,7 +6471,9 @@ class SessionWaitParams(Params):
             "a person (a permission dialog, a blocked report) or has exited, "
             "which also end the wait; `exited`: until the process ends; "
             "`any_change`: until its activity, blocked state or liveness "
-            "changes at all."
+            "changes at all. `reply`: until the session posts a "
+            "session.reply (outcome `reply`); then read it with "
+            "session.messages."
         ),
     )
     timeout_s: int = Field(
@@ -6496,8 +6498,8 @@ class SessionWaitResult(Result):
     engine_session_id: str
     outcome: str = Field(
         description=(
-            "ready / awaiting-approval / blocked / exited / changed / timeout "
-            "/ hibernated (the session is hibernated: nothing will happen "
+            "ready / awaiting-approval / blocked / exited / changed / reply / "
+            "timeout / hibernated (the session is hibernated: nothing will happen "
             "until it is woken, so the wait returns at once with its kept "
             "screen; session.wake or session.input wakes it)."
         )
