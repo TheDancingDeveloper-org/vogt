@@ -1666,7 +1666,9 @@ def build_operations() -> list[Operation[Any, Any]]:
                 "person (awaiting-approval, blocked) or exits — or, with "
                 "until=exited / any_change, until it exits or changes at all. "
                 "Returns why (`outcome`, `matched`) and the screen then. "
-                "Takes either id."
+                "Takes either id. Holds one MCP request open for up to "
+                "600 s; the endpoint sends SSE keep-alives every 15 s to "
+                "clients that accept text/event-stream."
             ),
             scope="read",
             mutating=False,
@@ -1743,7 +1745,9 @@ def build_operations() -> list[Operation[Any, Any]]:
                 "twice. `cursor=now` skips events already published and waits "
                 "only for one that lands after the call starts; a timeout then "
                 "returns that head as `next_cursor`. `ids` empty waits on "
-                "every session."
+                "every session. Holds one MCP request open for up to 600 s; "
+                "the endpoint sends SSE keep-alives every 15 s to clients "
+                "that accept text/event-stream."
             ),
             scope="read",
             mutating=False,
