@@ -2467,6 +2467,36 @@ def test_the_branch_rules_follow_the_role_and_the_work_item() -> None:
     assert _enforced_policy(AgentPolicy(), work_item="WI-1298") is None
 
 
+def test_the_brief_warns_when_graft_rules_have_no_source() -> None:
+    """WI-5329: a graft-landing project with no `source` gets no token; say so."""
+    from types import SimpleNamespace
+
+    from vogt.application.services._brief import _landing_section
+    from vogt.core.entities import LandingPolicy
+
+    def section(rules: list[str], source: dict | None) -> str:
+        landing = LandingPolicy(
+            base_branch="main",
+            worker_lands_by="push_branch",
+            merge_by="oversight",
+            merge_mode="rebase",
+            source=source,
+        )
+        project = SimpleNamespace(
+            agent_policy=AgentPolicy(landing=landing, rules=rules)
+        )
+        return "\n".join(_landing_section(project, None))  # type: ignore[arg-type]
+
+    assert "No graft token" in section(["Land with `g land` through graft."], None)
+    assert "No graft token" not in section(["Push a branch."], None)
+    graft = {
+        "location": {"kind": "graft", "endpoint": "http://g", "repo": "r"},
+        "ref": "rust-2",
+        "landing": "line",
+    }
+    assert "No graft token" not in section(["Land through graft."], graft)
+
+
 def test_a_project_without_a_landing_block_renders_no_landing_rule(
     wired: AppContext, engine: StandInEngine
 ) -> None:
