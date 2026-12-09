@@ -37,9 +37,26 @@ pub struct McpState<C, I> {
     config: crate::config::VogtConfig,
     pub no_auth: bool,
     pub writes_enabled: bool,
+    /// How often a held tool call sends an SSE comment (see [`KEEPALIVE`]).
+    keepalive: std::time::Duration,
 }
 
+/// How often a held `tools/call` writes an SSE comment line, so a client's
+/// idle read timeout (60-120 s is common) never fires while `session_wait`
+/// or `session_wait_any` holds the request for up to [`MAX_HOLD_SECS`].
+pub const KEEPALIVE: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// The longest a tool call can hold one `/mcp` request open: the `timeout_s`
+/// cap of `session_wait` and `session_wait_any`.
+pub const MAX_HOLD_SECS: u64 = 600;
+
 impl<C: Clock, I: IdFactory> McpState<C, I> {
+    /// Replace the keep-alive interval (tests use a short one).
+    pub fn with_keepalive(mut self, interval: std::time::Duration) -> Self {
+        self.keepalive = interval;
+        self
+    }
+
     pub fn new(
         data_dir: &std::path::Path,
         no_auth: bool,
@@ -57,6 +74,7 @@ impl<C: Clock, I: IdFactory> McpState<C, I> {
             config: super::app::loaded_config(data_dir),
             no_auth,
             writes_enabled,
+            keepalive: KEEPALIVE,
         }
     }
 
@@ -73,6 +91,7 @@ impl<C: Clock, I: IdFactory> McpState<C, I> {
             config: super::app::loaded_config(data_dir),
             no_auth,
             writes_enabled,
+            keepalive: KEEPALIVE,
         }
     }
 }
@@ -182,6 +201,13 @@ async fn handle<C: Clock + Clone + Send + 'static, I: IdFactory + Send + 'static
     request: Request<Body>,
 ) -> Response {
     let presented = bearer(request.headers().get("authorization"));
+    let wants_sse = request
+        .headers()
+        .get_all("accept")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .any(|value| value.contains("text/event-stream"));
+    let keepalive = state.keepalive;
     let worker_profile = is_worker_profile(request.uri().query());
     // The same cap `/api` applies, and it is applied before anything else reads
     // the body: an unauthenticated caller must not be able to stream an
@@ -217,12 +243,70 @@ async fn handle<C: Clock + Clone + Send + 'static, I: IdFactory + Send + 'static
     // writing it here is what the line reads when the handler returns. A
     // refusal above never gets here, and stays unattributed.
     crate::observability::set_request_actor(Some(admitted.principal.identity_ref.clone()));
-    let outcome =
-        tokio::task::spawn_blocking(move || dispatch(admitted, build, worker_profile)).await;
+    let holds = wants_sse && holds_request(&admitted.message);
+    let task = tokio::task::spawn_blocking(move || dispatch(admitted, build, worker_profile));
+    if holds {
+        return sse_keepalive(task, keepalive);
+    }
+    let outcome = task.await;
     match outcome {
         Ok(response) => response,
         Err(_) => plain_internal(),
     }
+}
+
+/// Whether this message is a `tools/call` that asks the core to hold for a
+/// while (`timeout_s`, `wait_s`, `wake_timeout_s`: session_wait,
+/// session_wait_any, chat sends). Those answer as an SSE stream, with
+/// keep-alive comments until the result is ready.
+fn holds_request(message: &Map<String, Value>) -> bool {
+    message.get("method").and_then(Value::as_str) == Some("tools/call")
+        && message
+            .get("params")
+            .and_then(|params| params.get("arguments"))
+            .is_some_and(|arguments| {
+                ["timeout_s", "wait_s", "wake_timeout_s"]
+                    .iter()
+                    .any(|key| arguments.get(*key).and_then(Value::as_u64).unwrap_or(0) > 0)
+            })
+}
+
+/// Answer 200 `text/event-stream` now, write `: keep-alive` every `interval`
+/// while the call runs, then the JSON-RPC reply as one `message` event.
+/// The streamable-HTTP transport allows a POST to answer with SSE.
+fn sse_keepalive(
+    task: tokio::task::JoinHandle<Response>,
+    interval: std::time::Duration,
+) -> Response {
+    use futures_util::StreamExt;
+    let stream = futures_util::stream::unfold(Some(task), move |state| async move {
+        let mut task = state?;
+        let chunk = tokio::select! {
+            outcome = &mut task => {
+                let reply = match outcome {
+                    Ok(response) => response,
+                    Err(_) => plain_internal(),
+                };
+                let bytes = axum::body::to_bytes(reply.into_body(), usize::MAX)
+                    .await
+                    .unwrap_or_default();
+                let data = String::from_utf8_lossy(&bytes).into_owned();
+                let event = format!("event: message\ndata: {}\n\n", data.replace('\n', " "));
+                let item: Result<axum::body::Bytes, std::convert::Infallible> =
+                    Ok(axum::body::Bytes::from(event));
+                return Some((item, None));
+            }
+            _ = tokio::time::sleep(interval) => axum::body::Bytes::from_static(b": keep-alive\n\n"),
+        };
+        let item: Result<axum::body::Bytes, std::convert::Infallible> = Ok(chunk);
+        Some((item, Some(task)))
+    });
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "text/event-stream")
+        .header("cache-control", "no-cache")
+        .body(Body::from_stream(stream.boxed()))
+        .expect("a fixed response builds")
 }
 
 /// Whether the caller asked for the worker tool profile (`?profile=worker`,
@@ -944,6 +1028,90 @@ mod tests {
             denials.iter().any(|d| d.transport == "mcp-http"),
             "{denials:?}"
         );
+    }
+
+    /// WI-5312: a call held longer than a client's idle read timeout still
+    /// completes, because the stream writes a comment every interval. The
+    /// "client" here fails if it sees a gap longer than its read timeout.
+    #[test]
+    fn a_held_call_streams_keepalives_so_an_idle_read_timeout_never_fires() {
+        use futures_util::StreamExt;
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let task = tokio::task::spawn_blocking(|| {
+                std::thread::sleep(std::time::Duration::from_millis(600));
+                json_response(
+                    StatusCode::OK,
+                    serde_json::json!({"jsonrpc": "2.0", "id": 1, "result": {"ok": true}}),
+                )
+            });
+            let response = sse_keepalive(task, std::time::Duration::from_millis(50));
+            assert_eq!(response.headers()["content-type"], "text/event-stream");
+            let read_timeout = std::time::Duration::from_millis(200);
+            let mut body = response.into_body().into_data_stream();
+            let mut keepalives = 0;
+            let mut message = None;
+            loop {
+                let next = tokio::time::timeout(read_timeout, body.next())
+                    .await
+                    .expect("idle read timeout fired");
+                let Some(chunk) = next else { break };
+                let text = String::from_utf8(chunk.unwrap().to_vec()).unwrap();
+                if text.starts_with(": keep-alive") {
+                    keepalives += 1;
+                } else {
+                    message = Some(text);
+                }
+            }
+            assert!(keepalives >= 3, "{keepalives}");
+            let message = message.expect("the reply arrives");
+            assert!(message.starts_with("event: message\ndata: {"), "{message}");
+            assert!(message.contains("\"ok\":true"), "{message}");
+        });
+    }
+
+    #[test]
+    fn only_a_tool_call_with_a_wait_is_held() {
+        let held = |text: &str| {
+            let value: Value = serde_json::from_str(text).unwrap();
+            holds_request(value.as_object().unwrap())
+        };
+        assert!(held(
+            r#"{"method":"tools/call","params":{"name":"session_wait","arguments":{"id":"s","timeout_s":590}}}"#
+        ));
+        assert!(!held(
+            r#"{"method":"tools/call","params":{"name":"session_wait","arguments":{"id":"s","timeout_s":0}}}"#
+        ));
+        assert!(!held(
+            r#"{"method":"tools/call","params":{"name":"status","arguments":{}}}"#
+        ));
+        assert!(!held(r#"{"method":"tools/list"}"#));
+    }
+
+    /// A held call over real HTTP with `Accept: text/event-stream` answers as
+    /// SSE; without that header it keeps the plain JSON reply.
+    #[test]
+    fn a_held_call_answers_as_sse_only_when_the_client_accepts_it() {
+        use std::io::{Read, Write};
+        let served = serve(true);
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","arguments":{"timeout_s":1}}}"#;
+        let raw = |accept: &str| {
+            let mut stream = std::net::TcpStream::connect(served.addr).unwrap();
+            write!(
+                stream,
+                "POST {MCP_PATH} HTTP/1.1\r\nHost: localhost\r\n{accept}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            let mut buf = String::new();
+            stream.read_to_string(&mut buf).unwrap();
+            buf.to_ascii_lowercase()
+        };
+        let sse = raw("Accept: application/json, text/event-stream\r\n");
+        assert!(sse.contains("content-type: text/event-stream"), "{sse}");
+        assert!(sse.contains("data: {"), "{sse}");
+        let json = raw("");
+        assert!(json.contains("content-type: application/json"), "{json}");
     }
 
     #[test]
