@@ -106,6 +106,14 @@ def _http_config(mcp_url: str | None, fmt: str, versions: list[str]) -> str:
                 "`vogt token issue`, and send it as a header — never in the "
                 "URL, which ends up in logs, proxies and history.",
                 "",
+                "Held calls (`session_wait`, `session_wait_any`) keep one "
+                "request open for up to 600 s. Send `Accept: "
+                "application/json, text/event-stream` and the endpoint "
+                "answers as SSE with a keep-alive comment every 15 s, so a "
+                "60-120 s read timeout never fires. Without that header "
+                "there is no keep-alive: keep the client read timeout "
+                "above `timeout_s`.",
+                "",
                 "```console",
                 f'$ claude mcp add --transport http vogt "{target}" \\',
                 '    --header "Authorization: Bearer $VOGT_TOKEN"',
