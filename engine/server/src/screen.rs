@@ -947,6 +947,11 @@ pub fn redact_screen(screen: &mut SessionScreen) {
         approval.question = crate::redaction::redact(&approval.question);
         approval.command_excerpt = crate::redaction::redact(&approval.command_excerpt);
     }
+    // The input box is typed text too: a token pasted into it is served by
+    // session_screen, session_wait and the session_input result (WI-5311).
+    if let Some(input) = screen.input.as_mut() {
+        input.text = crate::redaction::redact(&input.text);
+    }
 }
 
 /// Escape codes that reproduce `screen`'s visible screen, the scrollback it
@@ -1078,6 +1083,36 @@ mod tests {
         assert!(!served.contains("BEGIN OPENSSH PRIVATE KEY"), "{served}");
         assert!(!served.contains("abcd1234"), "{served}");
         assert!(served.contains("[redacted]"), "{served}");
+    }
+
+    #[test]
+    fn a_served_screen_masks_a_token_in_the_input_box() {
+        let token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+        let mut screen = SessionScreen {
+            id: uuid::Uuid::nil(),
+            cols: 80,
+            rows: 1,
+            lines: vec![],
+            cursor: ScreenCursor { row: 0, col: 0 },
+            title: None,
+            activity: ActivityState::Idle,
+            alive: true,
+            ready: true,
+            scrollback: vec![],
+            turn_started_at: None,
+            last_output_at: None,
+            approval: None,
+            blocked: None,
+            input: Some(ScreenInput {
+                text: format!("export GH_TOKEN={token}"),
+                kind: InputKind::Draft,
+            }),
+        };
+        redact_screen(&mut screen);
+        let served = screen.input.unwrap();
+        assert!(!served.text.contains(token), "{}", served.text);
+        assert!(served.text.contains("[redacted]"), "{}", served.text);
+        assert_eq!(served.kind, InputKind::Draft);
     }
 
     #[test]
