@@ -698,6 +698,18 @@ grep -q 'could not fetch AGY_TOKEN_WORKSPACE; agy will show its login screen: .*
 agytok "$tmp/agyrc" "$TOK1" AGY_TOKEN_WORKSPACE
 rc=0; run_case "$tmp/agyrc" VOGT_CLI=agy BUNDLE_JSON='{}' AGENT_EXIT=5 >/dev/null 2>&1 || rc=$?
 [[ $rc == 5 ]] || fail "agy agent exit status lost: $rc"
+# WI-5329: a Claude pod gets the workspace's shared skills in its own config
+# directory, and a skill the bundle seeded is not replaced.
+mkdir -p "$tmp/cskills/ws/.claude/skills/graft" "$tmp/cskills/ws/.claude/skills/seeded" "$tmp/cskills/claude/skills/seeded"
+echo workspace >"$tmp/cskills/ws/.claude/skills/graft/SKILL.md"
+echo workspace >"$tmp/cskills/ws/.claude/skills/seeded/SKILL.md"
+echo bundle >"$tmp/cskills/claude/skills/seeded/SKILL.md"
+out=$(run_case "$tmp/cskills" VOGT_CLI=claude VOGT_WORKSPACE_ROOT="$tmp/cskills/ws" 2>&1) || fail "claude skills path: $out"
+[[ $(<"$tmp/cskills/claude/skills/graft/SKILL.md") == workspace ]] || fail "workspace skill not copied for claude"
+[[ $(<"$tmp/cskills/claude/skills/seeded/SKILL.md") == bundle ]] || fail "bundle-seeded claude skill overwritten"
+mkdir -p "$tmp/cskillsx/ws/.claude/skills/graft"
+run_case "$tmp/cskillsx" VOGT_CLI=codex VOGT_WORKSPACE_ROOT="$tmp/cskillsx/ws" >/dev/null 2>&1 || fail "codex skills path"
+[ ! -e "$tmp/cskillsx/claude/skills" ] || fail "claude skills copied for codex"
 for output in "$tmp/missing.out" "$tmp/401.out" "$tmp/clone.out" "$tmp/skip.out" "$tmp/unavail.out"; do
   ! grep -Eq "$BOOT|$SESSION|graft-secret-value|default-graft-token-value" "$output" || fail "secret appeared in output"
 done
