@@ -479,6 +479,13 @@ The recipe is **start with a task → wait until ready → read → answer → s
      redacted — better than the screen, which cuts a long reply at its edge.
      `basis` says how the conversation was found (`session-id`, `resume-id`,
      `conversation-id`, `engine-id`, or `cwd`).
+   - `session_messages(since?, id?, limit)` reads replies a session posted
+     to you with `session_reply`, addressed to you as the sender of a
+     `session_input` (its result carries `input_id`). Read with the cursor:
+     pass `next_cursor` back as `since`, and re-read after any
+     `session_wait(until="reply")` wake or timeout. Rows live 14 days
+     (`session_messages_retention_days`). Reference: `docs/ENGINE.md`,
+     "Session messages".
    - `session_screen` and `session_log_tail` remain for humans and debugging
      only (e.g. inspecting a TUI dialog or raw terminal output); oversight
      loops should use `session_digest` / `session_list` instead.
