@@ -306,6 +306,76 @@ fn force_overwrites_an_existing_secret_file_and_tightens_its_mode() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_symlink_at_the_secret_file_is_refused_and_its_target_untouched() {
+    let (root, data) = with_ada("secret-file-symlink");
+    let target = root.join("victim");
+    std::fs::write(&target, "do not touch").unwrap();
+    let path = root.join("token.secret");
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+    for extra in [&[][..], &["--force"][..]] {
+        let mut args = vec!["--secret-file", path.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        let output = issue_with(&data, &args);
+        assert_eq!(output.status.code(), Some(1), "{}", text(&output.stdout));
+        assert!(
+            text(&output.stderr).contains("symbolic link"),
+            "{}",
+            text(&output.stderr)
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "do not touch");
+        assert!(std::fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+    }
+}
+
+#[test]
+fn a_failed_issue_under_force_keeps_the_old_file_byte_for_byte() {
+    let (root, data) = with_ada("secret-file-force-fail");
+    let path = root.join("token.secret");
+    let old: &[u8] = b"old secret\x00\xff bytes";
+    std::fs::write(&path, old).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+    }
+    let output = run(
+        &data,
+        &[
+            "token",
+            "issue",
+            "--actor",
+            "human:nobody",
+            "--name",
+            "t",
+            "--reason",
+            "admin test",
+            "--secret-file",
+            path.to_str().unwrap(),
+            "--force",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stdout));
+    assert_eq!(std::fs::read(&path).unwrap(), old);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o640);
+    }
+    let leftovers: Vec<String> = std::fs::read_dir(&root)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.contains("vogt-tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "{}", leftovers.join(", "));
+}
+
 #[test]
 fn print_secret_brings_back_the_old_output() {
     let (_root, data) = with_ada("print-secret");
