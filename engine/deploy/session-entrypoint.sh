@@ -347,6 +347,15 @@ if [ "$VOGT_CLI" = codex ] && [ -n "${VOGT_WORKSPACE_ROOT:-}" ] && [ -d "$VOGT_W
   cp -R "$VOGT_WORKSPACE_ROOT/.codex/skills/." "$codex_home/skills/" 2>/dev/null ||
     printf 'session-entrypoint: could not copy the workspace Codex skills; continuing\n' >&2
 fi
+# WI-5329: the same for Claude. The workspace's shared skills live in the
+# read-only tree, CLAUDE_CONFIG_DIR is the pod's own writable home, and the
+# session's cwd (the clone) is outside the workspace, so project-level skills
+# never load. `cp -n` keeps any skill the engine's bundle seeded.
+if [ "$VOGT_CLI" = claude ] && [ -n "${VOGT_WORKSPACE_ROOT:-}" ] && [ -d "$VOGT_WORKSPACE_ROOT/.claude/skills" ]; then
+  mkdir -p "$CLAUDE_CONFIG_DIR/skills"
+  cp -Rn "$VOGT_WORKSPACE_ROOT/.claude/skills/." "$CLAUDE_CONFIG_DIR/skills/" 2>/dev/null ||
+    printf 'session-entrypoint: could not copy the workspace Claude skills; continuing\n' >&2
+fi
 if [ "$VOGT_CLI" = opencode ] && jq -e '.opencode_config | type == "object"' "$response" >/dev/null 2>&1; then
   oc_dir=${XDG_CONFIG_HOME:-$HOME/.config}/opencode; mkdir -p "$oc_dir"; chmod 700 "$oc_dir"
   jq '.opencode_config' "$response" >"$oc_dir/opencode.json"; chmod 600 "$oc_dir/opencode.json"
