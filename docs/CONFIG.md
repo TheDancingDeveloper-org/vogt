@@ -42,6 +42,7 @@ named by `VOGT_CONFIG_FILE`, then the defaults shown here.
 | `branch_binding_patterns` | `VOGT_BRANCH_BINDING_PATTERNS` | list of strings | `(?i)\bwi-?(?P<n>\d+)\b`, `(?i)\bgh-(?P<forge>\d+)\b` | behaviour |
 | `branch_binding_template` | `VOGT_BRANCH_BINDING_TEMPLATE` | string | `wi-{number}` | behaviour |
 | `retention_days` | `VOGT_RETENTION_DAYS` | integer | `180` | behaviour |
+| `session_messages_retention_days` | `VOGT_SESSION_MESSAGES_RETENTION_DAYS` | integer | `14` | behaviour |
 | `github_token_file` | `VOGT_GITHUB_TOKEN_FILE` | path, optional | *(no default — must be set)* | behaviour |
 | `github_app_id` | `VOGT_GITHUB_APP_ID` | string, optional | *(no default — must be set)* | behaviour |
 | `github_app_installation_id` | `VOGT_GITHUB_APP_INSTALLATION_ID` | integer, optional | *(no default — must be set)* | behaviour |
@@ -202,6 +203,10 @@ The branch a session started from Vogt for a work item declares it will use, for
 ### `retention_days`
 
 How long observation *history* is kept. The newest observation per subject is kept indefinitely regardless, and so is anything a drift proposal references.
+
+### `session_messages_retention_days`
+
+How long a session's replies (`session_reply`) and the input records they answer are kept, in days. A message expires this long after it is posted and is hidden from `session_messages` from then on; the scheduled sweep deletes expired messages, and inputs older than this that no message names. An input older than this can no longer be replied to.
 
 ### `github_token_file`
 

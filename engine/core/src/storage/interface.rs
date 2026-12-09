@@ -19,8 +19,8 @@ use crate::core::{
     ContractExemption, Decision, DepRef, DriftProposal, Event, ForgeAccount, InboxTriage,
     Initiative, Label, Moment, Observation, PasswordCredential, Project, RelationKind,
     SessionGrant, SessionInputRecord, SessionMessage, SessionMessageQuery, SessionReport,
-    Suppression, Sweep, SweepOutcome, Token, Watch, WorkItem,
-    WorkLink, WorkOverlay, Workflow, WriteBackRecord,
+    Suppression, Sweep, SweepOutcome, Token, Watch, WorkItem, WorkLink, WorkOverlay, Workflow,
+    WriteBackRecord,
 };
 use crate::storage::observed_types::{
     ActivityBatch, ActivityEventRow, ActivityIndexStats, ActivityQuery, ActivitySessionRow,

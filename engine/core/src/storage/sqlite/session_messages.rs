@@ -82,7 +82,8 @@ pub(super) fn list_messages(
     conn: &Connection,
     query: &SessionMessageQuery,
 ) -> Result<Vec<SessionMessage>, VogtError> {
-    let mut sql = format!("SELECT {MESSAGE_COLUMNS} FROM session_messages WHERE seq > ? AND expires_at > ?");
+    let mut sql =
+        format!("SELECT {MESSAGE_COLUMNS} FROM session_messages WHERE seq > ? AND expires_at > ?");
     let mut values: Vec<Box<dyn rusqlite::ToSql>> =
         vec![Box::new(query.after_seq), Box::new(query.now)];
     if let Some(addressee) = &query.addressee_actor_id {
@@ -157,7 +158,10 @@ pub(super) fn insert_input(conn: &Connection, input: &SessionInputRecord) -> Res
 /// ever used. The write transaction is IMMEDIATE, so no other writer can take
 /// the same number. A pruned top row could free its number; the max is also
 /// kept in `meta` so a cursor never goes backwards.
-pub(super) fn insert_message(conn: &Connection, message: &SessionMessage) -> Result<i64, VogtError> {
+pub(super) fn insert_message(
+    conn: &Connection,
+    message: &SessionMessage,
+) -> Result<i64, VogtError> {
     let stored: Option<String> = conn
         .query_row(
             "SELECT value FROM meta WHERE key = 'session_message_seq'",
@@ -166,11 +170,15 @@ pub(super) fn insert_message(conn: &Connection, message: &SessionMessage) -> Res
         )
         .optional()
         .map_err(sql_err)?;
-    let floor = stored.and_then(|text| text.parse::<i64>().ok()).unwrap_or(0);
+    let floor = stored
+        .and_then(|text| text.parse::<i64>().ok())
+        .unwrap_or(0);
     let top: i64 = conn
-        .query_row("SELECT COALESCE(MAX(seq), 0) FROM session_messages", [], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM session_messages",
+            [],
+            |row| row.get(0),
+        )
         .map_err(sql_err)?;
     let seq = floor.max(top) + 1;
     let data = serde_json::to_string(&message.data)

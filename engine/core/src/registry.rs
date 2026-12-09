@@ -152,6 +152,9 @@ pub fn service_for(name: &str) -> Option<ServiceFn> {
         "session.bind_work" => Some(crate::application::session_work::bind_work_op),
         "session.report_blocked" => Some(crate::application::session_blocked::report_blocked_op),
         "session.report" => Some(crate::application::session_report::report_op),
+        "session.reply" => Some(crate::application::session_messages::reply_op),
+        "session.messages" => Some(crate::application::session_messages::messages_op),
+        "session.inputs_recent" => Some(crate::application::session_messages::inputs_recent_op),
         "usage.board" => Some(crate::application::usage::usage_board_op),
         "instance.diagnostics" => Some(crate::application::instance::diagnostics_op),
         "session.report_unblocked" => {
