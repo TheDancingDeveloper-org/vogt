@@ -6,6 +6,7 @@ pub mod embedded;
 pub mod instance_store;
 pub mod migrator;
 mod query;
+mod session_messages;
 
 use std::path::{Path, PathBuf};
 

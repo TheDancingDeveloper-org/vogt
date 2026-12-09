@@ -14,7 +14,8 @@ use crate::core::{
     default_workflow, from_iso, to_iso, Actor, ActorKind, ActorPreference, AuditRecord,
     AuthDecision, Charter, Clock, CodingSession, Comment, ContractExemption, Decision,
     DriftProposal, Event, ForgeAccount, IdFactory, InboxTriage, Initiative, InitiativeState, Label,
-    Moment, PasswordCredential, Project, RelationKind, SessionGrant, SessionReport, Suppression,
+    Moment, PasswordCredential, Project, RelationKind, SessionGrant, SessionInputRecord,
+    SessionMessage, SessionMessageQuery, SessionReport, Suppression,
     Token, Watch, WorkItem, WorkLink, WorkOverlay, Workflow, WriteBackAction, WriteBackOutcome,
     WriteBackRecord,
 };
@@ -446,6 +447,19 @@ where
             }
             Err(err) => Err(sql_err(err)),
         }
+    }
+    fn prune_session_messages(
+        &self,
+        now: Moment,
+        inputs_before: Moment,
+    ) -> Result<(i64, i64), VogtError> {
+        let mut conn = self.open_initialized()?;
+        let conn = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_err)?;
+        let removed = super::session_messages::prune(&conn, now, inputs_before, 500)?;
+        conn.commit().map_err(sql_err)?;
+        Ok(removed)
     }
     fn publish_event(
         &self,
@@ -1421,6 +1435,37 @@ impl ReadView for SqliteReadView {
             vec![Box::new(limit)],
         )
     }
+    fn session_input_by_id(&self, input_id: &str) -> Result<Option<SessionInputRecord>, VogtError> {
+        super::session_messages::input_by_id(&self.conn, input_id)
+    }
+    fn recent_session_inputs(
+        &self,
+        engine_session_id: &str,
+        since: Moment,
+        limit: i64,
+    ) -> Result<Vec<SessionInputRecord>, VogtError> {
+        super::session_messages::recent_inputs(&self.conn, engine_session_id, since, limit)
+    }
+    fn list_session_messages(
+        &self,
+        query: &SessionMessageQuery,
+    ) -> Result<Vec<SessionMessage>, VogtError> {
+        super::session_messages::list_messages(&self.conn, query)
+    }
+    fn count_session_messages_since(
+        &self,
+        engine_session_id: &str,
+        since: Moment,
+    ) -> Result<i64, VogtError> {
+        super::session_messages::count_messages_since(&self.conn, engine_session_id, since)
+    }
+    fn oldest_session_message_since(
+        &self,
+        engine_session_id: &str,
+        since: Moment,
+    ) -> Result<Option<Moment>, VogtError> {
+        super::session_messages::oldest_message_since(&self.conn, engine_session_id, since)
+    }
     fn list_session_grants(
         &self,
         state: Option<&str>,
@@ -1878,6 +1923,33 @@ impl<I: IdFactory> ReadView for SqliteWrite<I> {
         d: i64,
     ) -> Result<Vec<SessionReport>, VogtError> {
         self.view.list_session_reports(a, b, c, d)
+    }
+    fn session_input_by_id(&self, a: &str) -> Result<Option<SessionInputRecord>, VogtError> {
+        self.view.session_input_by_id(a)
+    }
+    fn recent_session_inputs(
+        &self,
+        a: &str,
+        b: Moment,
+        c: i64,
+    ) -> Result<Vec<SessionInputRecord>, VogtError> {
+        self.view.recent_session_inputs(a, b, c)
+    }
+    fn list_session_messages(
+        &self,
+        a: &SessionMessageQuery,
+    ) -> Result<Vec<SessionMessage>, VogtError> {
+        self.view.list_session_messages(a)
+    }
+    fn count_session_messages_since(&self, a: &str, b: Moment) -> Result<i64, VogtError> {
+        self.view.count_session_messages_since(a, b)
+    }
+    fn oldest_session_message_since(
+        &self,
+        a: &str,
+        b: Moment,
+    ) -> Result<Option<Moment>, VogtError> {
+        self.view.oldest_session_message_since(a, b)
     }
     fn list_session_grants(
         &self,
@@ -2549,6 +2621,12 @@ impl<I: IdFactory> WriteTxn for SqliteWrite<I> {
             )
             .map(|_| ())
             .map_err(sql_err)
+    }
+    fn insert_session_input(&mut self, input: &SessionInputRecord) -> Result<(), VogtError> {
+        super::session_messages::insert_input(&self.view.conn, input)
+    }
+    fn insert_session_message(&mut self, message: &SessionMessage) -> Result<i64, VogtError> {
+        super::session_messages::insert_message(&self.view.conn, message)
     }
     fn insert_session_report(&mut self, report: &SessionReport) -> Result<(), VogtError> {
         let data = crate::decisions::python_json_dumps(

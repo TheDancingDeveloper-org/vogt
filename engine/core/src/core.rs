@@ -14,6 +14,7 @@ mod clock;
 mod entities;
 mod ids;
 mod principal;
+mod session_message;
 mod session_report;
 mod workflow;
 
@@ -21,5 +22,6 @@ pub use clock::*;
 pub use entities::*;
 pub use ids::*;
 pub use principal::*;
+pub use session_message::*;
 pub use session_report::*;
 pub use workflow::*;

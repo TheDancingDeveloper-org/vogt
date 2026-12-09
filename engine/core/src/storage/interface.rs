@@ -18,7 +18,8 @@ use crate::core::{
     Actor, ActorPreference, AuditRecord, AuthDecision, Charter, CodingSession, Comment,
     ContractExemption, Decision, DepRef, DriftProposal, Event, ForgeAccount, InboxTriage,
     Initiative, Label, Moment, Observation, PasswordCredential, Project, RelationKind,
-    SessionGrant, SessionReport, Suppression, Sweep, SweepOutcome, Token, Watch, WorkItem,
+    SessionGrant, SessionInputRecord, SessionMessage, SessionMessageQuery, SessionReport,
+    Suppression, Sweep, SweepOutcome, Token, Watch, WorkItem,
     WorkLink, WorkOverlay, Workflow, WriteBackRecord,
 };
 use crate::storage::observed_types::{
@@ -564,6 +565,35 @@ pub trait ReadView {
         kind: Option<&str>,
         limit: i64,
     ) -> Result<Vec<SessionReport>, crate::errors::VogtError>;
+    /// One `session.input` record (WI-5314).
+    fn session_input_by_id(
+        &self,
+        input_id: &str,
+    ) -> Result<Option<SessionInputRecord>, crate::errors::VogtError>;
+    /// A session's inputs at or after `since`, newest first.
+    fn recent_session_inputs(
+        &self,
+        engine_session_id: &str,
+        since: Moment,
+        limit: i64,
+    ) -> Result<Vec<SessionInputRecord>, crate::errors::VogtError>;
+    /// Session messages in cursor order.
+    fn list_session_messages(
+        &self,
+        query: &SessionMessageQuery,
+    ) -> Result<Vec<SessionMessage>, crate::errors::VogtError>;
+    /// How many replies a session posted at or after `since`.
+    fn count_session_messages_since(
+        &self,
+        engine_session_id: &str,
+        since: Moment,
+    ) -> Result<i64, crate::errors::VogtError>;
+    /// The oldest reply a session posted at or after `since`.
+    fn oldest_session_message_since(
+        &self,
+        engine_session_id: &str,
+        since: Moment,
+    ) -> Result<Option<Moment>, crate::errors::VogtError>;
     fn list_session_grants(
         &self,
         state: Option<&str>,
@@ -800,6 +830,15 @@ pub trait WriteTxn: ReadView {
         &mut self,
         report: &SessionReport,
     ) -> Result<(), crate::errors::VogtError>;
+    fn insert_session_input(
+        &mut self,
+        input: &SessionInputRecord,
+    ) -> Result<(), crate::errors::VogtError>;
+    /// Insert a reply and return the cursor `seq` the store gave it.
+    fn insert_session_message(
+        &mut self,
+        message: &SessionMessage,
+    ) -> Result<i64, crate::errors::VogtError>;
     fn update_decision(&mut self, decision: &Decision) -> Result<(), crate::errors::VogtError>;
     fn set_session_work_item(
         &mut self,
@@ -923,6 +962,13 @@ pub trait DeclaredStore {
         allow_before: Moment,
         deny_before: Moment,
     ) -> Result<i64, crate::errors::VogtError>;
+    /// Delete expired session messages and inputs older than `inputs_before`
+    /// that no message names (WI-5314). Returns (messages, inputs) removed.
+    fn prune_session_messages(
+        &self,
+        now: Moment,
+        inputs_before: Moment,
+    ) -> Result<(i64, i64), crate::errors::VogtError>;
     fn publish_event(
         &self,
         kind: &str,
