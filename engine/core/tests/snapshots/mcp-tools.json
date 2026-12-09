@@ -6195,7 +6195,7 @@
     },
     {
       "name": "session_wait",
-      "description": "Wait for a session instead of polling it: blocks (up to timeout_s, max 600) until it is ready for input — or needs a person (awaiting-approval, blocked) or exits — or, with until=exited / any_change, until it exits or changes at all. Returns why (`outcome`, `matched`) and the screen then. Takes either id. Holds one MCP request open for up to 600 s; the endpoint sends SSE keep-alives every 15 s to clients that accept text/event-stream.",
+      "description": "Wait for a session instead of polling it: blocks (up to timeout_s, max 600) until it is ready for input — or needs a person (awaiting-approval, blocked) or exits — or, with until=exited / any_change, until it exits or changes at all, or, with until=reply, until it posts a session.reply (outcome `reply`; read it with session.messages since your cursor). Returns why (`outcome`, `matched`) and the screen then. Takes either id. Holds one MCP request open for up to 600 s; the endpoint sends SSE keep-alives every 15 s to clients that accept text/event-stream.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -6206,11 +6206,12 @@
           },
           "until": {
             "default": "ready",
-            "description": "`ready` (default): until the program is at its prompt — or needs a person (a permission dialog, a blocked report) or has exited, which also end the wait; `exited`: until the process ends; `any_change`: until its activity, blocked state or liveness changes at all.",
+            "description": "`ready` (default): until the program is at its prompt — or needs a person (a permission dialog, a blocked report) or has exited, which also end the wait; `exited`: until the process ends; `any_change`: until its activity, blocked state or liveness changes at all. `reply`: until the session posts a session.reply (outcome `reply`); then read it with session.messages.",
             "enum": [
               "ready",
               "exited",
-              "any_change"
+              "any_change",
+              "reply"
             ],
             "title": "Until",
             "type": "string"
@@ -6387,7 +6388,7 @@
     },
     {
       "name": "session_wait_any",
-      "description": "Wait for any of the named sessions instead of polling them: blocks (up to timeout_s, default 300, max 600; an oversight session's wait is at least 60 so it cannot become a poll loop) until one publishes a kind in `until` (default: ready, blocked, approval, exited, errored). Returns the delta with that session's digest, or `timeout`. Pass `cursor` (the previous `next_cursor`) so a replayed page is not waited on twice. `cursor=now` skips events already published and waits only for one that lands after the call starts; a timeout then returns that head as `next_cursor`. `ids` empty waits on every session. Holds one MCP request open for up to 600 s; the endpoint sends SSE keep-alives every 15 s to clients that accept text/event-stream.",
+      "description": "Wait for any of the named sessions instead of polling them: blocks (up to timeout_s, default 300, max 600; an oversight session's wait is at least 60 so it cannot become a poll loop) until one publishes a kind in `until` (default: ready, blocked, approval, exited, errored, done, handoff, ci, reply). `reply` is a session.reply addressed to someone; its summary carries the message cursor, never the body, so read it with session.messages. Returns the delta with that session's digest, or `timeout`. Pass `cursor` (the previous `next_cursor`) so a replayed page is not waited on twice. `cursor=now` skips events already published and waits only for one that lands after the call starts; a timeout then returns that head as `next_cursor`. `ids` empty waits on every session. Holds one MCP request open for up to 600 s; the endpoint sends SSE keep-alives every 15 s to clients that accept text/event-stream.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

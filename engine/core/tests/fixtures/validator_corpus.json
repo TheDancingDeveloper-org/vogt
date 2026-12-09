@@ -66824,7 +66824,7 @@
   },
   "py": {
    "ok": false,
-   "text": "invalid arguments for session.wait:\n1 validation error for SessionWaitParams\nuntil\n  Input should be 'ready', 'exited' or 'any_change' [type=literal_error, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "text": "invalid arguments for session.wait:\n1 validation error for SessionWaitParams\nuntil\n  Input should be 'ready', 'exited', 'any_change' or 'reply' [type=literal_error, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
    "sent": "{\"id\": \"x\", \"until\": null}",
    "errors": [
     {
@@ -66862,7 +66862,7 @@
   },
   "py": {
    "ok": false,
-   "text": "invalid arguments for session.wait:\n1 validation error for SessionWaitParams\nuntil\n  Input should be 'ready', 'exited' or 'any_change' [type=literal_error, input_value='zzz-bad', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "text": "invalid arguments for session.wait:\n1 validation error for SessionWaitParams\nuntil\n  Input should be 'ready', 'exited', 'any_change' or 'reply' [type=literal_error, input_value='zzz-bad', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
    "sent": "{\"id\": \"x\", \"until\": \"zzz-bad\"}",
    "errors": [
     {
@@ -66883,7 +66883,7 @@
   },
   "py": {
    "ok": false,
-   "text": "invalid arguments for session.wait:\n1 validation error for SessionWaitParams\nuntil\n  Input should be 'ready', 'exited' or 'any_change' [type=literal_error, input_value='READY', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "text": "invalid arguments for session.wait:\n1 validation error for SessionWaitParams\nuntil\n  Input should be 'ready', 'exited', 'any_change' or 'reply' [type=literal_error, input_value='READY', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
    "sent": "{\"id\": \"x\", \"until\": \"READY\"}",
    "errors": [
     {
@@ -66904,7 +66904,7 @@
   },
   "py": {
    "ok": false,
-   "text": "invalid arguments for session.wait:\n1 validation error for SessionWaitParams\nuntil\n  Input should be 'ready', 'exited' or 'any_change' [type=literal_error, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "text": "invalid arguments for session.wait:\n1 validation error for SessionWaitParams\nuntil\n  Input should be 'ready', 'exited', 'any_change' or 'reply' [type=literal_error, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
    "sent": "{\"id\": \"x\", \"until\": 5}",
    "errors": [
     {
@@ -66925,7 +66925,7 @@
   },
   "py": {
    "ok": false,
-   "text": "invalid arguments for session.wait:\n1 validation error for SessionWaitParams\nuntil\n  Input should be 'ready', 'exited' or 'any_change' [type=literal_error, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "text": "invalid arguments for session.wait:\n1 validation error for SessionWaitParams\nuntil\n  Input should be 'ready', 'exited', 'any_change' or 'reply' [type=literal_error, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
    "sent": "{\"id\": \"x\", \"until\": true}",
    "errors": [
     {
@@ -66946,7 +66946,7 @@
   },
   "py": {
    "ok": false,
-   "text": "invalid arguments for session.wait:\n1 validation error for SessionWaitParams\nuntil\n  Input should be 'ready', 'exited' or 'any_change' [type=literal_error, input_value='é😀', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
+   "text": "invalid arguments for session.wait:\n1 validation error for SessionWaitParams\nuntil\n  Input should be 'ready', 'exited', 'any_change' or 'reply' [type=literal_error, input_value='é😀', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/literal_error",
    "sent": "{\"id\": \"x\", \"until\": \"é😀\"}",
    "errors": [
     {

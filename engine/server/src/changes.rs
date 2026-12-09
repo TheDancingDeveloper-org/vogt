@@ -12,7 +12,9 @@
 //! that went quiet is not necessarily at its prompt. A session that did come
 //! to rest at a prompt publishes `SessionReady` (WI-1519), which is the other
 //! way a `ready` change arrives. `budget` is emitted from the budget watcher
-//! (WI-1245 / C7). `reply` and `commit` are reserved kinds and are not emitted
+//! (WI-1245 / C7). `reply` is a core `session.message` event: a session
+//! answered whoever typed into it (WI-5314). Its summary carries the message
+//! cursor and never the body. `commit` is a reserved kind and is not emitted
 //! here.
 
 use std::{collections::HashSet, time::Duration};
@@ -51,6 +53,7 @@ const KINDS: &[&str] = &[
     "handoff",
     "reported",
     "ci",
+    "reply",
     "escalated",
 ];
 
@@ -65,6 +68,7 @@ const DEFAULT_UNTIL: &[&str] = &[
     "done",
     "handoff",
     "ci",
+    "reply",
 ];
 
 fn clip(text: &str) -> String {
@@ -82,6 +86,8 @@ const GRANT_REQUESTED_KIND: &str = "session.grant_requested";
 pub(crate) const WORK_COMMENTED_KIND: &str = "work.commented";
 /// The core event `session.report` raises (`session_report.SESSION_REPORTED_EVENT`).
 pub(crate) const SESSION_REPORTED_KIND: &str = "session.reported";
+/// The core event `session.reply` raises (`session_messages.SESSION_MESSAGE_EVENT`).
+pub(crate) const SESSION_MESSAGE_KIND: &str = "session.message";
 /// The core event `ci_watch` raises when a bound branch's CI settles.
 pub(crate) const CI_BRANCH_CONCLUDED_KIND: &str = "ci.branch_concluded";
 /// The core event for PR check rollups (`agent_tasks` `forge-pr-checks`).
@@ -191,6 +197,23 @@ fn reported_change(summary: &serde_json::Value) -> Option<(Uuid, String)> {
     Some((target, line))
 }
 
+/// A `session.message` event (WI-5314): a session replied to the sender of an
+/// earlier `session.input`. The line names the message cursor, so a waker
+/// reads it with `session.messages(since=…)`; the body never reaches the ring.
+fn reply_change(summary: &serde_json::Value) -> Option<(Uuid, String)> {
+    let target: Uuid = summary
+        .get("engine_session_id")
+        .and_then(|v| v.as_str())?
+        .parse()
+        .ok()?;
+    let cursor = summary.get("cursor").and_then(|v| v.as_str())?;
+    let line = match summary.get("in_reply_to").and_then(|v| v.as_str()) {
+        Some(input) if !input.is_empty() => format!("reply {cursor} to {input}"),
+        _ => format!("reply {cursor}"),
+    };
+    Some((target, line))
+}
+
 /// A `ci.branch_concluded` event naming at least one engine session id
 /// (WI-5058).
 fn ci_branch_change(summary: &serde_json::Value) -> Option<(Uuid, String)> {
@@ -230,6 +253,10 @@ pub fn change_of(sequenced: &Sequenced) -> Option<SessionChange> {
         ServerEvent::VogtChanged { kind, summary, .. } if kind == SESSION_REPORTED_KIND => {
             let (target, text) = reported_change(summary)?;
             (target, "reported", text)
+        }
+        ServerEvent::VogtChanged { kind, summary, .. } if kind == SESSION_MESSAGE_KIND => {
+            let (target, text) = reply_change(summary)?;
+            (target, "reply", text)
         }
         ServerEvent::VogtChanged { kind, summary, .. } if kind == CI_BRANCH_CONCLUDED_KIND => {
             let (target, text) = ci_branch_change(summary)?;
@@ -850,5 +877,85 @@ mod tests {
         assert!(default.contains("quota_paused"));
         assert!(default.contains("handoff"));
         assert!(default.contains("ci"));
+    }
+
+    fn message_event(id: Uuid, seq: i64) -> ServerEvent {
+        ServerEvent::VogtChanged {
+            kind: SESSION_MESSAGE_KIND.into(),
+            entity_kind: "session".into(),
+            entity_id: "ses_1".into(),
+            seq,
+            summary: serde_json::json!({
+                "engine_session_id": id.to_string(),
+                "message_id": "smg_1",
+                "cursor": "m7",
+                "addressee_actor_id": "act_sender",
+                "in_reply_to": "sin_1",
+            }),
+        }
+    }
+
+    #[test]
+    fn a_session_message_event_is_a_reply_change_with_its_cursor() {
+        let bus = EventBus::new(16);
+        let id = Uuid::from_u128(43);
+        bus.publish(message_event(id, 1));
+        let got = changes(&bus, 0, None, None).unwrap();
+        assert_eq!(got.changes.len(), 1, "{got:?}");
+        let change = &got.changes[0];
+        assert_eq!(change.kind, "reply");
+        assert_eq!(change.session, id);
+        assert_eq!(change.summary, "reply m7 to sin_1");
+        assert!(change.escalation.is_none());
+        // The change line names ids only: the summary has no body to leak,
+        // and the line carries nothing beyond the cursor and the input id.
+        let line = serde_json::to_string(change).unwrap();
+        assert!(!line.contains("body"), "{line}");
+        assert!(!line.contains("act_sender"), "{line}");
+        assert!(parse_until(None).unwrap().contains("reply"));
+        assert!(parse_until(Some("reply")).is_ok());
+    }
+
+    #[test]
+    fn a_session_message_with_no_cursor_or_target_is_not_a_change() {
+        let bus = EventBus::new(16);
+        bus.publish(ServerEvent::VogtChanged {
+            kind: SESSION_MESSAGE_KIND.into(),
+            entity_kind: "session".into(),
+            entity_id: "ses_1".into(),
+            seq: 1,
+            summary: serde_json::json!({"engine_session_id": Uuid::from_u128(1).to_string()}),
+        });
+        bus.publish(ServerEvent::VogtChanged {
+            kind: SESSION_MESSAGE_KIND.into(),
+            entity_kind: "session".into(),
+            entity_id: "ses_1".into(),
+            seq: 2,
+            summary: serde_json::json!({"cursor": "m1"}),
+        });
+        assert!(changes(&bus, 0, None, None).unwrap().changes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn wait_any_wakes_on_a_reply() {
+        let bus = EventBus::new(16);
+        let id = Uuid::from_u128(44);
+        let until = parse_until(Some("reply")).unwrap();
+        let bus2 = bus.clone();
+        let ids = id.to_string();
+        let waiter = tokio::spawn(async move {
+            wait_any(&bus2, Some(&ids), &until, 0, Duration::from_secs(5)).await
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        // A ready is not what was asked for, and another session's reply is
+        // not this session's.
+        bus.publish(ServerEvent::SessionReady { id });
+        bus.publish(message_event(Uuid::from_u128(45), 2));
+        bus.publish(message_event(id, 3));
+        let hit = waiter.await.unwrap().unwrap();
+        assert_eq!(hit.outcome, "changed");
+        let change = hit.change.unwrap();
+        assert_eq!(change.kind, "reply");
+        assert!(change.summary.contains("m7"));
     }
 }

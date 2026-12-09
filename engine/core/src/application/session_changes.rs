@@ -557,6 +557,80 @@ mod tests {
             .expect("a wait-any call")
     }
 
+    /// An engine whose wait-any answers `waited`, whose screen route has no
+    /// screen, and which answers a session row for anything else.
+    fn reply_engine(waited: &'static str) -> (Arc<Mutex<Vec<String>>>, EngineClient) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&seen);
+        let client = EngineClient::new(
+            "http://engine.test",
+            None,
+            Some(Arc::new(move |url, _, _, _| {
+                record.lock().unwrap().push(url.to_string());
+                if url.contains("/wait-any") {
+                    return (200, waited.as_bytes().to_vec());
+                }
+                if url.contains("/screen") {
+                    return (404, Vec::new());
+                }
+                let row = json!({
+                    "id": UNLINKED, "name": "worker", "activity": "running",
+                    "cwd": "/work", "alive": true, "role": "worker",
+                    "created_at": "2026-10-05T00:00:00Z",
+                });
+                (200, row.to_string().into_bytes())
+            })),
+        );
+        (seen, client)
+    }
+
+    #[test]
+    fn session_wait_until_reply_holds_on_wait_any_for_that_session() {
+        // WI-5314 item B: no new engine route; the wait-any route, one id,
+        // `until=reply`, from `now` so an older reply does not end the wait.
+        let (seen, client) = reply_engine(
+            r#"{"outcome":"changed","change":{"seq":9,"at":"2026-01-01T00:00:01Z","session":"9f0c0000-0000-4000-8000-000000000002","kind":"reply","summary":"reply m7 to sin_1"},"next_cursor":9}"#,
+        );
+        let built = built("waitreply", client);
+        let waited = run(
+            &built,
+            "session.wait",
+            json!({"id": UNLINKED, "until": "reply", "timeout_s": 30}),
+        )
+        .unwrap();
+        assert_eq!(
+            wait_query(&seen),
+            format!(
+                "http://engine.test/api/sessions/wait-any?timeout_s=30&ids={UNLINKED}&until=reply&cursor=now"
+            )
+        );
+        assert!(
+            !seen
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|url| url.contains("/wait?")),
+            "the activity wait route is not used: {seen:?}"
+        );
+        assert_eq!(waited["outcome"], "reply");
+        assert_eq!(waited["matched"], true);
+        assert_eq!(waited["engine_session_id"], UNLINKED);
+    }
+
+    #[test]
+    fn session_wait_until_reply_times_out_unmatched() {
+        let (_, client) = reply_engine(r#"{"outcome":"timeout","change":null,"next_cursor":3}"#);
+        let built = built("waitreplyto", client);
+        let waited = run(
+            &built,
+            "session.wait",
+            json!({"id": UNLINKED, "until": "reply", "timeout_s": 5}),
+        )
+        .unwrap();
+        assert_eq!(waited["outcome"], "timeout");
+        assert_eq!(waited["matched"], false);
+    }
+
     #[test]
     fn wait_any_defaults_to_a_long_wait() {
         let (seen, client) = engine(

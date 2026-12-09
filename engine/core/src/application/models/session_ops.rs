@@ -1034,7 +1034,7 @@ pub struct SessionDigestResult {
 pub struct SessionWaitParams {
     /// Session id, in either form: Vogt's `ses_…` id or the engine's session UUID (`engine_session_id` in session.list; the only id an unlinked session has).
     pub id: String,
-    /// `ready` (default): until the program is at its prompt — or needs a person (a permission dialog, a blocked report) or has exited, which also end the wait; `exited`: until the process ends; `any_change`: until its activity, blocked state or liveness changes at all.
+    /// `ready` (default): until the program is at its prompt — or needs a person (a permission dialog, a blocked report) or has exited, which also end the wait; `exited`: until the process ends; `any_change`: until its activity, blocked state or liveness changes at all. `reply`: until the session posts a session.reply (outcome `reply`); then read it with session.messages.
     #[serde(default = "default_session_wait_params_until")]
     pub until: SessionWaitParamsUntil,
     /// Seconds to wait at most (1-600). Answers `timeout` then.
@@ -1052,7 +1052,7 @@ pub struct SessionWaitResult {
     /// The id the caller named, as given.
     pub id: String,
     pub engine_session_id: String,
-    /// ready / awaiting-approval / blocked / exited / changed / timeout / hibernated (the session is hibernated: nothing will happen until it is woken, so the wait returns at once with its kept screen; session.wake or session.input wakes it).
+    /// ready / awaiting-approval / blocked / exited / changed / reply / timeout / hibernated (the session is hibernated: nothing will happen until it is woken, so the wait returns at once with its kept screen; session.wake or session.input wakes it).
     pub outcome: String,
     /// True when the outcome is what `until` asked for.
     pub matched: bool,

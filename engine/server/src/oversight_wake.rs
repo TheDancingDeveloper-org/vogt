@@ -85,6 +85,7 @@ pub const WAKE_KINDS: &[&str] = &[
     "exited",
     "handoff",
     "ci",
+    "reply",
     "errored",
     "budget",
     "escalated",
