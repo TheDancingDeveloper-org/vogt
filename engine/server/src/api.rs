@@ -329,9 +329,9 @@ pub async fn wait_session(
     };
     let timeout = Duration::from_secs(q.timeout_s.unwrap_or(120));
     let session = state.sessions.get(id)?;
-    Ok(Json(
-        crate::wait::wait(&state.bus, session, until, timeout).await?,
-    ))
+    let mut waited = crate::wait::wait(&state.bus, session, until, timeout).await?;
+    crate::screen::redact_screen(&mut waited.screen);
+    Ok(Json(waited))
 }
 
 #[derive(Debug, Deserialize)]
