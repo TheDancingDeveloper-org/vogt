@@ -239,8 +239,8 @@ launch and could not be swapped in; the engine credential is already
 per-session and bound to that UUID, so a worker still cannot borrow it. A
 `claude` typed into a plain shell keeps the pod's shared token and stays out.
 It also restricts `--actor` to `agent:oversight-*`, and requires the token to
-be captured into a 0600 file (`vogt --json token issue ... | jq -r .secret >
-"$f"`) and never printed. Deployments that
+be written with `--secret-file` (`vogt token issue ... --secret-file "$f"`,
+created exclusively with mode 0600, in a private directory) and never printed. Deployments that
 replace the settings file must copy the exception.
 
 Pushing the checked-out branch relies on the worktree being on the session's

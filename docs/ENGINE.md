@@ -6185,8 +6185,10 @@ agent session instead. A session's credential is fixed when its agent starts,
 so making a shell oversight later can't hand it one.
 An issue needs `--expires-in-days 1` (the TTL is never longer), scopes from
 `read`, `work.write`, `project.write`, `admin`, and `--actor
-agent:oversight-<name>`. Capture the token without printing it: create a 0600
-file `$f`, run `vogt --json token issue ... | jq -r .secret > "$f"`, and set
+agent:oversight-<name>`. Capture the token without printing it: make a private
+directory with `mktemp -d`, pick a path `$f` in it, run
+`vogt token issue ... --secret-file "$f"` (the CLI creates it exclusively, mode
+0600), and set
 `VOGT_TOKEN_FILE="$f"`. Revoke the token with `vogt token revoke` once
 `tests/acceptance` has run, then delete the file. Prod token issue stays
 person-only; no manifest line or prod path is added. See
