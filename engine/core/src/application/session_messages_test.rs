@@ -479,3 +479,42 @@ fn a_session_lists_its_own_recent_inputs_without_their_text() {
     .unwrap_err();
     assert!(matches!(error, VogtError::InvalidRequest(_)), "{error}");
 }
+
+#[test]
+fn a_waker_that_sees_the_event_then_reads_since_its_old_cursor_finds_the_message() {
+    // WI-5314 item B ordering: the event row is appended in the transaction
+    // that inserts the message, so once the engine can see `session.message`
+    // (it reads committed events), the message is already readable.
+    let store = Store::new("order");
+    let input = store.input(SENDER, "eng-1", moment());
+    let sender = store.as_(SENDER);
+    let before = read(&sender, None, None, 50).unwrap();
+    let old = before["next_cursor"].clone();
+    post(
+        &store.as_(RECEIVER),
+        reply_params("the answer", Some(&input)),
+    )
+    .unwrap();
+
+    let summary = crate::with_ctx!(&store.as_(PERSON), |ctx| {
+        let view = ctx.declared.read().unwrap();
+        view.list_events(0, 100, None)
+            .unwrap()
+            .into_iter()
+            .find(|event| event.kind == "session.message")
+            .expect("the reply published session.message")
+            .summary
+    });
+    assert_eq!(summary["engine_session_id"], json!("eng-1"));
+    assert_eq!(summary["in_reply_to"], json!(input));
+    assert_eq!(
+        summary["addressee_actor_id"].as_str().map(str::is_empty),
+        Some(false)
+    );
+    assert!(summary.get("body").is_none(), "{summary}");
+    let cursor = summary["cursor"].as_str().unwrap().to_string();
+
+    let page = read(&sender, old.as_str(), None, 50).unwrap();
+    assert_eq!(bodies(&page), vec!["the answer"]);
+    assert_eq!(page["messages"][0]["cursor"], json!(cursor));
+}

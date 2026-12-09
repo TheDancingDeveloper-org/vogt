@@ -3502,6 +3502,8 @@ pub enum SessionWaitParamsUntil {
     Exited,
     #[serde(rename = "any_change")]
     AnyChange,
+    #[serde(rename = "reply")]
+    Reply,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
