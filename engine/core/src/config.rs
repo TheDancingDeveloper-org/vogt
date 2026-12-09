@@ -492,6 +492,7 @@ pub struct VogtConfig {
     pub branch_binding_patterns: Vec<String>,
     pub branch_binding_template: String,
     pub retention_days: i64,
+    pub session_messages_retention_days: i64,
     pub github_token_file: Option<PathBuf>,
     pub github_app_id: Option<String>,
     pub github_app_installation_id: Option<i64>,
@@ -656,6 +657,7 @@ impl Default for VogtConfig {
                 .collect(),
             branch_binding_template: DEFAULT_BRANCH_TEMPLATE.to_string(),
             retention_days: 180,
+            session_messages_retention_days: 14,
             github_token_file: None,
             github_app_id: None,
             github_app_installation_id: None,
@@ -1089,6 +1091,9 @@ fn apply_field(config: &mut VogtConfig, field: &FieldDoc, value: &Value) -> Resu
             match name {
                 "log_slow_request_ms" => config.log_slow_request_ms = number,
                 "retention_days" => config.retention_days = number,
+                "session_messages_retention_days" => {
+                    config.session_messages_retention_days = number
+                }
                 "ci_hung_queued_after_minutes" => config.ci_hung_queued_after_minutes = number,
                 "ci_hung_running_after_minutes" => config.ci_hung_running_after_minutes = number,
                 "agent_activity_max_bytes_per_sweep" => {
@@ -1715,6 +1720,16 @@ const FIELD_CATALOGUE: &[FieldDoc] = &[
         example: "180",
     },
     FieldDoc {
+        name: "session_messages_retention_days",
+        env_var: "VOGT_SESSION_MESSAGES_RETENTION_DAYS",
+        type_label: "integer",
+        default_label: "`14`",
+        policy: DefaultPolicy::Behaviour,
+        description: "How long a session's replies (`session_reply`) and the input records they answer are kept, in days. A message expires this long after it is posted and is hidden from `session_messages` from then on; the scheduled sweep deletes expired messages, and inputs older than this that no message names. An input older than this can no longer be replied to.",
+        kind: Kind::Int { min: 1, max: Some(3650) },
+        example: "14",
+    },
+    FieldDoc {
         name: "github_token_file",
         env_var: "VOGT_GITHUB_TOKEN_FILE",
         type_label: "path, optional",
@@ -2088,6 +2103,7 @@ const FIELD_NAMES: &[&str] = &[
     "branch_binding_patterns",
     "branch_binding_template",
     "retention_days",
+    "session_messages_retention_days",
     "github_token_file",
     "github_app_id",
     "github_app_installation_id",

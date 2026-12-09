@@ -108,6 +108,8 @@ pub fn serve_tick(config: VogtConfig) -> Tick {
             || sweep_built(&built, &json!({ "reason": SCHEDULED_REASON })).map(drop),
             || {
                 with_ctx!(&built, |ctx| {
+                    // WI-5314: expired replies and the inputs they answered.
+                    crate::application::session_messages::prune_expired(ctx).map(drop)?;
                     budget_handoff::settle_budget_stops(ctx).map(drop)?;
                     quota_failover::settle_quota_paused(ctx).map(drop)?;
                     context_rotation::rotate_over_budget(ctx).map(drop)

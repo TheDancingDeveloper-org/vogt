@@ -148,6 +148,9 @@ pub const DERIVED: &[&str] = &[
     "session.report_blocked",
     "session.report",
     "session.report_unblocked",
+    "session.reply",
+    "session.messages",
+    "session.inputs_recent",
     "agent_cli.list",
     "agent_cli.update",
     "llm_provider.list",
@@ -191,6 +194,7 @@ mod forge;
 mod project;
 mod records;
 mod session;
+pub(crate) mod session_messages;
 mod session_ops;
 pub(crate) mod system;
 pub(crate) mod views;
@@ -856,6 +860,21 @@ pub fn derived_schemas() -> Vec<(&'static str, serde_json::Value, serde_json::Va
             "session.report_unblocked",
             schema_of::<session_ops::ReportUnblockedParams>(),
             schema_of::<session_ops::SessionBlockedResult>(),
+        ),
+        (
+            "session.reply",
+            schema_of::<session_messages::SessionReplyParams>(),
+            schema_of::<session_messages::SessionReplyResult>(),
+        ),
+        (
+            "session.messages",
+            schema_of::<session_messages::SessionMessagesParams>(),
+            schema_of::<session_messages::SessionMessagesResult>(),
+        ),
+        (
+            "session.inputs_recent",
+            schema_of::<session_messages::SessionInputsRecentParams>(),
+            schema_of::<session_messages::SessionInputsRecentResult>(),
         ),
         (
             "agent_cli.list",
