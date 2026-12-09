@@ -195,7 +195,7 @@ def _landing_section(project: Project, item: WorkItem | None) -> list[str]:
     if item is not None and "-" in item.ref:
         number = item.ref.split("-", 1)[1]
     pattern = landing.branch_pattern.replace("{n}", number or "{n}")
-    return [
+    rows = [
         "## Landing rule for this repo",
         "",
         f"- **Base** `{landing.base_branch}`",
@@ -203,8 +203,21 @@ def _landing_section(project: Project, item: WorkItem | None) -> list[str]:
         f"- **Lands by** {landing.worker_lands_by}",
         f"- **Merge by** {landing.merge_by} ({landing.merge_mode})",
         f"- **Deploy by** {landing.deploy_by}",
-        "",
     ]
+    if landing.source is None and _says_graft(project):
+        rows.append(
+            "- **No graft token** The project's rules land through graft but "
+            "its landing policy names no `source`, so this pod gets no graft "
+            "token and no `config.toml`: `g clone` and `g land` will fail "
+            "(WI-5329). Set `agent_policy.landing.source` with `project_update`."
+        )
+    rows.append("")
+    return rows
+
+
+def _says_graft(project: Project) -> bool:
+    """Whether the project's own rules tell workers to land through graft."""
+    return any("graft" in rule.lower() for rule in project.agent_policy.rules)
 
 
 def _companion(session_id: str, *, work_ref: str | None) -> str:
