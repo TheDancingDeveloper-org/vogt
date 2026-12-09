@@ -500,4 +500,7 @@ pub struct SessionInputResult {
     pub digest: Option<SessionDigestRow>,
     /// With `require_empty_input`: the box as checked before the write.
     pub input: Option<SessionInputBox>,
+    /// The `sin_` id of this input (WI-5314): the session answers it with
+    /// `session_reply`, and the reply is read with `session_messages`.
+    pub input_id: Option<String>,
 }

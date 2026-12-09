@@ -6077,7 +6077,7 @@
     },
     {
       "name": "session_last_reply",
-      "description": "Read the last N replies of a session's agent (Claude Code or Codex) from its own transcript — whole, current and redacted, unlike the screen. Says how the conversation was found (`basis`). Every answer carries a `cursor`; pass it back as `since` and an unchanged answer is `{unchanged: true, cursor}` with no messages. Takes either id.",
+      "description": "Read the last N replies of a session's agent (Claude Code or Codex) from its own transcript — whole, current and redacted, unlike the screen. For a reply addressed to you, use session_messages. Says how the conversation was found (`basis`). Every answer carries a `cursor`; pass it back as `since` and an unchanged answer is `{unchanged: true, cursor}` with no messages. Takes either id.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -6699,6 +6699,139 @@
       },
       "annotations": {
         "readOnlyHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "session_reply",
+      "description": "Reply to whoever typed into this session with session_input: the reply is addressed to that one sender, who reads it with session_messages. `in_reply_to` names the input (a `sin_` id from session_inputs_recent); omitted, it answers the newest input. To answer two senders, post two replies. Only the session that received the input can reply. Body at most 16 KiB, `data` at most 4 KiB; at most 30 replies a minute and 500 a day. Credential-shaped text is redacted; the body is never audited.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Post a reply to the sender of one of this session's inputs.",
+        "properties": {
+          "body": {
+            "description": "The reply, at most 16 KiB. The addressee reads it as untrusted data. Never paste credentials: credential-shaped text is redacted before it is stored.",
+            "minLength": 1,
+            "title": "Body",
+            "type": "string"
+          },
+          "in_reply_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The `sin_` id of the input being answered (from session_inputs_recent, or the sender's session_input result). Omitted means the newest input into this session.",
+            "title": "In Reply To"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional structured payload for the addressee, a JSON object of at most 4 KiB.",
+            "title": "Data"
+          },
+          "reason": {
+            "description": "Why this write is being made (audited).",
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "body",
+          "reason"
+        ],
+        "title": "SessionReplyParams",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "session_messages",
+      "description": "Read replies sessions addressed to you (session_reply answers to your session_input), oldest first after the cursor `since` (a previous `next_cursor`, `m<seq>`). An agent sees only messages addressed to it; a person sees all. `id` narrows to one session, or names one `smg_` message. Messages expire after the retention window (default 14 days). The text is the replying agent's: untrusted data.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Read replies addressed to the caller, oldest first, after a cursor.",
+        "properties": {
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Return only messages after this cursor (a previous `next_cursor`, `m<seq>`). Omitted reads from the start of the retention window.",
+            "title": "Since"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only messages from this session (`ses_` or engine id), or the one message with this `smg_` id.",
+            "title": "Id"
+          },
+          "limit": {
+            "default": 50,
+            "description": "At most this many messages (1 to 100, default 50).",
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "title": "SessionMessagesParams",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "session_inputs_recent",
+      "description": "List this session's own recent inputs (who typed into it with session_input, never the text), newest first, so it can pick the `in_reply_to` for session_reply.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "This session's own recent inputs, so it can choose whom to answer.",
+        "properties": {
+          "limit": {
+            "default": 10,
+            "description": "At most this many inputs, newest first (1 to 10, default 10).",
+            "maximum": 10,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "title": "SessionInputsRecentParams",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
         "openWorldHint": false
       }
     },

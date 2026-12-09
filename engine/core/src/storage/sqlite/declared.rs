@@ -15,9 +15,8 @@ use crate::core::{
     AuthDecision, Charter, Clock, CodingSession, Comment, ContractExemption, Decision,
     DriftProposal, Event, ForgeAccount, IdFactory, InboxTriage, Initiative, InitiativeState, Label,
     Moment, PasswordCredential, Project, RelationKind, SessionGrant, SessionInputRecord,
-    SessionMessage, SessionMessageQuery, SessionReport, Suppression,
-    Token, Watch, WorkItem, WorkLink, WorkOverlay, Workflow, WriteBackAction, WriteBackOutcome,
-    WriteBackRecord,
+    SessionMessage, SessionMessageQuery, SessionReport, Suppression, Token, Watch, WorkItem,
+    WorkLink, WorkOverlay, Workflow, WriteBackAction, WriteBackOutcome, WriteBackRecord,
 };
 use crate::errors::VogtError;
 #[cfg(test)]

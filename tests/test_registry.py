@@ -176,6 +176,10 @@ UNAUDITED_BY_DESIGN = {
         "identical rows a day and bury the writes somebody chose. Its "
         "accountability is the coverage record and sweep.completed."
     ),
+    "session.reply": (
+        "served by the Rust core, which audits it as session.reply (WI-5314); "
+        "the Python handler refuses every call and writes nothing to audit."
+    ),
 }
 
 

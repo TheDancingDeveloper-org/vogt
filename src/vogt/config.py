@@ -620,6 +620,20 @@ class VogtConfig(BaseSettings):
         ),
         json_schema_extra={"default_policy": "behaviour"},
     )
+    session_messages_retention_days: int = Field(
+        default=14,
+        ge=1,
+        le=3650,
+        description=(
+            "How long a session's replies (`session_reply`) and the input "
+            "records they answer are kept, in days. A message expires this "
+            "long after it is posted and is hidden from `session_messages` "
+            "from then on; the scheduled sweep deletes expired messages, and "
+            "inputs older than this that no message names. An input older "
+            "than this can no longer be replied to."
+        ),
+        json_schema_extra={"default_policy": "behaviour"},
+    )
     github_token_file: Path | None = Field(
         default=None,
         description=(
