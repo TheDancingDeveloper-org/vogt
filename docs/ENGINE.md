@@ -2052,7 +2052,8 @@ ready → read → answer → stop.** Over MCP (the core's tools, preferred):
    do what it asks (or answer it), do not re-prompt it.
 3. **Read.** `session_last_reply` returns the agent's last replies whole
    and current, from its own Claude Code / Codex transcript (redacted), and
-   is the best read of what an agent *said*; `session_screen.lines` is what
+   is the best read of what an agent *said* (a reply addressed to you as the
+   sender of a `session_input` comes from `session_messages`, below); `session_screen.lines` is what
    the terminal shows now (`scrollback_lines` for more); `session_log_tail`
    is the history of what it printed, with credential-shaped values masked.
    `session_list` carries a
@@ -2088,6 +2089,60 @@ as that key. An Esc inside a multi-line paste is removed, and either paste
 marker inside the text is dropped, so the body can neither lose the paste to
 a key classification nor close the paste early; line breaks in a paste are
 normalised to `\n`.
+
+**Session messages: a reply channel back to the sender (WI-5314).** A session
+that received a `session_input` can answer its sender in a structured, audited
+way, instead of the sender scraping `session_screen` or `session_last_reply`.
+
+- **`session_input` returns `input_id`** (`sin_<ulid>`). The core stores one
+  row per input: the id and who sent it, never the text. Keep the id if you
+  want an answer to this input. System inputs (CI notices, rotation asks) get
+  no `sin_` row and cannot be replied to.
+- **`session_reply(body, in_reply_to?, data?, reason)`** posts a message to
+  the sender of one input. Only the session that received the input can call
+  it. `in_reply_to` is a `sin_` id; when omitted it defaults to the most
+  recent non-system input into this session, and the result names the input
+  and addressee it chose (`id`, `cursor`, `in_reply_to`, `addressee`,
+  `expires_at`) so a reply to the wrong sender is visible. Each reply has
+  exactly one addressee; to answer two senders, post two replies. An input
+  older than the retention window is refused (`in_reply_to expired`).
+  `data` is an optional JSON object for machine-readable fields.
+- **`session_messages(since?, id?, limit)`** reads messages. `since` is an
+  opaque cursor (`m<seq>`, strictly increasing, exclusive): a call returns
+  rows after it, up to `limit` (at most 100), with `next_cursor` and
+  `truncated`. Pass `next_cursor` back as `since` on the next call; with no
+  `since` you read from the start of what is retained. The cursor never goes
+  backwards, even after expired rows are pruned. `id` is either a `smg_` id
+  (a named get) or a session id (a filter, for people).
+- **`session_inputs_recent(limit)`** (at most 10) lists the calling session's
+  own recent `sin_` ids with each sender's display name and no text, so it
+  can choose whom to answer.
+- **Who can read.** A row is returned only to its addressee or to a person.
+  Other agents and the engine credential see nothing: rows are filtered out,
+  and a named `smg_` get that the caller may not read answers NotFound, so
+  ids do not leak. A sender replaced by a rotation successor has a new actor
+  and loses access to earlier messages.
+- **Retention.** 14 days by default, set by `session_messages_retention_days`
+  (env `VOGT_SESSION_MESSAGES_RETENTION_DAYS`, 1 to 3650). `expires_at` is
+  fixed at insert; reads hide expired rows at once and the scheduled sweep
+  deletes them in batches.
+- **Caps.** Body at most 16 KiB, `data` at most 4 KiB, 30 replies per session
+  per minute and 500 per session per day. A refused post (auth or rate limit)
+  answers `ReportRefused` (403); the rate-limit message includes
+  `retry_after Ns`. The body is passed through the credential redactor, so a
+  token typed into a reply is masked at rest.
+- **Audit.** Each reply writes a `session.reply` audit row with the message
+  id, `in_reply_to`, addressee and byte count, never the body, and emits a
+  `session.message` event with the same fields. Reads are not audited per call.
+- **Waking on a reply.** `session_wait(until="reply")` and
+  `session_wait_any(until=["reply"])` wake the sender when a message arrives
+  (the engine maps `session.message` to change kind `reply`). The wake is a
+  hint, not the data: the change line carries no body, the engine's change
+  sequence is independent of the message cursor, and an engine restart loses
+  the change ring. After every wake, and after every timeout, call
+  `session_messages(since=<your cursor>)` and read from there.
+- `session_last_reply` is unchanged: it reads the agent's transcript and does
+  not know the addressee. For replies addressed to you, use `session_messages`.
 
 **Safety rules.**
 
