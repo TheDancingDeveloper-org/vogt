@@ -307,3 +307,80 @@ fn only_an_oversight_session_is_relayed_as_overseer() {
         assert_eq!(relayed_overseer(ctx, engine, true).unwrap(), None);
     });
 }
+
+/// WI-5311: `require_empty_input` refuses over a typed draft before anything
+/// is written, and lets a suggestion or an empty box through.
+#[test]
+fn require_empty_input_refuses_a_draft_and_types_nothing() {
+    let draft = serde_json::to_vec(&json!({
+        "id": "eng-1",
+        "activity": "idle",
+        "input": {"text": "half a thought", "kind": "draft"}
+    }))
+    .unwrap();
+    let (_dir, built, seen) = context("draft", person(), None, |_| {}, vec![draft; 8]);
+    record_session(&built, "ses_1", "eng-1");
+    with_ctx!(&built, |ctx| {
+        let refused = input(
+            ctx,
+            &InputParams {
+                id: "ses_1".to_string(),
+                text: Some("hello".to_string()),
+                keys: None,
+                submit: true,
+                reason: "typing".to_string(),
+                confirm: false,
+                wake_timeout_s: 120,
+                require_empty_input: true,
+            },
+        )
+        .unwrap_err();
+        let VogtError::Conflict(message) = refused else {
+            panic!("expected a conflict, got {refused:?}");
+        };
+        assert!(message.contains("require_empty_input"), "{message}");
+        assert!(message.contains("14 characters"), "{message}");
+    });
+    let calls = seen.lock().unwrap();
+    assert!(
+        !calls
+            .iter()
+            .any(|(method, path, _)| method == "POST" && path.ends_with("/input")),
+        "a refused input wrote to the engine: {calls:?}"
+    );
+}
+
+#[test]
+fn require_empty_input_lets_a_suggestion_through() {
+    let suggestion = serde_json::to_vec(&json!({
+        "id": "eng-1",
+        "activity": "idle",
+        "input": {"text": "Try it", "kind": "suggestion"}
+    }))
+    .unwrap();
+    let (_dir, built, seen) = context("suggestion", person(), None, |_| {}, vec![suggestion; 8]);
+    record_session(&built, "ses_1", "eng-1");
+    with_ctx!(&built, |ctx| {
+        input(
+            ctx,
+            &InputParams {
+                id: "ses_1".to_string(),
+                text: Some("hello".to_string()),
+                keys: None,
+                submit: false,
+                reason: "typing".to_string(),
+                confirm: false,
+                wake_timeout_s: 120,
+                require_empty_input: true,
+            },
+        )
+        .unwrap();
+    });
+    let calls = seen.lock().unwrap();
+    assert!(
+        calls
+            .iter()
+            .any(|(method, path, _)| method == "POST" && path.ends_with("/input")),
+        "{calls:?}"
+    );
+}
