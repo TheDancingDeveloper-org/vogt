@@ -176,6 +176,13 @@ where
         .as_ref()
         .map(|session| session.id.clone())
         .unwrap_or_else(|| engine_id.clone());
+    // WI-5314: every input gets a `sin_` row naming its sender, so the
+    // session can reply to exactly that sender with `session_reply`.
+    let input_id = write_of(ctx)
+        .ids()
+        .lock()
+        .expect("the shared ids are not poisoned")
+        .next("sin");
     let detail = json!({
         "engine_session_id": engine_id,
         "linked": linked,
@@ -187,18 +194,38 @@ where
         "woke": woke,
         "person": person,
         "oversight": overseer.is_some(),
+        "input_id": input_id,
     });
+    let sender_session_id = ctx
+        .principal
+        .identity_ref
+        .strip_prefix("agent:session:")
+        .map(str::to_string);
+    let target_session_id = found.session.as_ref().map(|session| session.id.clone());
+    let now = ctx
+        .clock
+        .lock()
+        .expect("the shared clock is not poisoned")
+        .now();
     let mut writing = write_of(ctx);
-    audited_action(
-        &mut writing,
-        SESSION_INPUT,
-        &reason,
-        "session",
-        &entity,
-        &detail,
-        "session.input",
-        Some(&detail),
-    )?;
+    audited_write(&mut writing, SESSION_INPUT, &reason, |txn, actor| {
+        txn.insert_session_input(&crate::core::SessionInputRecord {
+            id: input_id.clone(),
+            engine_session_id: engine_id.clone(),
+            session_id: target_session_id.clone(),
+            sender_actor_id: actor.id.clone(),
+            sender_session_id: sender_session_id.clone(),
+            created_at: now,
+        })?;
+        Ok(WriteOutcome {
+            result: (),
+            entity_kind: "session".to_string(),
+            entity_id: entity.clone(),
+            payload: detail.clone(),
+            event_kind: "session.input".to_string(),
+            summary: detail.clone(),
+        })
+    })?;
     let digest = input_digest(ctx, engine, &found, submitted, &reason);
     Ok(SessionInputResult {
         id: params.id.clone(),
@@ -212,6 +239,7 @@ where
         woke,
         digest,
         input: input_box,
+        input_id: Some(input_id),
     })
 }
 

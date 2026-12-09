@@ -65,6 +65,40 @@ fn named_keys_are_their_own_writes_and_text_submits_after_it() {
 }
 
 #[test]
+fn an_input_returns_its_id_and_records_who_sent_it() {
+    // WI-5314: the `sin_` id is what the session's reply names, and its row
+    // holds the sender, never the text.
+    let (_dir, built, _seen) = context("input-id", agent("agent:worker"), None, |_| {}, vec![]);
+    record_session(&built, "ses_1", "eng-1");
+    with_ctx!(&built, |ctx| {
+        let result = input(
+            ctx,
+            &InputParams {
+                id: "ses_1".to_string(),
+                text: Some("hello".to_string()),
+                keys: None,
+                submit: true,
+                reason: "asking".to_string(),
+                confirm: false,
+                wake_timeout_s: 120,
+                require_empty_input: false,
+            },
+        )
+        .unwrap();
+        let input_id = result.input_id.clone().unwrap();
+        assert!(input_id.starts_with("sin_"), "{input_id}");
+        let view = ctx.declared.read().unwrap();
+        let row = view.session_input_by_id(&input_id).unwrap().unwrap();
+        assert_eq!(row.engine_session_id, "eng-1");
+        assert_eq!(row.session_id.as_deref(), Some("ses_1"));
+        let sender = view.actor_by_id(&row.sender_actor_id).unwrap().unwrap();
+        assert_eq!(sender.identity_ref, "agent:worker");
+        let value = serde_json::to_value(&result).unwrap();
+        assert_eq!(value["input_id"], serde_json::json!(input_id));
+    });
+}
+
+#[test]
 fn an_input_write_leaves_one_audit_row_and_never_the_typed_text() {
     // WI-834: typing into a PTY is code execution, so each `session.input`
     // is one audit row (actor, session, reason, byte count, key names)

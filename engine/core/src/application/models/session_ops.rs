@@ -389,6 +389,10 @@ pub struct SessionInputResult {
     /// With require_empty_input: the input box as checked before the write, as session_screen reports it. Absent otherwise, and where the engine cannot read the agent's box.
     #[serde(default)]
     pub input: Option<SessionScreenInput>,
+    /// This input's id (`sin_…`). The session answers it with session_reply; read the answer with session_messages.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_string")]
+    pub input_id: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

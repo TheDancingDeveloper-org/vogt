@@ -571,6 +571,9 @@ SCRIPT: list[tuple[str, StepParams]] = [
         "session.report_unblocked",
         lambda seen: {"id": seen["session.start"]["session"]["id"], "reason": WHY},
     ),
+    # The reply channel (WI-5314) is served by the Rust core. A person reads
+    # an empty page from the Python core, which records no inputs.
+    ("session.messages", {}),
     # Hibernation, against the same stand-in engine: hibernate, pin, then
     # wake — which takes the real path (a new token for the session's actor)
     # because the stand-in remembers it is asleep.
@@ -1746,6 +1749,21 @@ def test_exclusions_carry_a_justification() -> None:
         assert reason.strip(), f"{name} is excluded without saying why"
 
 
+#: Shared operations the script cannot drive, with why. Each is answered only
+#: for a caller that is a session Vogt started, and the script runs as a
+#: person; the Rust core's own tests cover them.
+UNSCRIPTED = {
+    "session.reply": (
+        "only the session that received an input may reply (WI-5314); the "
+        "Rust core serves and tests it"
+    ),
+    "session.inputs_recent": (
+        "lists the calling session's own inputs (WI-5314); the Rust core "
+        "serves and tests it"
+    ),
+}
+
+
 def test_every_shared_operation_is_driven_by_the_script() -> None:
     registry = default_registry()
     shared = {
@@ -1753,7 +1771,7 @@ def test_every_shared_operation_is_driven_by_the_script() -> None:
         for operation in registry
         if registry.transports_for(operation.name) >= frozenset({"cli", "http", "mcp"})
     }
-    covered = {name for name, _ in SCRIPT}
+    covered = {name for name, _ in SCRIPT} | set(UNSCRIPTED)
     assert shared == covered, (
         "every operation on all three surfaces must appear in the parity script; "
         f"missing: {sorted(shared - covered)}, stale: {sorted(covered - shared)}"
