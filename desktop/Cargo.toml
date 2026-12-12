@@ -1,0 +1,39 @@
+[package]
+name = "vogt-desktop"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+repository = "https://github.com/TheDancingDeveloper-org/vogt"
+rust-version = "1.100"
+description = "Native Fluent 2 desktop application for Vogt, built on fluent-gpui"
+publish = false
+
+[lib]
+name = "vogt_desktop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "vogt-desktop"
+path = "src/main.rs"
+
+[dependencies]
+fluent-app = { git = "https://github.com/thedancingdeveloper/fluent-gpui", rev = "a7ba5ddd84aa128a0b88b728f37a4d52767f1f21" }
+fluent-core = { git = "https://github.com/thedancingdeveloper/fluent-gpui", rev = "a7ba5ddd84aa128a0b88b728f37a4d52767f1f21" }
+fluent-layout = { git = "https://github.com/thedancingdeveloper/fluent-gpui", rev = "a7ba5ddd84aa128a0b88b728f37a4d52767f1f21" }
+fluent-primitives = { git = "https://github.com/thedancingdeveloper/fluent-gpui", rev = "a7ba5ddd84aa128a0b88b728f37a4d52767f1f21" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+ureq = { version = "3", features = ["json"] }
+url = "2"
+
+[dev-dependencies]
+fluent-test-utils = { git = "https://github.com/thedancingdeveloper/fluent-gpui", rev = "a7ba5ddd84aa128a0b88b728f37a4d52767f1f21" }
+
+[lints.rust]
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
