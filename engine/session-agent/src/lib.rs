@@ -388,11 +388,14 @@ pub enum Frame {
         result: file_ops::FileOpResult,
     },
     /// Engine to agent: replace (or remove, when `token` is `None`) the
-    /// session's graft token file on disk (WI-5065).
+    /// session's graft token file on disk (WI-5065, WI-5536), and wire
+    /// `~/.config/graft/config.toml` to it when an endpoint is available.
     GraftToken {
         token: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        endpoint: Option<String>,
     },
 }
 
@@ -2422,6 +2425,19 @@ fn safe_graft_session_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
+fn resolve_graft_config_home() -> std::io::Result<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "neither XDG_CONFIG_HOME nor HOME is set",
+            )
+        })
+}
+
 fn resolve_graft_token_path(
     session: Option<&str>,
     fallback_session_id: &str,
@@ -2446,30 +2462,104 @@ fn resolve_graft_token_path(
             "graft session id is not a safe path component",
         ));
     }
-    let config_home = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "neither XDG_CONFIG_HOME nor HOME is set",
-            )
-        })?;
+    let config_home = resolve_graft_config_home()?;
     Ok(config_home
         .join("graft/sessions")
         .join(session_name)
         .join("trial-1.token"))
 }
 
-/// Replace or remove the pod's graft token file on disk (WI-5065).
+fn safe_toml_basic_string(value: &str) -> bool {
+    !value.is_empty() && !value.chars().any(|c| matches!(c, '"' | '\\' | '\n' | '\r'))
+}
+
+/// Write `~/.config/graft/config.toml` pointing `vogt-session` at `endpoint`
+/// and `token_path` (matching `session-entrypoint.sh`, WI-5536).
+pub fn write_graft_config_at(
+    config_path: &Path,
+    endpoint: &str,
+    token_path: &Path,
+) -> std::io::Result<()> {
+    let endpoint = endpoint.trim();
+    let token_str = token_path.to_str().unwrap_or("");
+    if !safe_toml_basic_string(endpoint) || !safe_toml_basic_string(token_str) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "graft endpoint or token path contains characters unsafe for config.toml",
+        ));
+    }
+    let content = format!(
+        "default_server = \"vogt-session\"\n\n[servers.vogt-session]\nendpoint = \"{endpoint}\"\ntoken_file = \"{token_str}\"\n"
+    );
+    write_private_file_atomic(config_path, ".config.toml", content.as_bytes())
+}
+
+fn write_private_file_atomic(path: &Path, tmp_prefix: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = path.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "graft path has no parent")
+    })?;
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    let tmp = dir.join(format!("{tmp_prefix}.{}", std::process::id()));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&tmp, bytes)?;
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// Replace or remove the pod's graft token file on disk (WI-5065, WI-5536),
+/// and ensure `~/.config/graft/config.toml` points at it when installing a
+/// token and an endpoint is known.
 pub fn apply_graft_token(
     token: Option<&str>,
     session: Option<&str>,
+    endpoint: Option<&str>,
     fallback_session_id: &str,
 ) -> std::io::Result<()> {
     let path = resolve_graft_token_path(session, fallback_session_id)?;
-    apply_graft_token_at(&path, token)
+    apply_graft_token_at(&path, token)?;
+    if token.is_some() {
+        let resolved_endpoint = endpoint
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                std::env::var("GRAFT_ENDPOINT")
+                    .ok()
+                    .map(|v| v.trim().to_owned())
+                    .filter(|v| !v.is_empty())
+            });
+        if let Some(ep) = resolved_endpoint {
+            if let Ok(config_home) = resolve_graft_config_home() {
+                let config_path = config_home.join("graft/config.toml");
+                if let Err(e) = write_graft_config_at(&config_path, &ep, &path) {
+                    tracing::warn!(
+                        error = %e,
+                        "session-agent: could not update graft config.toml"
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn apply_graft_token_at(path: &Path, token: Option<&str>) -> std::io::Result<()> {
@@ -2480,37 +2570,7 @@ pub fn apply_graft_token_at(path: &Path, token: Option<&str>) -> std::io::Result
             Err(e) => return Err(e),
         }
     };
-    let dir = path.parent().ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "graft token path has no parent",
-        )
-    })?;
-    std::fs::create_dir_all(dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
-    }
-    let tmp = dir.join(format!(".trial-1.token.{}", std::process::id()));
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        f.write_all(value.as_bytes())?;
-        f.sync_all()?;
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::write(&tmp, value.as_bytes())?;
-    }
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    write_private_file_atomic(path, ".trial-1.token", value.as_bytes())
 }
 
 /// `PATH` with the mounted workspace's `.agent-tools/bin` in front, when this
@@ -2792,10 +2852,15 @@ pub async fn run(config: Config) -> Result<(), AgentError> {
                                             });
                                         send_frame(&mut sink, &Frame::FileResult { id, result }).await?;
                                     },
-                                    Frame::GraftToken { token, session } => {
+                                    Frame::GraftToken {
+                                        token,
+                                        session,
+                                        endpoint,
+                                    } => {
                                         if let Err(e) = apply_graft_token(
                                             token.as_deref(),
                                             session.as_deref(),
+                                            endpoint.as_deref(),
                                             &config.session_id,
                                         ) {
                                             tracing::warn!(
@@ -5411,5 +5476,64 @@ mod haiku_window_tests {
         assert!(!path.exists());
         // Removing again is a no-op.
         apply_graft_token_at(&path, None).unwrap();
+    }
+
+    #[test]
+    fn write_graft_config_wires_endpoint_and_token_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let token_path = dir.path().join("graft/sessions/ses_TEST/trial-1.token");
+        let config_path = dir.path().join("graft/config.toml");
+        apply_graft_token_at(&token_path, Some("oversight-tok")).unwrap();
+        write_graft_config_at(
+            &config_path,
+            "http://graft-dev.graft-dev.svc:17888",
+            &token_path,
+        )
+        .unwrap();
+        let cfg = std::fs::read_to_string(&config_path).unwrap();
+        assert!(cfg.contains("default_server = \"vogt-session\""));
+        assert!(cfg.contains("endpoint = \"http://graft-dev.graft-dev.svc:17888\""));
+        assert!(cfg.contains(&format!("token_file = \"{}\"", token_path.display())));
+        assert!(!cfg.contains("oversight-tok"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&config_path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        // Reject unsafe quotes or newlines in endpoint.
+        assert!(write_graft_config_at(&config_path, "http://bad\"quote", &token_path).is_err());
+        assert!(write_graft_config_at(&config_path, "http://bad\nnewline", &token_path).is_err());
+    }
+
+    #[test]
+    fn graft_token_frame_deserializes_with_or_without_endpoint() {
+        let old: Frame =
+            serde_json::from_str(r#"{"type":"graft_token","token":"t1","session":"ses_OLD"}"#)
+                .unwrap();
+        assert_eq!(
+            old,
+            Frame::GraftToken {
+                token: Some("t1".into()),
+                session: Some("ses_OLD".into()),
+                endpoint: None,
+            }
+        );
+        let new: Frame = serde_json::from_str(
+            r#"{"type":"graft_token","token":"t2","session":"ses_NEW","endpoint":"http://graft:17888"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            new,
+            Frame::GraftToken {
+                token: Some("t2".into()),
+                session: Some("ses_NEW".into()),
+                endpoint: Some("http://graft:17888".into()),
+            }
+        );
     }
 }

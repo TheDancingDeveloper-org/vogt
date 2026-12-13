@@ -483,13 +483,20 @@ fn dispatch<C: Clock + Clone, I: IdFactory>(
     );
     // The profile is the query's, or the role the engine gives the caller
     // (WI-2833). A Claude worker's bridge posts to `/mcp` with no query, so
-    // its session's role is what makes its list the worker list.
-    let worker_profile = worker_profile
-        || built.as_ref().is_some_and(|built| {
-            crate::with_ctx!(built, |ctx| {
-                crate::application::session_commit::caller_is_worker_session(ctx)
-            })
-        });
+    // its session's role is what makes its list the worker list. Conversely, a
+    // worker promoted to oversight mid-run still posts to the
+    // `/mcp?profile=worker` URL it started with (WI-5536), so an
+    // engine-confirmed `oversight` role lifts the worker profile immediately.
+    let session_role = built.as_ref().and_then(|built| {
+        crate::with_ctx!(built, |ctx| {
+            crate::application::session_commit::caller_session_role(ctx)
+        })
+    });
+    let worker_profile = match session_role.as_deref() {
+        Some("oversight") => false,
+        Some("worker") => true,
+        _ => worker_profile,
+    };
     if worker_profile {
         if let Some(refused) = worker_profile_refusal(&message) {
             return refused;
@@ -1186,6 +1193,181 @@ mod tests {
             !worker_start.to_string().contains("worker tool profile"),
             "{worker_start}"
         );
+    }
+
+    /// WI-5536: a worker session started with `/mcp?profile=worker` and promoted
+    /// to `oversight` mid-run still posts to that URL, so the engine's live
+    /// `oversight` role lifts the worker tool profile immediately (both
+    /// `tools/list` and `session_start` with `role=oversight` / `mcp_set=full`).
+    /// Demoting back to `worker` re-applies the worker profile even on `/mcp`.
+    #[test]
+    fn promoted_oversight_session_lifts_worker_tool_profile_on_worker_url() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let dir =
+            std::env::temp_dir().join(format!("vogt-mcp-promote-{}", crate::core::fresh_id("t")));
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::application::instance::init(&dir, &mut None, &mut None).unwrap();
+
+        let is_oversight = Arc::new(AtomicBool::new(false));
+        let engine_flag = Arc::clone(&is_oversight);
+        let engine_session_id = "eng-promoted-1";
+        let engine_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        engine_listener.set_nonblocking(true).unwrap();
+        let engine_addr = engine_listener.local_addr().unwrap();
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.spawn(async move {
+            let app = Router::new().route(
+                "/api/sessions/{id}",
+                axum::routing::get(move || {
+                    let flag = Arc::clone(&engine_flag);
+                    async move {
+                        let role = if flag.load(Ordering::SeqCst) {
+                            "oversight"
+                        } else {
+                            "worker"
+                        };
+                        axum::Json(serde_json::json!({
+                            "id": engine_session_id,
+                            "name": "promoted",
+                            "cwd": "/work",
+                            "alive": true,
+                            "activity": "running",
+                            "role": role,
+                        }))
+                    }
+                }),
+            );
+            let listener = tokio::net::TcpListener::from_std(engine_listener).unwrap();
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let token_file = dir.join("engine.token");
+        std::fs::write(&token_file, "stub-engine-token").unwrap();
+
+        let mut state = McpState::new(
+            &dir,
+            false,
+            true,
+            SystemClock,
+            SequentialIds::new(None).unwrap(),
+        );
+        state.config.engine_url = Some(format!("http://{engine_addr}"));
+        state.config.engine_token_file = Some(token_file);
+
+        // Mint an agent session token for `agent:engine:eng-promoted-1`.
+        let session_token = {
+            use crate::storage::interface::WriteTxn;
+            let store = state.store.lock();
+            let secret = "vogt_test_promoted_session_secret";
+            let hash = crate::auth::hash_token(secret);
+            let now = store.clock().lock().unwrap().now();
+            let mut txn = store.write().unwrap();
+            let actor_id = format!("act_promo_{}", crate::core::fresh_id("a"));
+            let token_id = format!("tok_promo_{}", crate::core::fresh_id("k"));
+            let identity_ref = format!("agent:engine:{engine_session_id}");
+            let actor = crate::core::Actor {
+                id: actor_id.clone(),
+                kind: crate::core::ActorKind::Agent,
+                display_name: "Promoted session".to_string(),
+                identity_ref: identity_ref.clone(),
+                disabled: false,
+                created_at: now,
+            };
+            txn.insert_actor(&actor).unwrap();
+            let token = crate::core::Token {
+                id: token_id,
+                actor_id,
+                actor_identity_ref: Some(identity_ref),
+                name: "session".to_string(),
+                scopes: vec!["admin".to_string()],
+                kind: crate::core::TokenKind::Api,
+                created_at: now,
+                expires_at: None,
+                last_used_at: None,
+                revoked_at: None,
+                revoked_reason: None,
+            };
+            txn.insert_token(&token, &hash).unwrap();
+            txn.commit().unwrap();
+            secret.to_string()
+        };
+
+        let mcp_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        mcp_listener.set_nonblocking(true).unwrap();
+        let mcp_addr = mcp_listener.local_addr().unwrap();
+        runtime.spawn(async move {
+            let listener = tokio::net::TcpListener::from_std(mcp_listener).unwrap();
+            axum::serve(listener, router_system_sequential(state))
+                .await
+                .unwrap();
+        });
+        std::thread::sleep(std::time::Duration::from_millis(100));
+
+        let send_rpc = |path: &str, method: &str, params: Value| {
+            let body = serde_json::json!({
+                "jsonrpc": "2.0", "id": 1, "method": method, "params": params,
+            });
+            let (status, response) =
+                test_harness::send(mcp_addr, "POST", path, Some(&session_token), Some(&body));
+            assert_eq!(status, 200, "{response}");
+            serde_json::from_str::<Value>(&response).unwrap()
+        };
+
+        let worker_path = format!("{MCP_PATH}?profile=worker");
+        let start_oversight = serde_json::json!({
+            "name": "session_start",
+            "arguments": {"project": "p", "reason": "r", "role": "oversight"},
+        });
+
+        // 1. While the engine reports `worker`, `/mcp?profile=worker` refuses
+        //    `role=oversight` and narrows `tools/list`.
+        let refused = send_rpc(&worker_path, "tools/call", start_oversight.clone());
+        let text = refused["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("worker tool profile"), "{refused}");
+        let worker_tools = send_rpc(&worker_path, "tools/list", serde_json::json!({}));
+        let worker_names: Vec<&str> = worker_tools["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert!(
+            !worker_names.contains(&"session_set_role"),
+            "{worker_names:?}"
+        );
+
+        // 2. Promote the session to `oversight` in the engine: the SAME
+        //    `/mcp?profile=worker` URL now lifts the worker profile.
+        is_oversight.store(true, Ordering::SeqCst);
+        let promoted_call = send_rpc(&worker_path, "tools/call", start_oversight.clone());
+        assert!(
+            !promoted_call.to_string().contains("worker tool profile"),
+            "promoted oversight session must not be refused by worker tool profile: {promoted_call}"
+        );
+        let oversight_tools = send_rpc(&worker_path, "tools/list", serde_json::json!({}));
+        let oversight_names: Vec<&str> = oversight_tools["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert!(
+            oversight_names.contains(&"session_set_role"),
+            "promoted oversight session should see full tool list: {oversight_names:?}"
+        );
+
+        // 3. Demote back to `worker`: even plain `/mcp` enforces the worker
+        //    profile again.
+        is_oversight.store(false, Ordering::SeqCst);
+        let demoted_call = send_rpc(MCP_PATH, "tools/call", start_oversight);
+        let text = demoted_call["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(text.contains("worker tool profile"), "{demoted_call}");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

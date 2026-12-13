@@ -6592,15 +6592,24 @@ deployment settings as pods; the mint token remains an engine-only mounted
 secret and is never copied into a session. The deployment therefore needs a
 service-kind token whose scopes cover the repositories and lines it may grant.
 
-**Mid-session role changes (WI-5065).** Promoting a live graft-sourced session
+**Mid-session role changes (WI-5065, WI-5536).** Promoting a live session
 to `oversight` via `POST /api/sessions/{id}/role` (`session.set_role`, person /
-break-glass / vogt-core only) re-mints its graft token as `kind: oversight`
-(adding `mirror:bind` and `mirror:export`), delivers the replacement atomically
-(overwriting the host's `trial-1.token` or pushing a `GraftToken` frame to an
-attached `session-agent` that advertised `graft_token: true` in `Hello`, or
-updating the pending bootstrap stash), and revokes the previous token at graft.
-Demoting an oversight session back to `worker` removes its `trial-1.token`
-(or pushes `GraftToken { token: null }` to the pod) and revokes the oversight
+break-glass / vogt-core only) updates its recorded `mcp_set` to `full` (and
+`vogt-core` lifts the `/mcp?profile=worker` tool-profile fence immediately from
+the live engine role so an already-running session does not stay stuck on the
+worker profile), re-mints its graft token as `kind: oversight` (adding
+`mirror:bind` and `mirror:export`, falling back to the deployment's default
+graft source when the session has none), delivers the replacement atomically
+(overwriting the host's `trial-1.token`, updating the pending bootstrap stash,
+or pushing a `GraftToken` frame carrying the token, session id, and endpoint to
+`session-agent` — queued on the `PodLink` if the agent is not attached yet and
+delivered on `Hello { graft_token: true }`, with `session-agent` writing both
+`trial-1.token` and `~/.config/graft/config.toml` at mode `0600`), and revokes
+the previous token at graft only once the replacement is delivered or queued.
+If a connected pod agent predates `graft_token: true`, the unusable new token
+is revoked and the previous token is preserved. Demoting an oversight session
+back to `worker` reverts `mcp_set` to `worker`, removes its `trial-1.token`
+(or pushes `GraftToken { token: null }` to the pod), and revokes the oversight
 token at graft. Both transitions are audited under `target=vogt::audit`
 (`session.graft_token.re_mint` / `session.graft_token.revoke`) without logging
 token values; a mint or revoke failure is logged at `warn` and does not fail
