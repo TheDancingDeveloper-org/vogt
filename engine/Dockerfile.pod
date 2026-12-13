@@ -405,6 +405,7 @@ COPY --chmod=0755 deploy/agent-auth.sh /usr/local/bin/vogt-agent-auth
 COPY --chmod=0755 deploy/claude-session-hook.sh /usr/local/bin/vogt-claude-session-hook
 COPY --chmod=0755 deploy/policy-hook.sh /usr/local/bin/vogt-policy-hook
 COPY --chmod=0755 deploy/session-entrypoint.sh /usr/local/bin/vogt-session-entrypoint
+COPY --chmod=0755 deploy/graft-checkpoint.sh /usr/local/bin/vogt-graft-checkpoint
 COPY --chmod=0755 deploy/agy-profile.sh /usr/local/bin/agy-profile
 COPY --chmod=0755 deploy/git-askpass.sh /usr/local/bin/vogt-git-askpass
 COPY --chmod=0755 deploy/git-forgejo.sh /usr/local/bin/git-forgejo

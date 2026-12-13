@@ -8,11 +8,11 @@ use crate::{
 };
 use k8s_openapi::api::core::v1::{
     Affinity, AppArmorProfile, Capabilities, ConfigMapEnvSource, ConfigMapVolumeSource, Container,
-    EmptyDirVolumeSource, EnvFromSource, EnvVar, EnvVarSource, HostPathVolumeSource, NodeAffinity,
-    NodeSelector, NodeSelectorRequirement, NodeSelectorTerm, PersistentVolumeClaimVolumeSource,
-    Pod, PodSecurityContext, PodSpec, PreferredSchedulingTerm, ResourceRequirements,
-    SeccompProfile, Secret, SecretEnvSource, SecretKeySelector, SecretVolumeSource,
-    SecurityContext, Toleration, Volume, VolumeMount,
+    EmptyDirVolumeSource, EnvFromSource, EnvVar, EnvVarSource, ExecAction, HostPathVolumeSource,
+    Lifecycle, LifecycleHandler, NodeAffinity, NodeSelector, NodeSelectorRequirement,
+    NodeSelectorTerm, PersistentVolumeClaimVolumeSource, Pod, PodSecurityContext, PodSpec,
+    PreferredSchedulingTerm, ResourceRequirements, SeccompProfile, Secret, SecretEnvSource,
+    SecretKeySelector, SecretVolumeSource, SecurityContext, Toleration, Volume, VolumeMount,
 };
 use k8s_openapi::{apimachinery::pkg::apis::meta::v1::OwnerReference, ByteString};
 use kube::config::{KubeConfigOptions, Kubeconfig};
@@ -51,6 +51,15 @@ pub struct PodTemplatePolicy {
     /// (WI-4715). Takes effect only while `ENGINE_POD_TAILNET` is on.
     #[serde(default)]
     pub tailnet: bool,
+    /// This template's size limit on the work tree, workspace tree and private
+    /// tool cache `emptyDir`s (WI-5564), over `ENGINE_POD_WORK_SIZE_LIMIT`.
+    /// A Rust or C++ template whose `target/` outgrows the deployment's 30Gi
+    /// sets it higher; an empty string leaves those volumes unbounded. When it
+    /// raises the limit and the policy names no `ephemeral-storage` limit of
+    /// its own, the pod's `ephemeral-storage` limit rises by the same amount,
+    /// so the larger volume is not evicted by the pod-wide cap instead.
+    #[serde(default)]
+    pub work_size_limit: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -714,12 +723,86 @@ fn bounded_home_dir(cfg: &PodConfig) -> EmptyDirVolumeSource {
     }
 }
 /// An `emptyDir` for build output and the workspace tree, bounded by the
-/// deployment's `work_size_limit` instead of the smaller `tmp_size_limit`.
-fn bounded_work_dir(cfg: &PodConfig) -> EmptyDirVolumeSource {
+/// work limit ([`effective_work_size_limit`]) instead of the smaller
+/// `tmp_size_limit`.
+fn bounded_work_dir(
+    limit: &Option<k8s_openapi::apimachinery::pkg::api::resource::Quantity>,
+) -> EmptyDirVolumeSource {
     EmptyDirVolumeSource {
-        size_limit: cfg.work_size_limit.clone(),
+        size_limit: limit.clone(),
         ..Default::default()
     }
+}
+/// The image's checkpoint script (`deploy/graft-checkpoint.sh`, WI-5564).
+const CHECKPOINT_COMMAND: &str = "/usr/local/bin/vogt-graft-checkpoint";
+/// How long a stopping pod has for its preStop checkpoint before the kubelet
+/// kills it. Kubernetes' default is 30s; a commit of a large slice over the
+/// network needs more. The script bounds its own run below this.
+const CHECKPOINT_GRACE_SECONDS: i64 = 90;
+/// A preStop hook that commits the session's uncommitted graft work as a
+/// draft on the server before the pod goes (WI-5564), so a deleted, hibernated
+/// or deadline-stopped pod does not take that work with it. The script does
+/// nothing in a pod without a graft workspace, and never fails the stop.
+fn checkpoint_lifecycle() -> Lifecycle {
+    Lifecycle {
+        pre_stop: Some(LifecycleHandler {
+            exec: Some(ExecAction {
+                command: Some(vec![
+                    CHECKPOINT_COMMAND.into(),
+                    "--reason".into(),
+                    "pre-stop".into(),
+                ]),
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+/// The work-volume limit for one template: its policy's `work_size_limit`
+/// when set (empty is unbounded), else the deployment's.
+fn effective_work_size_limit(
+    cfg: &PodConfig,
+    policy: Option<&PodTemplatePolicy>,
+) -> Option<k8s_openapi::apimachinery::pkg::api::resource::Quantity> {
+    match policy.and_then(|p| p.work_size_limit.as_deref()) {
+        Some("") => None,
+        Some(v) => Some(k8s_openapi::apimachinery::pkg::api::resource::Quantity(
+            v.into(),
+        )),
+        None => cfg.work_size_limit.clone(),
+    }
+}
+/// The container's limits: the deployment's merged with the policy's, with
+/// `ephemeral-storage` raised by however much the policy's work limit exceeds
+/// the deployment's (WI-5564), unless the policy set that limit itself. An
+/// unbounded work volume leaves the pod-wide cap as the only bound, so it is
+/// not raised then.
+fn container_limits(cfg: &PodConfig, policy: Option<&PodTemplatePolicy>) -> ResourceMap {
+    use crate::pod_placement::bytes;
+    let mut limits = merge_resources(
+        &cfg.resource_limits,
+        policy.and_then(|p| p.resource_limits.as_ref()),
+    );
+    let policy_sets_eph = policy
+        .and_then(|p| p.resource_limits.as_ref())
+        .is_some_and(|l| l.contains_key("ephemeral-storage"));
+    let extra = effective_work_size_limit(cfg, policy)
+        .and_then(|q| bytes(&q.0))
+        .zip(cfg.work_size_limit.as_ref().and_then(|q| bytes(&q.0)))
+        .and_then(|(want, default)| want.checked_sub(default))
+        .filter(|extra| *extra > 0);
+    if let (false, Some(extra)) = (policy_sets_eph, extra) {
+        if let Some(eph) = limits.get("ephemeral-storage").and_then(|q| bytes(&q.0)) {
+            limits.insert(
+                "ephemeral-storage".into(),
+                k8s_openapi::apimachinery::pkg::api::resource::Quantity(format!(
+                    "{}Mi",
+                    (eph + extra) >> 20
+                )),
+            );
+        }
+    }
+    limits
 }
 /// Reads one size-limit knob: unset keeps the default, empty disables the
 /// limit, and anything that is not a quantity is a startup error.
@@ -1109,6 +1192,14 @@ impl PodConfig {
                             )));
                         }
                     }
+                }
+            }
+            if let Some(v) = policy.work_size_limit.as_deref() {
+                if !v.is_empty() && !is_size_quantity(v) {
+                    return Err(ApiError::Config(format!(
+                        "ENGINE_POD_TEMPLATE_POLICIES: {template}.work_size_limit \
+                         must be a quantity such as 80Gi, got {v:?}"
+                    )));
                 }
             }
             if policy.active_deadline_seconds.is_some_and(|s| s <= 0) {
@@ -2439,6 +2530,7 @@ pub fn pod_template(
     }
     let mut mounts = Vec::new();
     let mut volumes = Vec::new();
+    let work_limit = effective_work_size_limit(cfg, policy);
     // The workspace tree (WI-3373) is a pod-local emptyDir built by an init
     // container and mounted read-only here. The session's clone keeps its own
     // writable emptyDir at `<dir>/session`, a nested mount beneath the
@@ -2453,7 +2545,7 @@ pub fn pod_template(
         });
         volumes.push(Volume {
             name: WORKSPACE_VOLUME.into(),
-            empty_dir: Some(bounded_work_dir(cfg)),
+            empty_dir: Some(bounded_work_dir(&work_limit)),
             ..Default::default()
         });
         // `~/Working/notes` must be writable although the tree is not (the
@@ -2479,7 +2571,7 @@ pub fn pod_template(
     });
     volumes.push(Volume {
         name: PRIVATE_CACHE_VOLUME.into(),
-        empty_dir: Some(bounded_work_dir(cfg)),
+        empty_dir: Some(bounded_work_dir(&work_limit)),
         ..Default::default()
     });
     if !cfg.cache_pvc.is_empty() {
@@ -2567,7 +2659,11 @@ pub fn pod_template(
             bounded_home_dir(cfg),
         ),
         ("session-tmp", TMP_MOUNT.to_string(), bounded_empty_dir(cfg)),
-        ("session-work", cfg.work_dir(), bounded_work_dir(cfg)),
+        (
+            "session-work",
+            cfg.work_dir(),
+            bounded_work_dir(&work_limit),
+        ),
         (
             "session-run",
             RUNTIME_MOUNT.to_string(),
@@ -2661,10 +2757,7 @@ pub fn pod_template(
                         &cfg.resource_requests,
                         policy.and_then(|p| p.resource_requests.as_ref()),
                     );
-                    let limits = merge_resources(
-                        &cfg.resource_limits,
-                        policy.and_then(|p| p.resource_limits.as_ref()),
-                    );
+                    let limits = container_limits(cfg, policy);
                     ResourceRequirements {
                         requests: (!requests.is_empty()).then_some(requests),
                         limits: (!limits.is_empty()).then_some(limits),
@@ -2682,8 +2775,10 @@ pub fn pod_template(
                     app_armor_profile: agent_apparmor_profile(template),
                     ..Default::default()
                 }),
+                lifecycle: Some(checkpoint_lifecycle()),
                 ..Default::default()
             }],
+            termination_grace_period_seconds: Some(CHECKPOINT_GRACE_SECONDS),
             service_account_name: Some(cfg.service_account.clone()),
             automount_service_account_token: Some(false),
             security_context: Some(PodSecurityContext {
@@ -6953,6 +7048,110 @@ mod tests {
             .unwrap();
         assert_eq!(limits["ephemeral-storage"].0, "80Gi");
         assert_eq!(limits["cpu"].0, "1");
+    }
+
+    fn work_volume_limits(spec: &PodSpec) -> Vec<(String, Option<String>)> {
+        spec.volumes
+            .as_ref()
+            .unwrap()
+            .iter()
+            .filter(|v| v.name == "session-work" || v.name == PRIVATE_CACHE_VOLUME)
+            .map(|v| {
+                (
+                    v.name.clone(),
+                    v.empty_dir
+                        .as_ref()
+                        .unwrap()
+                        .size_limit
+                        .as_ref()
+                        .map(|q| q.0.clone()),
+                )
+            })
+            .collect()
+    }
+
+    fn ephemeral_limit(spec: &PodSpec) -> String {
+        spec.containers[0]
+            .resources
+            .as_ref()
+            .unwrap()
+            .limits
+            .as_ref()
+            .unwrap()["ephemeral-storage"]
+            .0
+            .clone()
+    }
+
+    #[test]
+    fn a_template_policy_raises_the_work_limit_and_the_pod_cap_with_it() {
+        // WI-5564: a Rust template outgrows 30Gi; its policy raises the work
+        // volumes and the pod-wide ephemeral cap by the same 50Gi.
+        let cfg = with_policy(r#"{"Pod":{"work_size_limit":"80Gi"}}"#).unwrap();
+        let spec = pod_template_for(&cfg).spec.unwrap();
+        let work = work_volume_limits(&spec);
+        assert_eq!(work.len(), 2, "{work:?}");
+        assert!(
+            work.iter().all(|(_, l)| l.as_deref() == Some("80Gi")),
+            "{work:?}"
+        );
+        assert_eq!(ephemeral_limit(&spec), "92160Mi");
+        // The policy's own ephemeral limit wins over the raise.
+        let cfg = with_policy(
+            r#"{"Pod":{"work_size_limit":"80Gi","resource_limits":{"ephemeral-storage":"100Gi"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            ephemeral_limit(&pod_template_for(&cfg).spec.unwrap()),
+            "100Gi"
+        );
+        // Empty is unbounded and leaves the pod cap alone; lower never raises.
+        let cfg = with_policy(r#"{"Pod":{"work_size_limit":""}}"#).unwrap();
+        let spec = pod_template_for(&cfg).spec.unwrap();
+        assert!(work_volume_limits(&spec).iter().all(|(_, l)| l.is_none()));
+        assert_eq!(ephemeral_limit(&spec), "40Gi");
+        let cfg = with_policy(r#"{"Pod":{"work_size_limit":"20Gi"}}"#).unwrap();
+        let spec = pod_template_for(&cfg).spec.unwrap();
+        assert!(work_volume_limits(&spec)
+            .iter()
+            .all(|(_, l)| l.as_deref() == Some("20Gi")));
+        assert_eq!(ephemeral_limit(&spec), "40Gi");
+        // No policy keeps the deployment's 30Gi.
+        let spec = pod_template_for(&PodConfig::default()).spec.unwrap();
+        assert!(work_volume_limits(&spec)
+            .iter()
+            .all(|(_, l)| l.as_deref() == Some("30Gi")));
+    }
+
+    #[test]
+    fn a_template_work_limit_that_is_not_a_quantity_is_refused() {
+        let e = with_policy(r#"{"Pod":{"work_size_limit":"lots"}}"#).unwrap_err();
+        assert!(e.to_string().contains("work_size_limit"), "{e}");
+    }
+
+    #[test]
+    fn the_session_container_checkpoints_graft_work_before_it_stops() {
+        let spec = pod_template_for(&PodConfig::default()).spec.unwrap();
+        let hook = spec.containers[0]
+            .lifecycle
+            .as_ref()
+            .and_then(|l| l.pre_stop.as_ref())
+            .and_then(|h| h.exec.as_ref())
+            .and_then(|e| e.command.clone())
+            .unwrap();
+        assert_eq!(
+            hook,
+            vec![
+                CHECKPOINT_COMMAND.to_string(),
+                "--reason".into(),
+                "pre-stop".into()
+            ]
+        );
+        assert_eq!(
+            spec.termination_grace_period_seconds,
+            Some(CHECKPOINT_GRACE_SECONDS)
+        );
+        // The script's own graft calls (60s default) fit inside the grace.
+        const { assert!(CHECKPOINT_GRACE_SECONDS > 60) };
     }
 
     #[test]
