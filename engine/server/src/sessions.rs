@@ -1331,6 +1331,9 @@ impl SessionRegistry {
             .source
             .as_ref()
             .is_some_and(|s| s.kind() == SourceKind::Graft);
+        let oversight_default_graft =
+            spec.role == SessionRole::Oversight && source.kind() == SourceKind::Graft;
+        let mint_for_session = graft_source || oversight_default_graft;
         let git_source = spec.source.is_some() && !graft_source;
         let (created_tx, created_rx) = tokio::sync::oneshot::channel::<Result<()>>();
         // Only the API start (`create_pod_checked`) takes this back out; every
@@ -1354,13 +1357,13 @@ impl SessionRegistry {
                 // bootstrap token. The provider keeps it so the pod's teardown
                 // can revoke it, even after an engine restart adopted the pod.
                 let created = async {
-                    if provider.mints_credentials() && !git_source && !graft_source {
+                    if provider.mints_credentials() && !git_source && !mint_for_session {
                         note_graft_token_unavailable(
                             &link,
                             id,
                             "the project names no graft source",
                         );
-                    } else if provider.mints_credentials() && graft_source {
+                    } else if provider.mints_credentials() && mint_for_session {
                         // A mint failure refuses the start (WI-5133): a pod
                         // without its token boots an empty workspace and
                         // burns the session, so no pod is created and the
@@ -1888,16 +1891,25 @@ impl SessionRegistry {
         if self.runs_in_pod(spec.template.as_deref(), spec.placement.as_deref()) {
             return Ok(());
         }
-        let Some(source) = spec
+        let registry = self.source_registry()?;
+        let source = spec
             .source
-            .as_ref()
+            .clone()
             .filter(|source| source.kind() == SourceKind::Graft)
-        else {
+            .or_else(|| {
+                (spec.role == SessionRole::Oversight)
+                    .then(|| {
+                        registry
+                            .default_source()
+                            .filter(|source| source.kind() == SourceKind::Graft)
+                    })
+                    .flatten()
+            });
+        let Some(source) = source else {
             return Ok(());
         };
-        let registry = self.source_registry()?;
         let provider = registry
-            .for_source(source)
+            .for_source(&source)
             .map_err(|e| ApiError::BadRequest(e.to_string()))?;
         if !provider.mints_credentials() {
             return Ok(());
@@ -1917,7 +1929,7 @@ impl SessionRegistry {
             Ok(home) => {
                 crate::host_graft::HostGraftCredential::provision(
                     Arc::clone(&provider),
-                    source,
+                    &source,
                     &request,
                     &home,
                 )
@@ -4894,6 +4906,16 @@ impl SessionRegistry {
         } else {
             None
         };
+        // Promoting a worker to oversight lifts its recorded MCP set to `full`
+        // so summaries and subsequent wakes carry the oversight tool set;
+        // demoting reverts it to `worker` (WI-5536).
+        let next_mcp_set = if oversight && !was_oversight {
+            Some(crate::mcp_set::McpSet::Full.name().to_string())
+        } else if was_oversight && !oversight {
+            Some(crate::mcp_set::McpSet::Worker.name().to_string())
+        } else {
+            None
+        };
         if let Some(session) = live.as_ref() {
             session.set_role(role);
             if let Some(keep) = pin {
@@ -4901,6 +4923,9 @@ impl SessionRegistry {
             }
             if let Some(ref kinds) = next_wake_on {
                 session.set_wake_on(kinds.clone());
+            }
+            if let Some(ref mcp_set) = next_mcp_set {
+                session.set_mcp_set(Some(mcp_set.clone()));
             }
         }
         let updated = self.records.get_mut(&id).map(|mut record| {
@@ -4910,6 +4935,9 @@ impl SessionRegistry {
             }
             if let Some(ref kinds) = next_wake_on {
                 record.wake_on = kinds.clone();
+            }
+            if let Some(ref mcp_set) = next_mcp_set {
+                record.mcp_set = Some(mcp_set.clone());
             }
             record.clone()
         });
@@ -4983,31 +5011,53 @@ impl SessionRegistry {
         role: SessionRole,
     ) {
         let oversight = role == SessionRole::Oversight;
-        if was_oversight == oversight {
-            return;
-        }
         if !self.sessions.contains_key(&id) {
             return;
         }
         let Some(record) = self.records.get(&id).map(|r| r.clone()) else {
             return;
         };
-        let Some(source) = record
-            .source
-            .as_ref()
-            .filter(|s| s.kind() == SourceKind::Graft)
-        else {
-            return;
-        };
         let Ok(registry) = self.source_registry() else {
             return;
         };
-        let Ok(provider) = registry.for_source(source) else {
+        let source = record
+            .source
+            .clone()
+            .filter(|s| s.kind() == SourceKind::Graft)
+            .or_else(|| {
+                registry
+                    .default_source()
+                    .filter(|s| s.kind() == SourceKind::Graft)
+            });
+        let Some(source) = source else {
+            return;
+        };
+        let Ok(provider) = registry.for_source(&source) else {
             return;
         };
         if !provider.mints_credentials() {
             return;
         }
+        if was_oversight == oversight {
+            // Re-applying `worker` is always a no-op; re-applying `oversight`
+            // is a no-op when the session already holds a credential, but
+            // heals a missing oversight credential (WI-5536).
+            if !oversight || provider.held_credential(id).is_some() {
+                return;
+            }
+        }
+        let endpoint = match &source.location {
+            vogt_engine_contract::source::SourceLocation::Graft { endpoint, .. }
+                if !endpoint.is_empty() =>
+            {
+                Some(endpoint.clone())
+            }
+            _ => provider
+                .pod_env(&source)
+                .into_iter()
+                .find(|(k, _)| k == "GRAFT_ENDPOINT")
+                .map(|(_, v)| v),
+        };
         let auth = crate::agent_stream::global();
         let is_pod = auth.pod(id).is_some();
 
@@ -5027,49 +5077,69 @@ impl SessionRegistry {
                 )
             });
             if is_pod {
-                match provider.mint_credential(source, &request).await {
+                match provider.mint_credential(&source, &request).await {
                     Ok(new_handle) => {
-                        if auth.bootstrap_pending(id).await {
+                        let delivered = if auth.bootstrap_pending(id).await {
                             auth.stash_source_credential(id, new_handle.clone()).await;
                             if let Some(ref sref) = request.session_ref {
                                 auth.issue_graft_session(id, sref.clone()).await;
                             }
-                        } else if let Ok(Some(token_str)) =
-                            crate::source_provider::read_credential(&new_handle)
-                        {
-                            if !auth.push_graft_token(
-                                id,
-                                Some(token_str),
-                                request.session_ref.clone(),
-                            ) {
-                                tracing::warn!(
-                                    target: "vogt::audit",
-                                    event = "session.graft_token.re_mint",
-                                    session_id = %id,
-                                    role = "oversight",
-                                    "re-minted oversight graft token, but pod agent is not attached or predates live token updates"
-                                );
+                            Some("stashed")
+                        } else {
+                            match crate::source_provider::read_credential(&new_handle) {
+                                Ok(Some(token_str)) => match auth.push_graft_token(
+                                    id,
+                                    Some(token_str),
+                                    request.session_ref.clone(),
+                                    endpoint.clone(),
+                                ) {
+                                    crate::agent_stream::PushGraftTokenOutcome::Sent => Some("ok"),
+                                    crate::agent_stream::PushGraftTokenOutcome::Queued => {
+                                        Some("queued")
+                                    }
+                                    crate::agent_stream::PushGraftTokenOutcome::Unsupported => None,
+                                },
+                                _ => None,
                             }
-                        }
-                        if let Some((old, _)) = old_revoke {
-                            if let Err(e) = old.revoke().await {
-                                tracing::warn!(
-                                    target: "vogt::audit",
-                                    event = "session.graft_token.revoke",
-                                    session_id = %id,
-                                    error = %e,
-                                    "could not revoke previous graft token after oversight promotion"
-                                );
+                        };
+                        if let Some(outcome) = delivered {
+                            if let Some((old, _)) = old_revoke {
+                                if let Err(e) = old.revoke().await {
+                                    tracing::warn!(
+                                        target: "vogt::audit",
+                                        event = "session.graft_token.revoke",
+                                        session_id = %id,
+                                        error = %e,
+                                        "could not revoke previous graft token after oversight promotion"
+                                    );
+                                }
                             }
+                            tracing::info!(
+                                target: "vogt::audit",
+                                event = "session.graft_token.re_mint",
+                                session_id = %id,
+                                role = "oversight",
+                                outcome,
+                                "re-minted pod session graft token for oversight role"
+                            );
+                        } else {
+                            // Never revoke the pod's existing token when the
+                            // replacement could not be delivered (e.g. older
+                            // agent without `graft_token: true`): revoke the
+                            // unusable new token and restore the previous one.
+                            let _ = provider.revoke_credential(&new_handle).await;
+                            if let Some((old, old_path)) = old_revoke {
+                                old.restore_to(&old_path);
+                            }
+                            tracing::warn!(
+                                target: "vogt::audit",
+                                event = "session.graft_token.re_mint",
+                                session_id = %id,
+                                role = "oversight",
+                                outcome = "unsupported",
+                                "re-minted oversight graft token could not be delivered to pod agent; kept previous token"
+                            );
                         }
-                        tracing::info!(
-                            target: "vogt::audit",
-                            event = "session.graft_token.re_mint",
-                            session_id = %id,
-                            role = "oversight",
-                            outcome = "ok",
-                            "re-minted pod session graft token for oversight role"
-                        );
                     }
                     Err(e) => {
                         if let Some((old, old_path)) = old_revoke {
@@ -5095,7 +5165,7 @@ impl SessionRegistry {
                     Ok(home) => {
                         crate::host_graft::HostGraftCredential::provision(
                             Arc::clone(&provider),
-                            source,
+                            &source,
                             &request,
                             &home,
                         )
@@ -5144,7 +5214,7 @@ impl SessionRegistry {
             }
         } else if is_pod {
             let _ = auth.take_source_credential(id).await;
-            let _ = auth.push_graft_token(id, None, record.session_ref.clone());
+            let _ = auth.push_graft_token(id, None, record.session_ref.clone(), None);
             if let Some(held) = provider.held_credential(id) {
                 match provider.revoke_credential(&held).await {
                     Ok(()) => tracing::info!(
@@ -9822,12 +9892,14 @@ mod host_placement_tests {
             assert!(!mints[0].scopes().iter().any(|s| s == "mirror:bind"));
         }
 
-        // Promote to oversight: re-mints oversight token and revokes old one.
+        // Promote to oversight: re-mints oversight token, updates mcp_set to
+        // `full`, and revokes old one.
         let promoted = sessions
             .set_role_with_wake_on_and_graft(created.id, SessionRole::Oversight, None)
             .await
             .unwrap();
         assert_eq!(promoted.role, SessionRole::Oversight);
+        assert_eq!(promoted.mcp_set.as_deref(), Some("full"));
         assert_eq!(std::fs::read_to_string(&token_path).unwrap(), "tok-2");
         {
             let mints = minter.mints.lock().unwrap();
@@ -9839,7 +9911,7 @@ mod host_placement_tests {
         }
         assert_eq!(*minter.revokes.lock().unwrap(), vec!["tok-1".to_string()]);
 
-        // Re-applying oversight is a no-op for the graft token.
+        // Re-applying oversight while a token is already held is a no-op.
         sessions
             .set_role_with_wake_on_and_graft(created.id, SessionRole::Oversight, None)
             .await
@@ -9847,16 +9919,113 @@ mod host_placement_tests {
         assert_eq!(minter.mints.lock().unwrap().len(), 2);
         assert_eq!(minter.revokes.lock().unwrap().len(), 1);
 
-        // Demoting to worker revokes the oversight token and removes its file.
+        // Demoting to worker revokes the oversight token, reverts mcp_set to
+        // `worker`, and removes its file.
         let demoted = sessions
             .set_role_with_wake_on_and_graft(created.id, SessionRole::Worker, None)
             .await
             .unwrap();
         assert_eq!(demoted.role, SessionRole::Worker);
+        assert_eq!(demoted.mcp_set.as_deref(), Some("worker"));
         assert!(!token_path.exists());
         assert_eq!(
             *minter.revokes.lock().unwrap(),
             vec!["tok-1".to_string(), "tok-2".to_string()]
         );
+
+        // Re-promoting to oversight after demotion re-mints an oversight token
+        // and restores the token file.
+        let repromoted = sessions
+            .set_role_with_wake_on_and_graft(created.id, SessionRole::Oversight, None)
+            .await
+            .unwrap();
+        assert_eq!(repromoted.role, SessionRole::Oversight);
+        assert_eq!(repromoted.mcp_set.as_deref(), Some("full"));
+        assert_eq!(std::fs::read_to_string(&token_path).unwrap(), "tok-3");
+        assert_eq!(minter.mints.lock().unwrap().len(), 3);
+        assert!(minter.mints.lock().unwrap()[2].oversight);
+    }
+
+    /// WI-5536: promoting a session whose record has no explicit graft source
+    /// still mints an oversight-kind graft token (with `mirror:bind` and
+    /// `mirror:export`) from the deployment's default graft source.
+    #[tokio::test]
+    async fn promoting_session_without_explicit_source_mints_oversight_token_from_default() {
+        use crate::graft_mint::{GraftMinter, GraftToken, MintFuture, RevokeFuture, SessionGrant};
+        use crate::graft_provider::{GraftProvider, GraftSettings};
+        use std::sync::Mutex;
+
+        struct RecordingMinter {
+            mints: Mutex<Vec<SessionGrant>>,
+            revokes: Mutex<Vec<String>>,
+        }
+        impl GraftMinter for RecordingMinter {
+            fn mint<'a>(&'a self, grant: &'a SessionGrant) -> MintFuture<'a> {
+                self.mints.lock().unwrap().push(grant.clone());
+                Box::pin(async move { Ok(GraftToken::new("oversight-default-tok")) })
+            }
+            fn revoke<'a>(&'a self, _session: Uuid, token: &'a GraftToken) -> RevokeFuture<'a> {
+                self.revokes.lock().unwrap().push(token.expose().to_owned());
+                Box::pin(async move { Ok(()) })
+            }
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let state_dir = tmp.path().join("state");
+        let graft_home = tmp.path().join("graft-home");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::create_dir_all(&graft_home).unwrap();
+
+        let sessions = registry(state_dir.clone(), |cfg| {
+            cfg.host_placement.graft_config_home = Some(graft_home.clone());
+        });
+        let _cleanup = StopOnDrop(&sessions);
+
+        let minter = Arc::new(RecordingMinter {
+            mints: Mutex::new(Vec::new()),
+            revokes: Mutex::new(Vec::new()),
+        });
+        let provider: Arc<dyn crate::source_provider::SourceProvider> = Arc::new(
+            GraftProvider::with_minter(&state_dir, minter.clone()).with_settings(GraftSettings {
+                endpoint: Some("http://graft-dev.invalid:17888".into()),
+                mint_enabled: true,
+                ..GraftSettings::default()
+            }),
+        );
+        sessions.install_source_provider(provider);
+
+        let session_ref = "ses_01TESTNOSOURCEPROMO0000000".to_string();
+        let spec = SessionSpec {
+            name: "no-source-promote".into(),
+            command: Some(vec!["/bin/sh".into(), "-c".into(), "sleep 30".into()]),
+            source: None,
+            session_ref: Some(session_ref.clone()),
+            role: SessionRole::Worker,
+            ..Default::default()
+        };
+        let created = sessions.create_launched(spec, true, None).await.unwrap();
+        // Worker with no source gets no token at start.
+        assert!(minter.mints.lock().unwrap().is_empty());
+
+        let token_path = graft_home
+            .join("graft/sessions")
+            .join(&session_ref)
+            .join("trial-1.token");
+        assert!(!token_path.exists());
+
+        // Promoting to oversight mints an oversight token using the default source.
+        let promoted = sessions
+            .set_role_with_wake_on_and_graft(created.id, SessionRole::Oversight, None)
+            .await
+            .unwrap();
+        assert_eq!(promoted.role, SessionRole::Oversight);
+        assert_eq!(
+            std::fs::read_to_string(&token_path).unwrap(),
+            "oversight-default-tok"
+        );
+        let mints = minter.mints.lock().unwrap();
+        assert_eq!(mints.len(), 1);
+        assert!(mints[0].oversight);
+        assert!(mints[0].scopes().iter().any(|s| s == "mirror:export"));
     }
 }
