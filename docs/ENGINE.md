@@ -6443,6 +6443,42 @@ per-volume cap stops one directory from filling the pod on its own. Keep
 `ENGINE_POD_WORK_SIZE_LIMIT` below the pod's `ephemeral-storage` limit so one
 work volume at its cap cannot on its own push the pod past it.
 
+**Per-template work limit (WI-5564).** A template policy in
+`ENGINE_POD_TEMPLATE_POLICIES` may set `work_size_limit` (a quantity, or `""`
+for unbounded) to override `ENGINE_POD_WORK_SIZE_LIMIT` for that template's
+pods, for Rust or C++ templates whose `target/` outgrows `30Gi`, for example
+`{"claude-rust":{"work_size_limit":"80Gi"}}`. When it raises the limit and the
+policy sets no `ephemeral-storage` limit of its own, the pod's
+`ephemeral-storage` limit rises by the same amount (`40Gi` + `50Gi` = `90Gi`
+here), so the larger volume is not evicted by the pod-wide cap instead. An
+unbounded or lower value leaves the pod cap alone. A malformed value stops the
+engine at startup.
+
+**Checkpointing graft work on stop (WI-5564).** Pod volumes are `emptyDir`s,
+so a pod that goes takes its uncommitted work with it. To keep that work, a
+graft session's uncommitted changes are committed as drafts on the graft
+server by `vogt-graft-checkpoint` (`engine/deploy/graft-checkpoint.sh`):
+
+- The session container has a `preStop` hook that runs one checkpoint
+  (`--reason pre-stop`) when the pod is deleted, hibernated or stopped at its
+  deadline. `terminationGracePeriodSeconds` is `90` so the commit has time;
+  each graft call in the script is bounded by
+  `VOGT_GRAFT_CHECKPOINT_TIMEOUT` (default `60` seconds).
+- The entrypoint also starts a background loop that checkpoints every
+  `VOGT_GRAFT_CHECKPOINT_INTERVAL` seconds (default `900`, `0` turns it
+  off), because the kubelet can skip `preStop` on an eviction (a volume over
+  its `sizeLimit`, node pressure) and an OOM kill runs no hook.
+- The entrypoint writes `/run/vogt/graft-checkpoint.env` (the workspace root
+  and the token file's path, never a token) once its graft clone succeeds.
+  Without that file (git sources, a failed clone, no token) the script does
+  nothing. It always exits `0`, so it never blocks a pod from stopping.
+
+A checkpoint is an ordinary draft on the session's stack, with the message
+`vogt checkpoint (<reason>): uncommitted work at <time>` and the metadata
+`vogt.checkpoint=<reason>`. A session that resumes the workspace (`g workspace
+open`) carries on from it. Squash checkpoints into the real change
+(`g stack squash`) before `g land`. A clean workspace is never committed.
+
 **Workspace tree (WI-3373, WI-3374; engine-served since WI-4127).** Off by
 default. With `ENGINE_POD_WORKSPACE=1`, the engine adds a `workspace-config`
 init container and a pod-local `emptyDir`, and mounts that volume read-only at
