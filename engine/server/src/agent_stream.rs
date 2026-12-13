@@ -219,6 +219,41 @@ pub struct PodLink {
     /// The attached agent said in its hello that it accepts live `GraftToken`
     /// updates (WI-5065).
     agent_graft_token: AtomicBool,
+    /// Latest live `GraftToken` update waiting for a pod agent to connect or
+    /// reconnect (WI-5536). Replaced by any newer update and drained on `Hello`.
+    pending_graft_token: parking_lot::Mutex<Option<PendingGraftToken>>,
+}
+
+/// A live `GraftToken` update queued while a pod's stream is not attached
+/// (WI-5536). `Debug` redacts the token value.
+#[derive(Clone, PartialEq, Eq)]
+struct PendingGraftToken {
+    token: Option<String>,
+    session: Option<String>,
+    endpoint: Option<String>,
+}
+
+impl std::fmt::Debug for PendingGraftToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingGraftToken")
+            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
+            .field("session", &self.session)
+            .field("endpoint", &self.endpoint)
+            .finish()
+    }
+}
+
+/// Outcome of pushing a live `GraftToken` update to a pod (WI-5536).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PushGraftTokenOutcome {
+    /// Queued onto the currently attached agent's command channel.
+    Sent,
+    /// Agent is not attached right now (or its queue rejected the send); the
+    /// update is held on the `PodLink` and delivered on the next `Hello`.
+    Queued,
+    /// No pod link exists, or the attached agent did not advertise
+    /// `graft_token: true` in `Hello` and cannot parse `Frame::GraftToken`.
+    Unsupported,
 }
 
 /// Why a proxied file op got no answer from the pod agent (WI-4867).
@@ -290,6 +325,7 @@ impl PodLink {
             next_file_id: AtomicU64::new(1),
             agent_files: AtomicBool::new(false),
             agent_graft_token: AtomicBool::new(false),
+            pending_graft_token: parking_lot::Mutex::new(None),
         }
     }
 
@@ -1244,21 +1280,45 @@ impl AgentAuth {
     }
 
     /// Push a replacement (or removal, when `token` is `None`) graft token to
-    /// an attached pod agent that advertised `graft_token` support (WI-5065).
-    /// Returns `true` if queued to the agent.
+    /// an attached pod agent that advertised `graft_token` support (WI-5065,
+    /// WI-5536). If the pod is not connected yet (e.g. between bootstrap and
+    /// `Hello`, or mid-reconnect), stash the update on `PodLink` so `relay()`
+    /// delivers it on `Hello`.
     pub fn push_graft_token(
         &self,
         id: Uuid,
         token: Option<String>,
         session: Option<String>,
-    ) -> bool {
+        endpoint: Option<String>,
+    ) -> PushGraftTokenOutcome {
         let Some(link) = self.pod(id) else {
-            return false;
+            return PushGraftTokenOutcome::Unsupported;
         };
-        if !link.is_connected() || !link.agent_graft_token.load(Ordering::Acquire) {
-            return false;
+        if link.is_connected() {
+            if !link.agent_graft_token.load(Ordering::Acquire) {
+                return PushGraftTokenOutcome::Unsupported;
+            }
+            *link.pending_graft_token.lock() = None;
+            if self
+                .send(
+                    id,
+                    Frame::GraftToken {
+                        token: token.clone(),
+                        session: session.clone(),
+                        endpoint: endpoint.clone(),
+                    },
+                )
+                .is_ok()
+            {
+                return PushGraftTokenOutcome::Sent;
+            }
         }
-        self.send(id, Frame::GraftToken { token, session }).is_ok()
+        *link.pending_graft_token.lock() = Some(PendingGraftToken {
+            token,
+            session,
+            endpoint,
+        });
+        PushGraftTokenOutcome::Queued
     }
 
     /// Forget the stream, unless a newer registration has replaced `link`.
@@ -1934,6 +1994,18 @@ where
     // engine holds, so a woken or redialled pod matches the viewer's terminal.
     if let Some((cols, rows)) = link.pty_size() {
         let _ = tx.try_send(Frame::Resize { cols, rows });
+    }
+    // A live graft token update queued while the pod was between bootstrap and
+    // attach (or reconnecting) is delivered as soon as a supporting agent
+    // completes its hello (WI-5536).
+    if link.agent_graft_token.load(Ordering::Acquire) {
+        if let Some(pending) = link.pending_graft_token.lock().take() {
+            let _ = tx.try_send(Frame::GraftToken {
+                token: pending.token,
+                session: pending.session,
+                endpoint: pending.endpoint,
+            });
+        }
     }
     let mut resync = ResyncGate::default();
     // Output is acknowledged only once the log holds it: `owed` is the offset
@@ -3258,5 +3330,100 @@ mod tests {
             std::fs::read(&log).unwrap(),
             b"alphabeta\r\n[4 bytes lost]\r\ngammadeltaepsilon"
         );
+    }
+
+    /// WI-5536: a live `GraftToken` pushed while a pod is disconnected is
+    /// queued on the `PodLink` and delivered as soon as a supporting agent
+    /// sends `Hello { graft_token: true }`; an already-connected agent gets it
+    /// immediately; an agent without `graft_token: true` returns `Unsupported`.
+    #[tokio::test]
+    async fn push_graft_token_queues_until_hello_and_checks_capability() {
+        let auth = Arc::new(AgentAuth::default());
+        let id = Uuid::new_v4();
+        let (_link, _reader) = auth.register_pod(id);
+
+        // Before the agent connects, pushing queues the update.
+        assert_eq!(
+            auth.push_graft_token(
+                id,
+                Some("oversight-tok-1".into()),
+                Some("ses_QUEUED".into()),
+                Some("http://graft-dev.graft-dev.svc:17888".into()),
+            ),
+            PushGraftTokenOutcome::Queued
+        );
+
+        // Connect an agent advertising `graft_token: true`: it receives the
+        // queued frame immediately after `Hello`.
+        let mut agent = connect(&auth, id).await;
+        let (frames, closed) = agent.drain().await;
+        assert!(!closed);
+        assert_eq!(
+            frames,
+            vec![Frame::GraftToken {
+                token: Some("oversight-tok-1".into()),
+                session: Some("ses_QUEUED".into()),
+                endpoint: Some("http://graft-dev.graft-dev.svc:17888".into()),
+            }]
+        );
+
+        // While connected, pushing delivers immediately (`Sent`).
+        assert_eq!(
+            auth.push_graft_token(
+                id,
+                Some("oversight-tok-2".into()),
+                Some("ses_LIVE".into()),
+                Some("http://graft-dev.graft-dev.svc:17888".into()),
+            ),
+            PushGraftTokenOutcome::Sent
+        );
+        let (live_frames, closed) = agent.drain().await;
+        assert!(!closed);
+        assert_eq!(
+            live_frames,
+            vec![Frame::GraftToken {
+                token: Some("oversight-tok-2".into()),
+                session: Some("ses_LIVE".into()),
+                endpoint: Some("http://graft-dev.graft-dev.svc:17888".into()),
+            }]
+        );
+
+        // Connect an older agent that does NOT advertise `graft_token: true`.
+        let old_id = Uuid::new_v4();
+        let (_old_link, _old_reader) = auth.register_pod(old_id);
+        let (to_engine, incoming) = mpsc::unbounded_channel::<axum::extract::ws::Message>();
+        let (outgoing, mut from_engine) = mpsc::unbounded_channel::<axum::extract::ws::Message>();
+        let socket = FakeSocket { incoming, outgoing };
+        let auth_clone = Arc::clone(&auth);
+        tokio::spawn(async move {
+            relay(socket, auth_clone, old_id).await;
+        });
+        let hello = serde_json::to_string(&Frame::Hello {
+            session_id: old_id.to_string(),
+            files: false,
+            graft_token: false,
+        })
+        .unwrap();
+        to_engine
+            .send(axum::extract::ws::Message::Text(hello.into()))
+            .unwrap();
+        // Wait for attach.
+        for _ in 0..50 {
+            if auth.pod(old_id).is_some_and(|l| l.is_connected()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            auth.push_graft_token(
+                old_id,
+                Some("oversight-tok-old".into()),
+                Some("ses_OLD".into()),
+                None,
+            ),
+            PushGraftTokenOutcome::Unsupported
+        );
+        // No GraftToken frame was sent to the older agent.
+        assert!(from_engine.try_recv().is_err());
     }
 }
