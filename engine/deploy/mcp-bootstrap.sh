@@ -1463,6 +1463,74 @@ print(url if isinstance(url, str) else "")
             fi
         fi
     fi
+    # opencode (WI-5563): `opencode mcp add crw --url` upserts a remote entry
+    # into opencode.json ({"mcp": {"crw": {"type": "remote", "url": ...}}}).
+    # opencode has no `mcp remove`, so an owned entry is dropped with jq. Only
+    # the plain opencode.json is read or edited: JSONC is an operator's file.
+    if command -v opencode >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+        local oc_dir="${XDG_CONFIG_HOME:-$HOME/.config}/opencode" tmp
+        if optional_dir "$oc_dir" "opencode config directory" \
+            && optional_dir "${XDG_DATA_HOME:-$HOME/.local/share}/opencode" \
+                "opencode data directory"; then
+            config="$oc_dir/opencode.json"
+            marker="$oc_dir/.vogt-crw-url"
+            current="$(jq -r '.mcp.crw.url // empty' "$config" 2>/dev/null || true)"
+            action="$(crw_action "$current" "$marker")"
+            if [[ "$action" == remove ]]; then
+                tmp="$(mktemp "$oc_dir/.opencode.json.XXXXXX")" || return 0
+                if jq 'del(.mcp.crw)' "$config" >"$tmp" 2>/dev/null; then
+                    mv -f "$tmp" "$config"
+                    rm -f "$marker"
+                else
+                    rm -f "$tmp"
+                    printf 'mcp-bootstrap: opencode removal of crw failed\n' >&2
+                fi
+            elif [[ "$action" == add || "$action" == replace ]]; then
+                if opencode mcp add crw --url "$url" >/dev/null; then
+                    printf '%s' "$url" >"$marker"
+                else
+                    printf 'mcp-bootstrap: opencode registration of crw failed\n' >&2
+                fi
+            fi
+        fi
+    fi
+    # agy (WI-5563): written straight into ~/.gemini/config/mcp_config.json
+    # as .mcpServers.crw.serverUrl, keeping every other entry (see install_agy).
+    if command -v agy >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+        local agy_dir="$HOME/.gemini/config" tmp2 source=/dev/null
+        if optional_dir "$agy_dir" "agy config directory"; then
+            config="$agy_dir/mcp_config.json"
+            marker="$agy_dir/.vogt-crw-url"
+            if [[ -s "$config" ]] && ! jq -e 'type == "object"' "$config" >/dev/null 2>&1; then
+                printf 'mcp-bootstrap: %s is not a JSON object; crw left alone\n' "$config" >&2
+                return 0
+            fi
+            [[ -s "$config" ]] && source="$config"
+            current="$(jq -r '.mcpServers.crw.serverUrl // empty' "$config" 2>/dev/null || true)"
+            action="$(crw_action "$current" "$marker")"
+            if [[ -n "$action" ]]; then
+                tmp2="$(mktemp "$agy_dir/.mcp_config.json.XXXXXX")" || return 0
+                chmod 600 "$tmp2"
+                if jq -n --arg url "$url" --arg action "$action" '
+                        (try input catch {}) as $c
+                        | $c
+                        | .mcpServers = (($c.mcpServers // {})
+                            | if $action == "remove" then del(.crw)
+                              else .crw = {serverUrl: $url} end)' \
+                        "$source" >"$tmp2" 2>/dev/null; then
+                    mv -f "$tmp2" "$config"
+                    if [[ "$action" == remove ]]; then
+                        rm -f "$marker"
+                    else
+                        printf '%s' "$url" >"$marker"
+                    fi
+                else
+                    rm -f "$tmp2"
+                    printf 'mcp-bootstrap: agy registration of crw failed\n' >&2
+                fi
+            fi
+        fi
+    fi
     return 0
 }
 
