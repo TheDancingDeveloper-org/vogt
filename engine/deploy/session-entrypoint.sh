@@ -459,6 +459,23 @@ else
 fi
 [ "$clone_ok" = 1 ] || mkdir -p "$work_dir" || fail "cannot create $work_dir"
 [ -d "$work_dir" ] || fail "the session's cwd is not in the clone: $work_dir"
+# WI-5564: a graft session's uncommitted work outlives the pod as checkpoint
+# drafts. The state file names the workspace root and the token file (paths
+# only) for vogt-graft-checkpoint, which the pod's preStop hook runs; a
+# background loop also checkpoints every VOGT_GRAFT_CHECKPOINT_INTERVAL
+# seconds, since a kubelet eviction can skip preStop.
+if [ "$clone_ok" = 1 ] && [ "$source_kind" = graft ]; then
+  checkpoint_state=${VOGT_GRAFT_CHECKPOINT_STATE:-/run/vogt/graft-checkpoint.env}
+  if mkdir -p "$(dirname "$checkpoint_state")" 2>/dev/null &&
+    printf 'dir=%s\ntoken=%s\n' "$clone_dir" "$source_token_file" >"$checkpoint_state" 2>/dev/null; then
+    chmod 600 "$checkpoint_state"
+    if command -v vogt-graft-checkpoint >/dev/null 2>&1; then
+      VOGT_GRAFT_CHECKPOINT_STATE=$checkpoint_state vogt-graft-checkpoint --loop </dev/null >/dev/null &
+    fi
+  else
+    printf 'session-entrypoint: could not write %s; uncommitted work is not checkpointed\n' "$checkpoint_state" >&2
+  fi
+fi
 # /work is a per-pod emptyDir: kubelet gives it a root-owned mount point even
 # though the pod runs as uid 1000 (fsGroup only sets the group), so git refuses
 # it with "dubious ownership" (exit 128) and the git view below silently fails.
