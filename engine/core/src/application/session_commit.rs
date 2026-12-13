@@ -226,25 +226,35 @@ where
         .map(str::to_string))
 }
 
+/// The caller's live session role in the engine (`"worker"`, `"oversight"`,
+/// …), when the caller is an engine session and the engine answers. `None`
+/// when the caller is not a session or the engine is unreachable or has no
+/// such session.
+pub(crate) fn caller_session_role<C, I>(ctx: &AppContext<C, I>) -> Option<String>
+where
+    C: Clock,
+    I: IdFactory,
+{
+    let engine = ctx.engine.as_ref()?;
+    let id = caller_engine_session_id(ctx).ok()??;
+    engine.get_session(&id).ok()?.map(|found| found.role)
+}
+
 /// Whether the caller is a worker session, by the engine's role for it
 /// (WI-2833). Any caller the engine cannot place, and an engine that is
 /// unreachable or has no such session, is not a worker: the caller keeps the
 /// full tool list. That costs tokens and narrows no call, so failing open here
 /// is safe.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "kept for tests and callers checking the boolean")
+)]
 pub(crate) fn caller_is_worker_session<C, I>(ctx: &AppContext<C, I>) -> bool
 where
     C: Clock,
     I: IdFactory,
 {
-    let Some(engine) = ctx.engine.as_ref() else {
-        return false;
-    };
-    match caller_engine_session_id(ctx) {
-        Ok(Some(id)) => {
-            matches!(engine.get_session(&id), Ok(Some(found)) if found.role == "worker")
-        }
-        _ => false,
-    }
+    caller_session_role(ctx).as_deref() == Some("worker")
 }
 
 /// Who may commit for a session (C14). A person always may. A session may
