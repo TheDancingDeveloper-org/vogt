@@ -2577,6 +2577,23 @@ environment or a log. When the session ends, a rotated token is written back to
 the same secret. If the fetch fails, agy starts at its own login screen and the entrypoint
 logs why.
 
+**Workspace guidance (WI-5586).** agy reads `AGENTS.md`, rules and skills only
+from the working directory up to the git root, and machine-wide ones from
+`~/.gemini/config/`. In a pod with a workspace tree (`VOGT_WORKSPACE_ROOT`) the
+session agent (`session-agent/src/agy_guidance.rs`) copies the guidance above
+the checkout there before agy starts, using the same file walk, confinement and
+oversight-only exclusions as the Codex guidance:
+
+- `AGENTS.md`, `CLAUDE.md` and `.claude/rules/*.md` become
+  `rules/vogt-<nn>-<name>.md` with `trigger: always_on`. A file over agy's
+  24,000-byte rule limit is split; one over 32 KiB is named, not copied.
+- each `.claude/skills/<name>/` becomes `skills/<name>/`.
+
+Staged files carry a marker, and only marked ones are replaced or removed at
+the next start. A rule or skill already there under the same name is kept, and
+the session agent logs it. The checkout's own `CLAUDE.md` and `.claude/` are
+not staged.
+
 **Launching one.** Use `session_start` with:
 
 - `template="agy"`: `Antigravity (protected)`, pod-only.
