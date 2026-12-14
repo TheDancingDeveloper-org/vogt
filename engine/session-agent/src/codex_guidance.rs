@@ -69,9 +69,9 @@ pub fn developer_instructions(cwd: &Path, home: Option<&Path>) -> Option<String>
     gather(cwd, home)
 }
 
-struct Walk {
+pub(crate) struct Walk {
     /// Canonical roots a file must resolve inside.
-    allowed: Vec<PathBuf>,
+    pub(crate) allowed: Vec<PathBuf>,
     /// Canonical directories, farthest first, ending at `cwd`.
     dirs: Vec<PathBuf>,
     /// Directories whose `AGENTS.md` Codex already loads (git root to cwd).
@@ -79,7 +79,17 @@ struct Walk {
     home: Option<PathBuf>,
 }
 
-fn plan(cwd: &Path, home: Option<&Path>) -> Option<Walk> {
+impl Walk {
+    /// The same walk without the checkout's own directories, for a CLI that
+    /// reads those itself (agy, WI-5586).
+    pub(crate) fn above_checkout(mut self) -> Self {
+        let native = &self.native_agents;
+        self.dirs.retain(|dir| !native.contains(dir));
+        self
+    }
+}
+
+pub(crate) fn plan(cwd: &Path, home: Option<&Path>) -> Option<Walk> {
     let cwd = cwd.canonicalize().ok()?;
     let home = home.and_then(|h| h.canonicalize().ok());
     let git_root = cwd.ancestors().find(|dir| dir.join(".git").exists());
@@ -116,35 +126,42 @@ fn plan(cwd: &Path, home: Option<&Path>) -> Option<Walk> {
     })
 }
 
+/// Whether `path` has a component that is never read.
+pub(crate) fn denied(path: &Path) -> bool {
+    path.components().any(|c| {
+        c.as_os_str()
+            .to_str()
+            .is_some_and(|name| DENIED_COMPONENTS.contains(&name))
+    })
+}
+
+/// Whether the canonical path `real` is inside an allowed root and outside
+/// every denied directory.
+pub(crate) fn within(real: &Path, allowed: &[PathBuf]) -> bool {
+    allowed.iter().any(|root| real.starts_with(root)) && !denied(real)
+}
+
 /// The real path of `path`, when it is a regular Markdown file inside an
 /// allowed root, outside every denied directory, and small enough.
-fn confined(path: &Path, allowed: &[PathBuf]) -> Option<PathBuf> {
+pub(crate) fn confined(path: &Path, allowed: &[PathBuf]) -> Option<PathBuf> {
     let real = path.canonicalize().ok()?;
     if real.extension().and_then(|e| e.to_str()) != Some("md") {
         return None;
     }
-    if !allowed.iter().any(|root| real.starts_with(root)) {
-        return None;
-    }
-    let denied = real.components().any(|c| {
-        c.as_os_str()
-            .to_str()
-            .is_some_and(|name| DENIED_COMPONENTS.contains(&name))
-    });
-    if denied {
+    if !within(&real, allowed) {
         return None;
     }
     let meta = std::fs::metadata(&real).ok()?;
     meta.is_file().then_some(real)
 }
 
-enum Read {
+pub(crate) enum Read {
     Text(String),
     TooLarge,
     Refused,
 }
 
-fn read_confined(path: &Path, allowed: &[PathBuf]) -> Read {
+pub(crate) fn read_confined(path: &Path, allowed: &[PathBuf]) -> Read {
     let Some(real) = confined(path, allowed) else {
         return Read::Refused;
     };
@@ -173,7 +190,7 @@ fn sorted_rules(dir: &Path) -> Vec<PathBuf> {
 /// The guidance files in load order: user-level first, then each walked
 /// directory from the top down, `CLAUDE.md`, `AGENTS.md` (unless Codex reads
 /// it natively) and its rules.
-fn candidates(walk: &Walk) -> Vec<PathBuf> {
+pub(crate) fn candidates(walk: &Walk) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(home) = &walk.home {
         let user = home.join(".claude");
@@ -192,15 +209,18 @@ fn candidates(walk: &Walk) -> Vec<PathBuf> {
     out
 }
 
-struct Skill {
-    name: String,
-    path: PathBuf,
+pub(crate) struct Skill {
+    pub(crate) name: String,
+    /// The skill's directory, as found.
+    pub(crate) dir: PathBuf,
+    /// The real path of its `SKILL.md`.
+    pub(crate) path: PathBuf,
 }
 
 /// Skills from `.claude/skills` in each walked directory and in
 /// `~/.claude/skills`. The nearest directory wins a name clash, as in
 /// Claude Code where project skills shadow user ones.
-fn skills(walk: &Walk) -> Vec<Skill> {
+pub(crate) fn skills(walk: &Walk) -> Vec<Skill> {
     let mut roots: Vec<PathBuf> = walk
         .dirs
         .iter()
@@ -229,7 +249,7 @@ fn skills(walk: &Walk) -> Vec<Skill> {
                 continue;
             };
             seen.insert(name.clone());
-            out.push(Skill { name, path });
+            out.push(Skill { name, dir, path });
         }
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -255,7 +275,7 @@ const TOOL_DISCIPLINE: &str = "Tool calls: never call a tool with empty argument
 required argument. Issue one tool call at a time. If a call fails with a missing-argument \
 error, read the error and fix the argument; do not repeat the same call.";
 
-fn oversight_only(path: &Path) -> bool {
+pub(crate) fn oversight_only(path: &Path) -> bool {
     path.parent()
         .is_some_and(|dir| dir.ends_with(Path::new(".claude").join("rules")))
         && path

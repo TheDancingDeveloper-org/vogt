@@ -16,6 +16,7 @@
     )
 )]
 
+pub mod agy_guidance;
 pub mod codex_guidance;
 pub mod codex_policy;
 pub mod codex_snapshots;
@@ -1693,6 +1694,29 @@ fn pod_workspace_guidance(config: &Config, cwd: &str) -> Option<String> {
     crate::codex_guidance::developer_instructions(cwd, Some(root))
 }
 
+/// Give an agy pod the workspace guidance above its checkout (WI-5586), in
+/// agy's global configuration under `home`. Best effort: agy starts either way.
+pub fn stage_agy_guidance(config: &Config, home: Option<&Path>) {
+    if config.command.is_some() || config.cli != "agy" {
+        return;
+    }
+    let (Some(root), Some(home)) = (config.workspace_root.as_deref(), home) else {
+        return;
+    };
+    let cwd = Path::new(config.cwd.as_deref().unwrap_or(DEFAULT_WORK_DIR));
+    match agy_guidance::stage(cwd, root, &agy_guidance::config_dir(home)) {
+        Ok(staged) => tracing::info!(
+            rules = staged.rules.len(),
+            skills = staged.skills.len(),
+            kept = ?staged.kept,
+            "agy: workspace guidance staged"
+        ),
+        Err(error) => {
+            tracing::warn!(%error, "agy: workspace guidance not fully staged; continuing")
+        }
+    }
+}
+
 /// Codex's arguments after the binary, in the host launcher's canonical order
 /// (WI-3882). Both a host launch and a pod's `command_line` call this.
 pub fn codex_args(args: &CodexArgs<'_>) -> Result<Vec<String>, String> {
@@ -2707,6 +2731,10 @@ pub async fn run(config: Config) -> Result<(), AgentError> {
             codex_snapshots::scrub_and_log(home, "boot");
         }
     }
+    stage_agy_guidance(
+        &config,
+        std::env::var_os("HOME").map(PathBuf::from).as_deref(),
+    );
     let (reader, writer, child, master) = spawn_pty(&config)?;
     tracing::info!("session-agent: PTY spawned");
     let writer = Arc::new(Mutex::new(writer));
@@ -4640,6 +4668,32 @@ mod tests {
         assert!(!argv.iter().any(|a| a == "-i"), "{argv:?}");
         config.permission_mode = Some("bypass".into());
         assert!(command_line(&config).is_err());
+    }
+
+    /// WI-5586: an agy pod with a workspace tree gets its guidance in agy's
+    /// global configuration; another CLI, or a pod without one, does not.
+    #[test]
+    fn only_an_agy_pod_with_a_workspace_stages_guidance() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Working");
+        let session = root.join("session");
+        std::fs::create_dir_all(session.join(".git")).unwrap();
+        std::fs::write(root.join("AGENTS.md"), "workspace agents body").unwrap();
+        let home = dir.path().join("home");
+        let mut config = claude_config(ClaudeLaunch::default(), false);
+        config.cwd = Some(session.display().to_string());
+        config.workspace_root = Some(root.clone());
+        stage_agy_guidance(&config, Some(&home));
+        assert!(!home.exists(), "staged for claude");
+        config.cli = "agy".into();
+        config.workspace_root = None;
+        stage_agy_guidance(&config, Some(&home));
+        assert!(!home.exists(), "staged without a workspace");
+        config.workspace_root = Some(root);
+        stage_agy_guidance(&config, Some(&home));
+        let rule = home.join(".gemini/config/rules/vogt-00-AGENTS.md");
+        let text = std::fs::read_to_string(rule).unwrap();
+        assert!(text.contains("workspace agents body"), "{text}");
     }
 
     /// WI-4025: the pod's trust entry must name the directory Codex actually
