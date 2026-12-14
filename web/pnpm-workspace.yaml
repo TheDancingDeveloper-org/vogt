@@ -4,7 +4,9 @@ overrides:
   # 3.4.13–3.4.15 leave detached-subtree handlers armed. Patched in 3.4.16.
   # GHSA-mrv2-3pqr-j5jr (critical), GHSA-c6gr-qvv4-5v3f (high) and a low
   # SMIL href advisory, 2026-10-22: patched in 3.4.17.
-  dompurify: '>=3.4.17'
+  # GHSA-hrxw-jjj6-2g2j (high) and GHSA-qm7q-q8h9-jg8q (moderate):
+  # SAFE_FOR_TEMPLATES bypasses, patched in 3.5.0.
+  dompurify: '>=3.5.0'
   # GHSA-p6vx-979v-rg4c (critical) and GHSA-jp82-f5mq-hwhp (high), 2026-10-06:
   # solid-js 1.9.15 (the latest 1.x) pins seroval ~1.5.4; only the 2.0 RCs
   # move. seroval is solid-js's SSR serializer and this is a client-only SPA,

@@ -5356,6 +5356,9 @@ can affect the forge; the same approval gate and core writeback policy apply.
 | `session.search_output` | Voice-readable | Available: Search session output (live sessions included). |
 | `session.log_tail` | Voice-readable | Available: Read the tail of a session's output log, readable. |
 | `session.input` | Confirmation-gated | Available after approval: Type into a coding session (either id form). The assistant's own 4 KiB cap applies; the core's person gate still decides a permission prompt. |
+| `session.reply` | Operator-only | Unavailable: An agent's answer to whoever typed into its own session; for agents over MCP/CLI/REST. |
+| `session.messages` | Operator-only | Unavailable: Replies addressed to the calling agent; for agents over MCP/CLI/REST, not a voice action. |
+| `session.inputs_recent` | Operator-only | Unavailable: A session's own recent inputs, read to pick what `session.reply` answers; for agents over MCP/CLI/REST. |
 | `session.screen` | Voice-readable | Available: The readable screen of one session (either id). `read_session_tail` is the raw scrollback; this is the screen a person would see. |
 | `session.last_reply` | Voice-readable | Available: What one session's agent last said (either id). The raw tail does not pick the reply out. |
 | `session.economics` | Operator-only | Unavailable: A read of the metered transcript (turns, context, compactions); for agents over MCP/CLI/REST, not a voice action. |

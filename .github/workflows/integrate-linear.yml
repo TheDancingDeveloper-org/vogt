@@ -11,6 +11,12 @@ name: integrate-linear
 # head skips the job; a skipped job reports as passing, so the check is safe
 # to require later. Making it required on `main` is the operator's call.
 #
+# Batches currently target `rust-core`, which already carries merge commits
+# from its syncs with `main`. A push has no pull request base, so it is judged
+# on what it adds to `main` and `rust-core` together; otherwise every batch
+# fails on history it did not bring. A pull request into `main` is still
+# judged against `main` alone.
+#
 # Separate from ci.yml on purpose: a push trigger there would run the whole
 # classify/matrix on every integration push. This job is one checkout and one
 # `git rev-list`.
@@ -47,16 +53,24 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
-      - name: no merge commits in origin/main..HEAD
+      - name: no merge commits beyond the base
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
           git fetch origin main
-          merges=$(git rev-list --merges origin/main..HEAD)
+          bases=(origin/main)
+          if [ "$EVENT_NAME" != pull_request ] &&
+            git ls-remote --exit-code --heads origin rust-core >/dev/null; then
+            git fetch origin rust-core
+            bases+=(origin/rust-core)
+          fi
+          merges=$(git rev-list --merges HEAD --not "${bases[@]}")
           if [ -n "$merges" ]; then
-            echo "::error::origin/main..HEAD contains merge commits; main is rebase-only. Rebase onto origin/main instead of merging."
+            echo "::error::HEAD adds merge commits beyond ${bases[*]}; main is rebase-only. Rebase instead of merging."
             while read -r sha; do
               echo "merge commit: $sha $(git log -1 --format=%s "$sha")"
             done <<<"$merges"
             exit 1
           fi
-          echo "origin/main..HEAD is linear"
+          echo "HEAD is linear beyond ${bases[*]}"
