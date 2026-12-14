@@ -1789,7 +1789,7 @@ def _digest_body(ctx: AppContext, params: SessionDigestParams) -> SessionDigestR
         handoff_ref: str | None = None
         if target.session is not None and target.session.work_item_id:
             for comment in view.comments_for(
-                target.session.work_item_id, limit=20, newest=True
+                target.session.work_item_id, limit=20, order="newest"
             ):
                 if comment.kind == "handoff":
                     handoff_ref = comment.id
@@ -1841,7 +1841,7 @@ def _digest_excerpt_and_reply(
     if engine_session.conversation_agent == "opencode":
         if ctx.engine is not None:
             try:
-                found_replies = ctx.engine.session_replies(engine_session.id, 1)
+                found_replies = ctx.engine.session_replies(engine_session.id, n=1)
             except EngineUnavailable:
                 found_replies = None
             if found_replies is not None and found_replies[1]:

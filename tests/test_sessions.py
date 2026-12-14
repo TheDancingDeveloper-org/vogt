@@ -2474,7 +2474,7 @@ def test_the_brief_warns_when_graft_rules_have_no_source() -> None:
     from vogt.application.services._brief import _landing_section
     from vogt.core.entities import LandingPolicy
 
-    def section(rules: list[str], source: dict | None) -> str:
+    def section(rules: list[str], source: dict[str, Any] | None) -> str:
         landing = LandingPolicy(
             base_branch="main",
             worker_lands_by="push_branch",

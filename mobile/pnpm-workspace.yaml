@@ -6,9 +6,16 @@ overrides:
   # GHSA-g3hv-75wg-m249 (minimatch <11.0.1) and GHSA-3g3m-2fjr-6pw4 (glob
   # 9.0.0-14.0.1): reached only through @capacitor/cli -> rimraf -> glob. The
   # latest @capacitor/cli (8.6.0) still pulls rimraf ^6 -> glob 13, so override.
-  glob: '^14.0.2'
-  minimatch: '^11.0.1'
-  tar: 7.5.22
+  # GHSA-qxr8-q827-836c and GHSA-c6wh-w8c3-cv3g (glob <=14.0.5),
+  # GHSA-c859-jr93-m5j4 and GHSA-hqmv-qgp3-jx75 (minimatch <=11.0.7), same path.
+  glob: '^14.0.6'
+  minimatch: '^11.0.8'
+  # tar 7.x has no patched release for GHSA-p96f-8xj2-g85p and its siblings;
+  # @capacitor/cli 8.7.1 is the first 8.x that itself depends on tar ^8.0.2.
+  tar: '^8.0.2'
+  # cross-spawn 7.0.x advisories (one critical), patched in 7.1.1. Build-time
+  # only, through @capacitor/cli's @ionic/utils-subprocess.
+  cross-spawn: '^7.1.1'
   # GHSA-3g3m-2fjr-6pw4 (glob) and GHSA-g3hv-75wg-m249 (minimatch): reached
   # only through @capacitor/cli -> rimraf -> glob, build-time tooling that is
   # not shipped in the APK. rimraf 6.1.4 moves to glob 14.0.3 (minimatch 11).

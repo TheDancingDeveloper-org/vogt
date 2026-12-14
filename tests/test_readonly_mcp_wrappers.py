@@ -581,9 +581,11 @@ if args[:2] == ["mcp", "add"]:
     os.makedirs(cfg_dir, exist_ok=True)
     cfg = os.path.join(cfg_dir, "opencode.json")
     data = json.load(open(cfg)) if os.path.exists(cfg) else {}
-    data.setdefault("mcp", {})[args[2]] = {
-        "type": "local", "command": args[args.index("--") + 1 :]
-    }
+    if "--url" in args:
+        entry = {"type": "remote", "url": args[args.index("--url") + 1]}
+    else:
+        entry = {"type": "local", "command": args[args.index("--") + 1 :]}
+    data.setdefault("mcp", {})[args[2]] = entry
     json.dump(data, open(cfg, "w"))
 """
 
@@ -632,6 +634,11 @@ def test_bootstrap_registers_vogt_and_readonly_servers_for_opencode(
     assert ["mcp", "add", "github-ro", "--", str(wrapper), "github"] in json.loads(
         opencode_calls.read_text(encoding="utf-8")
     )
+    config = tmp_path / ".config" / "opencode" / "opencode.json"
+    assert json.loads(config.read_text(encoding="utf-8"))["mcp"]["crw"] == {
+        "type": "remote",
+        "url": "http://100.92.54.45:18190/mcp",
+    }
 
     # Already registered: opencode is not asked again.
     opencode_calls.unlink()

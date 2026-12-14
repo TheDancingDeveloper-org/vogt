@@ -229,6 +229,7 @@ def _agy_by_cwd(root: Path, cwd: str, started_at: datetime | None) -> Transcript
     if not isinstance(cache, dict):
         return None
     entry = cache.get(cwd)
+    conv_id: str | None
     if isinstance(entry, str):
         conv_id = entry
     elif isinstance(entry, dict):

@@ -416,7 +416,8 @@ mod tests {
     }
 
     fn seed_paused_item(answers: Vec<(u16, String)>) -> (Built, Arc<Mutex<Vec<String>>>) {
-        let dir = std::env::temp_dir().join(format!("vogt-qfo-{}", unique()));
+        let dir =
+            std::env::temp_dir().join(format!("vogt-qfo-{}-{}", std::process::id(), unique()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));
