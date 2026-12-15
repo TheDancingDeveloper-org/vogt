@@ -248,7 +248,11 @@ def test_every_dry_run_job_times_out_on_a_self_hosted_runner() -> None:
     assert timeout_problems(workflow) == []
     for line in text.splitlines():
         if line.strip().startswith("runs-on:"):
-            assert "self-hosted" in line
+            # The ARC classes ci-small and rust-unpriv are self-hosted but
+            # are selected by their own label alone.
+            assert any(
+                label in line for label in ("self-hosted", "ci-small", "rust-unpriv")
+            )
 
 
 def test_the_dry_run_builds_this_tree_and_never_a_published_core() -> None:

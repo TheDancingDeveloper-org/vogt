@@ -67,7 +67,7 @@ jobs:
     # `publish` — so a job asking for none of them runs anywhere in the pool.
     # The exposure a public repository creates is closed by requiring approval
     # for fork pull request workflows, not by where a job runs.
-    runs-on: [self-hosted]
+    runs-on: ci-small
     timeout-minutes: 10
     outputs:
       python: ${{ steps.classify.outputs.python }}
@@ -295,7 +295,7 @@ jobs:
     name: lint, type-check, test (py${{ matrix.python-version }})
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    runs-on: [self-hosted]
+    runs-on: [rust-unpriv]
     timeout-minutes: 30
     env:
       UV_PYTHON: ${{ matrix.python-version }}
@@ -371,7 +371,7 @@ jobs:
     # The job deletes engine/, web/ and mobile/ before it tests, so on a PR
     # only a Python change can change its result; the queue runs it always.
     if: needs.changes.outputs.python == 'true'
-    runs-on: [self-hosted]
+    runs-on: ci-small
     timeout-minutes: 20
     env:
       UV_PYTHON: "3.13"
@@ -1174,7 +1174,7 @@ jobs:
   security:
     name: tracked secret hygiene
     needs: changes
-    runs-on: [self-hosted]
+    runs-on: ci-small
     timeout-minutes: 10
     # Check the reviewed tree, not full history: the known pre-#265 exposure
     # still needs an operator-coordinated rewrite decision.
@@ -1207,7 +1207,7 @@ jobs:
     name: ci
     needs: [changes, build, core, engine, voice, android, security]
     if: always()
-    runs-on: [self-hosted]
+    runs-on: ci-small
     timeout-minutes: 10
     steps:
       - name: gate
