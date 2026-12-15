@@ -43,7 +43,7 @@ jobs:
       github.event_name != 'pull_request' ||
       startsWith(github.head_ref, 'integrate/') ||
       startsWith(github.head_ref, 'graft/batch-')
-    runs-on: [self-hosted]
+    runs-on: ci-small
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
