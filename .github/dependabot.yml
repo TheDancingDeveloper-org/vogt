@@ -46,10 +46,20 @@ updates:
     ignore:
       - dependency-name: ort
       - dependency-name: ort-sys
+  # Every directory that holds a Dockerfile. Monthly, like the rest of this
+  # file (operator decision above), with all base-image bumps in one PR.
   - package-ecosystem: docker
-    directory: "/"
+    directories:
+      - "/"
+      - "/deploy"
+      - "/deploy/examples/custom-stack"
+      - "/engine"
+      - "/voice"
     schedule:
       interval: monthly
+    groups:
+      docker:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
