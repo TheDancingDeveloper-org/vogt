@@ -100,7 +100,7 @@ concurrency:
 jobs:
   plan:
     name: which variants
-    runs-on: [self-hosted]
+    runs-on: ci-small
     timeout-minutes: 10
     outputs:
       variants: ${{ steps.plan.outputs.variants }}

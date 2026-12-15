@@ -32,7 +32,7 @@ permissions:
 jobs:
   watchdog:
     name: flag runs in progress too long
-    runs-on: [self-hosted]
+    runs-on: ci-small
     timeout-minutes: 5
     # Quarantined while `gh` is missing on the self-hosted runner (exit 127);
     # un-quarantine once the runner image carries `gh`. Scheduled and

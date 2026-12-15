@@ -43,7 +43,7 @@ permissions:
 
 jobs:
   runner-policy:
-    runs-on: [self-hosted]
+    runs-on: ci-small
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -62,6 +62,8 @@ jobs:
           while IFS=: read -r file number line; do
             # `ci-small` is the ARC scale set: it is allowed as a bare string
             # or as a list, and does not carry the `self-hosted` label.
+            # `rust-unpriv` (the ci-rust-unpriv set: cargo, no Docker) is
+            # likewise selected by its only label, written `[rust-unpriv]`.
             value="${line#*runs-on:}"
             value="${value//[[:space:]]/}"
             case "$line" in
@@ -69,6 +71,7 @@ jobs:
               *)
               case "$value" in
                 ci-small|\"ci-small\"|\'ci-small\'|"[ci-small]"|"[ci-small,"*|*",ci-small]"|*",ci-small,"*) ;;
+                rust-unpriv|"[rust-unpriv]") ;;
                 *)
                 echo "::error file=$file,line=$number::job does not name a self-hosted runner"
                 bad=1

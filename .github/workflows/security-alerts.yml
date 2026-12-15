@@ -13,7 +13,7 @@ permissions:
 jobs:
   triage:
     name: track open security alerts
-    runs-on: [self-hosted]
+    runs-on: ci-small
     timeout-minutes: 15
     steps:
       - name: create or update tracking issues
