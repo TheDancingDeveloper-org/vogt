@@ -30,3 +30,25 @@ overrides:
   # parsing, reached through vite-plugin-solid -> @babel/core (dev tooling).
   # Patched in 6.3.2.
   'semver@>=6.0.0 <6.3.2': '^6.3.2'
+# pnpm 11 rejects lockfile entries published inside the minimumReleaseAge window
+# (1 day by default). rolldown 1.5.1 and its 16 platform bindings were published
+# 2026-12-16 and are what vite 8.4.4 resolves to. Pinned to this exact version so
+# the exemption lapses on the next bump; drop it once 1.5.1 is a day old.
+minimumReleaseAgeExclude:
+  - rolldown@1.5.1
+  - '@rolldown/binding-android-arm-eabi@1.5.1'
+  - '@rolldown/binding-android-arm64@1.5.1'
+  - '@rolldown/binding-darwin-arm64@1.5.1'
+  - '@rolldown/binding-darwin-x64@1.5.1'
+  - '@rolldown/binding-freebsd-x64@1.5.1'
+  - '@rolldown/binding-linux-arm-gnueabihf@1.5.1'
+  - '@rolldown/binding-linux-arm64-gnu@1.5.1'
+  - '@rolldown/binding-linux-arm64-musl@1.5.1'
+  - '@rolldown/binding-linux-ppc64-gnu@1.5.1'
+  - '@rolldown/binding-linux-s390x-gnu@1.5.1'
+  - '@rolldown/binding-linux-x64-gnu@1.5.1'
+  - '@rolldown/binding-linux-x64-musl@1.5.1'
+  - '@rolldown/binding-openharmony-arm64@1.5.1'
+  - '@rolldown/binding-wasm32-wasi@1.5.1'
+  - '@rolldown/binding-win32-arm64-msvc@1.5.1'
+  - '@rolldown/binding-win32-x64-msvc@1.5.1'
