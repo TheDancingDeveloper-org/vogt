@@ -939,6 +939,14 @@ pub fn build_operations() -> Vec<Operation> {
             CliBinding::new(&["triage", "for-work"]),
         ),
         Operation::new(
+            "triage.verdict",
+            "Hand back an escalated triage worker's verdict (deep review or repro) on its thread. It lands in the Community view, never Inbox: a suggested reply becomes a draft for the maintainer to approve.",
+            Scope::WorkWrite,
+            true,
+            HttpRoute::new(HttpMethod::Post, "/triage/threads/verdict"),
+            CliBinding::new(&["triage", "verdict"]),
+        ),
+        Operation::new(
             "session.inputs_recent",
             "List this session's own recent inputs (who typed into it with session_input, never the text), newest first, so it can pick the `in_reply_to` for session_reply.",
             Scope::Read,
