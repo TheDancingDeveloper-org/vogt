@@ -32,6 +32,7 @@ describe("route truth", () => {
     ["/backlog", "backlog", null],
     ["/projects", "projects", null],
     ["/audit", "audit", null],
+    ["/community", "community", null],
     ["/files", "sessions", "files"],
     ["/w/WI-7", "board", null],
     ["/t/known", "sessions", "terminal"],

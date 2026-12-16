@@ -186,6 +186,7 @@ describe("a pasted link opens the surface it names", () => {
       ["Inbox", "#/inbox"],
       ["Projects", "#/projects"],
       ["Audit", "#/audit"],
+      ["Community", "#/community"],
       ["Sessions", "#/sessions"],
       ["Files", "#/files"],
       ["Git", "#/g"],

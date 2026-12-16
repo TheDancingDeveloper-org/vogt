@@ -33,6 +33,7 @@ export function moreSheetItems(input: MoreSheetInput): MoreSheetItem[] {
   if (input.vogtConfigured) {
     items.push({ kind: "place", id: "projects", label: "Projects", href: "#/projects" });
     items.push({ kind: "place", id: "audit", label: "Audit", href: "#/audit" });
+    items.push({ kind: "place", id: "community", label: "Community", href: "#/community" });
   }
   items.push({ kind: "place", id: "git", label: "Git", href: "#/g" });
   // The file tree is the rail's on a desk; a phone has no rail, and this is
