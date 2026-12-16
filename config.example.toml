@@ -128,22 +128,6 @@
 # default policy: behaviour
 # retention_days = 180
 
-# The LiteLLM model name forge triage (WI-5662) runs its bounded tool-use loop on. The key is `VOGT_TRIAGE_LITELLM_KEY` in the environment, never in config.
-# default policy: behaviour
-# triage_model = "deepseek-chat"
-
-# Base URL of the LiteLLM router forge triage calls (`/v1/chat/completions`). Unset, `usage_litellm_url` is used; with neither, or with no `VOGT_TRIAGE_LITELLM_KEY`, triage runs end as errors and go to the maintainer.
-# default policy: behaviour
-# triage_litellm_url = null
-
-# The session template forge triage starts Tier-2 workers on (WI-5664): deep PR reviews and bug repros for projects with `sandbox_repro`. It must name an isolated pod template whose agent-auth manifest grants no estate secrets, since the worker runs untrusted code. Unset, escalations are refused and the thread goes to the maintainer.
-# default policy: behaviour
-# triage_escalation_template = null
-
-# How often the forge triage poller reads opted-in projects' repositories for new external threads and comments, in seconds.
-# default policy: behaviour
-# triage_poll_seconds = 300
-
 # How long a session's replies (`session_reply`) and the input records they answer are kept, in days. A message expires this long after it is posted and is hidden from `session_messages` from then on; the scheduled sweep deletes expired messages, and inputs older than this that no message names. An input older than this can no longer be replied to.
 # default policy: behaviour
 # session_messages_retention_days = 14
