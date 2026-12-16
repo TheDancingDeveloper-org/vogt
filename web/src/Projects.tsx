@@ -62,6 +62,7 @@ import {
 import { openWorkItemTab } from "./tabs";
 import SurfaceHeader from "./SurfaceHeader";
 import { safeHref } from "./markdown";
+import TriageModeControl from "./TriageModeControl";
 import {
   ViewAgeBadge,
   createLoadStamp,
@@ -1909,6 +1910,8 @@ const Projects: Component<Props> = (props) => {
                       </ul>
                     </Show>
                   </section>
+
+                  <TriageModeControl project={place().project} />
 
                   <p class="vogt-projects-muted">
                     <button

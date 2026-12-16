@@ -96,6 +96,17 @@ export const ROUTES = {
   "session.sweep": "/sessions/sweep",
   "session.answer": "/sessions/answer",
   "session.grant_decide": "/sessions/grants/decide",
+  "triage.list": "/triage/threads",
+  "triage.get": "/triage/threads/get",
+  "triage.counts": "/triage/counts",
+  "triage.approve": "/triage/threads/approve",
+  "triage.reject": "/triage/threads/reject",
+  "triage.mark_handled": "/triage/threads/handled",
+  "triage.rerun": "/triage/threads/rerun",
+  "triage.link_work": "/triage/threads/link",
+  "triage.settings_get": "/triage/settings",
+  "triage.settings_set": "/triage/settings",
+  "triage.for_work": "/triage/by-work",
 } as const;
 
 export type VogtOperation = keyof typeof ROUTES;
@@ -1454,3 +1465,168 @@ export const bindSessionWorkInVogt = (id: string, workItem: string | null, reaso
 export function logout(reason: string): Promise<{ revoked: boolean }> {
   return call<{ revoked: boolean }>("auth.logout", { reason }, "POST");
 }
+
+// -- forge triage (the Community view) --------------------------------------
+//
+// The registry serves every triage operation at a flat path with the thread
+// named in the parameters, so `call()` needs no path substitution.
+
+export type TriageMode = "off" | "draft" | "auto_reply";
+export type TriageBucket = "needs_me" | "waiting" | "handled";
+
+/** One thread, summary shape. Our own words about it, never the reporter's. */
+export interface TriageThreadRow {
+  id: string;
+  project_slug: string;
+  forge: string;
+  repo: string;
+  number: number;
+  kind: string;
+  url: string;
+  title: string;
+  author: string;
+  state: string;
+  bucket: TriageBucket | string;
+  tier: number | null;
+  category: string | null;
+  linked_work_ref: string | null;
+  last_external_at: string;
+  revision: number;
+}
+
+export interface TriageActionView {
+  id: string;
+  kind: string;
+  payload: Record<string, unknown>;
+  status: string;
+}
+
+export interface TriageRunSummary {
+  id: string;
+  outcome: string | null;
+  turns: number;
+  cost_usd: number | null;
+  finished_at: string | null;
+  error: string | null;
+}
+
+export interface TriageThreadDetail extends TriageThreadRow {
+  summary: string | null;
+  pending_actions: TriageActionView[];
+  runs: TriageRunSummary[];
+}
+
+export interface TriageCounts {
+  needs_me: number;
+  waiting: number;
+  handled_7d: number;
+}
+
+export interface TriageSettings {
+  project_slug: string;
+  mode: TriageMode | string;
+  auto_act: boolean;
+  max_turns: number;
+  sandbox_repro: boolean;
+  triage_labels: string[];
+  revision: number;
+}
+
+export const listTriageThreads = (
+  params: { bucket?: TriageBucket; project?: string; query?: string; offset?: number; limit?: number },
+  signal?: AbortSignal,
+) =>
+  call<{ items: TriageThreadRow[]; next_offset: number | null }>(
+    "triage.list",
+    { mode: "summary", ...params },
+    "GET",
+    signal,
+  );
+
+export const getTriageThread = (id: string, signal?: AbortSignal) =>
+  call<TriageThreadDetail>("triage.get", { id }, "GET", signal);
+
+export const fetchTriageCounts = (signal?: AbortSignal) =>
+  call<TriageCounts>("triage.counts", {}, "GET", signal);
+
+/** Post the approved draft. `editedBody` is the maintainer's edit; `actionIds`
+ *  the subset of proposed actions to apply (all when omitted). */
+export const approveTriageThread = (params: {
+  id: string;
+  reason: string;
+  expectedRevision: number;
+  editedBody?: string | null;
+  actionIds?: string[] | null;
+}) =>
+  call<TriageThreadDetail>(
+    "triage.approve",
+    {
+      id: params.id,
+      reason: params.reason,
+      expected_revision: params.expectedRevision,
+      edited_body: params.editedBody ?? null,
+      action_ids: params.actionIds ?? null,
+    },
+    "POST",
+  );
+
+export const rejectTriageThread = (id: string, expectedRevision: number, reason: string) =>
+  call<TriageThreadRow>(
+    "triage.reject",
+    { id, reason, expected_revision: expectedRevision },
+    "POST",
+  );
+
+export const markTriageHandled = (id: string, expectedRevision: number, reason: string) =>
+  call<TriageThreadRow>(
+    "triage.mark_handled",
+    { id, reason, expected_revision: expectedRevision },
+    "POST",
+  );
+
+export const rerunTriageThread = (id: string, expectedRevision: number, reason: string) =>
+  call<TriageThreadRow>(
+    "triage.rerun",
+    { id, reason, expected_revision: expectedRevision },
+    "POST",
+  );
+
+export const linkTriageWork = (
+  id: string,
+  workRef: string,
+  expectedRevision: number,
+  reason: string,
+) =>
+  call<TriageThreadRow>(
+    "triage.link_work",
+    { id, work_ref: workRef, reason, expected_revision: expectedRevision },
+    "POST",
+  );
+
+export const getTriageSettings = (project: string, signal?: AbortSignal) =>
+  call<TriageSettings>("triage.settings_get", { project }, "GET", signal);
+
+export const setTriageSettings = (params: {
+  project: string;
+  reason: string;
+  expectedRevision: number;
+  mode?: TriageMode;
+  autoAct?: boolean;
+  sandboxRepro?: boolean;
+}) =>
+  call<TriageSettings>(
+    "triage.settings_set",
+    {
+      project: params.project,
+      reason: params.reason,
+      expected_revision: params.expectedRevision,
+      mode: params.mode,
+      auto_act: params.autoAct,
+      sandbox_repro: params.sandboxRepro,
+    },
+    "POST",
+  );
+
+/** The triage threads linked to a work item (usually none or one). */
+export const fetchTriageForWork = (ref: string, signal?: AbortSignal) =>
+  call<{ ref: string; threads: TriageThreadRow[] }>("triage.for_work", { ref }, "GET", signal);

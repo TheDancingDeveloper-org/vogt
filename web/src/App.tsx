@@ -137,6 +137,7 @@ import {
 } from "./placeMetrics";
 import { savedInboxFilter } from "./inboxFilter";
 import { createNow, onVogtLive } from "./viewAge";
+import { fetchTriageCounts } from "./vogtApi";
 import { noteForeground } from "./wakeCoordinator";
 import { startPrewarm } from "./terminalPrewarm";
 import {
@@ -196,6 +197,7 @@ const AgentTasks = lazy(() => import("./AgentTasks"));
 const Assistant = lazy(() => import("./Assistant"));
 const Chat = lazy(() => import("./Chat"));
 const AuditBrowser = lazy(() => import("./AuditBrowser"));
+const Community = lazy(() => import("./Community"));
 const Backlog = lazy(() => import("./Backlog"));
 const Inbox = lazy(() => import("./Inbox"));
 const GitTab = lazy(() => import("./Git"));
@@ -1097,6 +1099,23 @@ const App: Component = () => {
   // 88% of the core's request volume. `nudge` coalesces the burst; this line
   // decides whether there is anyone to coalesce it for.
   onVogtLive(() => placeMetrics.nudge());
+
+  // The Community badge: threads that need the maintainer. Its own read, not a
+  // place metric, because forge triage is deliberately outside the Inbox and
+  // its counts (`triage.counts`). An unreadable answer shows no badge rather
+  // than a zero.
+  const [communityNeeds, setCommunityNeeds] = createSignal<number | null>(null);
+  const readCommunityNeeds = () => {
+    if (!publicCfg()?.vogt?.configured) return;
+    fetchTriageCounts().then(
+      (counts) => setCommunityNeeds(counts.needs_me),
+      () => setCommunityNeeds(null),
+    );
+  };
+  createEffect(() => {
+    if (publicCfg()?.vogt?.configured) readCommunityNeeds();
+  });
+  onVogtLive(readCommunityNeeds);
   onCleanup(() => placeMetrics.dispose());
 
   // Remember where the active tab is, so re-selecting it comes back here and
@@ -1212,6 +1231,7 @@ const App: Component = () => {
         "/inbox": "Inbox",
         "/projects": "Projects",
         "/audit": "Audit",
+        "/community": "Community",
         "/files": "Files",
         "/setup": "Setup",
         "/sessions": "Sessions",
@@ -1875,6 +1895,7 @@ const App: Component = () => {
                 <span class="places-group-label">Estate</span>
                 <a class={currentPlace("projects") ? "active" : ""} aria-current={currentPlace("projects") ? "page" : undefined} href="#/projects"><span>Projects</span><PlaceCount metric={placeMetrics.metrics.projects} label="Projects" tone="drift" attention={placeMetrics.metrics.drift.value ?? 0} /></a>
                 <a class={currentPlace("audit") ? "active" : ""} aria-current={currentPlace("audit") ? "page" : undefined} href="#/audit">Audit</a>
+                <a class={currentPlace("community") ? "active" : ""} aria-current={currentPlace("community") ? "page" : undefined} href="#/community"><span>Community</span><Show when={(communityNeeds() ?? 0) > 0}><span class="community-badge attention" aria-label={`${communityNeeds()} threads need you`}>{communityNeeds()}</span></Show></a>
               </div>
             </Show>
             <div class="places-group">
@@ -2453,6 +2474,9 @@ const App: Component = () => {
           </Show>
           <Show when={location.pathname === "/projects"}>
             <div class="stable-place"><Projects onError={(msg) => showToast(msg, { kind: "error" })} /></div>
+          </Show>
+          <Show when={location.pathname === "/community"}>
+            <div class="stable-place"><Community onError={(msg) => showToast(msg, { kind: "error" })} onNotice={(msg) => showToast(msg)} /></div>
           </Show>
           <Show when={location.pathname === "/audit"}>
             <div class="stable-place"><AuditBrowser onError={(msg) => showToast(msg, { kind: "error" })} /></div>

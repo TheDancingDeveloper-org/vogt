@@ -508,6 +508,12 @@ export class DemoStore {
       return json({ session: this.sessionsForVogt().find((session) => session.engine_session_id === body.id) });
     }
     if (["/sessions/hibernate", "/sessions/wake", "/sessions/keep-awake", "/sessions/answer"].includes(path)) return refusal("The demo's terminals are simulated in the browser: there is no process to hibernate or wake.");
+    // Forge triage: the demo tracks no external forge, so every read is an
+    // honest empty answer and every write is refused, never silently accepted.
+    if (path === "/triage/counts") return json({ needs_me: 0, waiting: 0, handled_7d: 0 });
+    if (path === "/triage/threads" && method === "GET") return json({ items: [], next_offset: null });
+    if (path === "/triage/by-work") return json({ ref: String(params.ref ?? ""), threads: [] });
+    if (path.startsWith("/triage/")) return refusal("The demo tracks no forge threads, so there is nothing to triage.");
     if (path === "/sessions/grants/decide") return refusal("The demo has no secrets to grant: its sessions are simulated in the browser.");
     return json({ error: { code: "demo.unhandled", message: `No demo responder for ${method} ${path}` } }, { status: 404 });
   }
