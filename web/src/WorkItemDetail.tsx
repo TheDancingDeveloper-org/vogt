@@ -41,6 +41,7 @@ import {
   bindSessionWorkInVogt,
   liveSessionsWarning,
   commentWork,
+  fetchTriageForWork,
   getWork,
   listAudit,
   listEvents,
@@ -874,6 +875,20 @@ const WorkItemDetail: Component<Props> = (props) => {
   const [work, { refetch: refetchWork }] = createResource(
     () => props.itemRef,
     (ref) => attempt(() => getWork(ref)),
+  );
+
+  // The forge-triage thread linked to this item, if any (`triage.for_work`).
+  // Read on its own and quiet on failure: a Vogt without triage, or a read
+  // that fails, simply shows no chip — nothing else on the item depends on it.
+  const [triageThreads] = createResource(
+    () => props.itemRef,
+    async (ref) => {
+      try {
+        return (await fetchTriageForWork(ref)).threads;
+      } catch {
+        return [];
+      }
+    },
   );
 
   // Read separately from `work.get`, which returns the same sessions but
@@ -1862,6 +1877,17 @@ const WorkItemDetail: Component<Props> = (props) => {
               <span class="wid-chip">
                 updated {formatWhen(current().updated_at)}
               </span>
+              <For each={triageThreads() ?? []}>
+                {(thread) => (
+                  <a
+                    class="wid-chip wid-chip-link"
+                    href={`#/community?tab=${encodeURIComponent(String(thread.bucket))}&t=${encodeURIComponent(thread.id)}`}
+                    title="Open this forge thread in Community"
+                  >
+                    ↗ {thread.repo}#{thread.number} · {thread.state}
+                  </a>
+                )}
+              </For>
               <Show when={optimistic()}>
                 <span class="wid-chip wid-chip--unsaved">
                   unsaved — Vogt is deciding

@@ -12879,3 +12879,54 @@ a.vogt-projects-tag:hover {
     display: none;
   }
 }
+
+/* -- Community: forge triage ------------------------------------------- */
+.community-surface { display: flex; flex-direction: column; gap: 12px; }
+.community-filters { display: flex; gap: 6px; }
+.community-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--bd); }
+.community-tabs button {
+  padding: 6px 14px;
+  color: var(--fg-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px 4px 0 0;
+}
+.community-tabs button.active { color: var(--fg); border-color: var(--bd); background: var(--bg-elev); }
+.community-badge {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 0.75em;
+  background: var(--bg-elev);
+  color: var(--fg-muted);
+  border: 1px solid var(--bd);
+}
+.community-badge.attention { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.community-body { display: flex; gap: 16px; align-items: flex-start; }
+.community-list { flex: 1; list-style: none; margin: 0; padding: 0; min-width: 0; }
+.community-row button {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; width: 100%;
+  padding: 8px; text-align: left; background: transparent; color: var(--fg);
+  border: 0; border-bottom: 1px solid var(--bd);
+}
+.community-row.active button { background: var(--bg-elev); }
+.community-title { flex: 1; min-width: 12ch; overflow-wrap: anywhere; }
+.community-muted { color: var(--fg-muted); }
+.community-failure { color: var(--activity-errored); }
+.community-drawer {
+  flex: 0 0 min(34rem, 100%); padding: 12px; border: 1px solid var(--bd);
+  border-radius: 6px; background: var(--bg-elev); max-width: 100%;
+}
+.community-thread-title { overflow-wrap: anywhere; }
+.community-summary { white-space: pre-wrap; }
+.community-action { display: block; margin: 4px 0; }
+.community-reply { display: block; margin-top: 8px; }
+.community-reply textarea, .community-write input[type="text"], .community-confirm input[type="text"] { width: 100%; }
+.community-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.community-link { margin-top: 12px; }
+.community-segmented { display: inline-flex; border: 1px solid var(--bd); border-radius: 4px; overflow: hidden; }
+.community-segmented button { padding: 4px 12px; background: transparent; color: var(--fg-muted); border: 0; }
+.community-segmented button.active { background: var(--accent); color: var(--on-accent); }
+.community-switch { display: block; margin: 4px 0; }
+.community-confirm { margin-top: 8px; }
+@media (max-width: 800px) { .community-body { flex-direction: column; } }
