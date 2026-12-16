@@ -1065,10 +1065,16 @@ jobs:
       # The wrapper downloads gradle-<ver>-all.zip from services.gradle.org; a
       # timeout there failed the merge queue (WI-3308). Cache the unpacked
       # distributions, keyed on the wrapper properties (which pin the version).
+      # A per-job Gradle home: the runner's shared /root/.gradle was modified
+      # underneath a running build ("immutable workspace ... have been
+      # modified"), failing `unit test` before any test ran.
+      - name: isolate the Gradle user home
+        run: echo "GRADLE_USER_HOME=${RUNNER_TEMP}/gradle-home" >> "$GITHUB_ENV"
+
       - name: restore the Gradle wrapper distribution
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: ~/.gradle/wrapper/dists
+          path: ${{ runner.temp }}/gradle-home/wrapper/dists
           key: gradle-wrapper-${{ runner.os }}-${{ hashFiles('mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
 
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
