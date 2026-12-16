@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+
+import pytest
 
 RUNNER = Path(__file__).parents[1] / "vogt-lifecycle.sh"
 
@@ -124,6 +127,9 @@ def test_post_health_failure_fails_the_probe(tmp_path: Path) -> None:
     assert "010-fail" in result.stderr
 
 
+@pytest.mark.skipif(
+    shutil.which("wget") is None, reason="needs wget on PATH; some CI runners lack it"
+)
 def test_health_prefers_wget_over_a_broken_curl(tmp_path: Path) -> None:
     """The probe uses wget or curl, never Python (WI-2679).
 

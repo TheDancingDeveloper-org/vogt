@@ -204,9 +204,11 @@ by HTTP, CLI and MCP like every other operation. Writes take a required
 
 ```python
 TriageMode = Literal["off", "draft", "auto_reply"]
-TriageState = Literal["new", "triaging", "drafted", "needs_maintainer",
-                      "replied", "waiting", "handled"]
+TriageState = Literal[
+    "new", "triaging", "drafted", "needs_maintainer", "replied", "waiting", "handled"
+]
 TriageBucket = Literal["needs_me", "waiting", "handled"]
+
 
 class TriageSettings(BaseModel):
     project_slug: str
@@ -217,11 +219,13 @@ class TriageSettings(BaseModel):
     triage_labels: list[str] = []
     revision: int
 
+
 class TriageAction(BaseModel):
     id: str
     kind: Literal["comment", "label", "link_work", "request_info"]
-    payload: dict[str, Any]          # comment: {"body"}; label: {"labels"}; link_work: {"ref"}
+    payload: dict[str, Any]  # comment: {"body"}; label: {"labels"}; link_work: {"ref"}
     status: Literal["proposed", "applied", "rejected"]
+
 
 class TriageRunSummary(BaseModel):
     id: str
@@ -231,8 +235,9 @@ class TriageRunSummary(BaseModel):
     finished_at: datetime | None
     error: str | None
 
-class TriageThreadRow(BaseModel):        # list/summary shape
-    id: str                              # TT-n
+
+class TriageThreadRow(BaseModel):  # list/summary shape
+    id: str  # TT-n
     project_slug: str
     forge: Literal["github", "forgejo"]
     repo: str
@@ -242,17 +247,19 @@ class TriageThreadRow(BaseModel):        # list/summary shape
     title: str
     author: str
     state: TriageState
-    bucket: TriageBucket                 # derived, see below
+    bucket: TriageBucket  # derived, see below
     tier: int | None
-    category: str | None                 # bug | question | feature | security | support | spam | other
+    category: str | None  # bug | question | feature | security | support | spam | other
     linked_work_ref: str | None
     last_external_at: datetime
     revision: int
 
+
 class TriageThreadDetail(TriageThreadRow):
-    summary: str | None                  # model's one-paragraph summary (ours, not the reporter's text)
+    summary: str | None  # model's one-paragraph summary (ours, not the reporter's text)
     pending_actions: list[TriageAction]  # what Approve would apply
-    runs: list[TriageRunSummary]         # newest first, max 10
+    runs: list[TriageRunSummary]  # newest first, max 10
+
 
 class TriageListParams(BaseModel):
     bucket: TriageBucket | None = None
@@ -262,21 +269,25 @@ class TriageListParams(BaseModel):
     offset: int = 0
     limit: int = Field(50, le=200)
 
+
 class TriageListResult(BaseModel):
     items: list[TriageThreadRow]
     next_offset: int | None
+
 
 class TriageCounts(BaseModel):
     needs_me: int
     waiting: int
     handled_7d: int
 
+
 class TriageApproveParams(BaseModel):
     id: str
     reason: str
     expected_revision: int
-    edited_body: str | None = None       # maintainer may edit the draft before posting
+    edited_body: str | None = None  # maintainer may edit the draft before posting
     action_ids: list[str] | None = None  # subset; default all proposed
+
 
 class TriageSettingsSetParams(BaseModel):
     project: str
@@ -288,9 +299,10 @@ class TriageSettingsSetParams(BaseModel):
     sandbox_repro: bool | None = None
     triage_labels: list[str] | None = None
 
+
 class TriageForWorkResult(BaseModel):
     ref: str
-    threads: list[TriageThreadRow]       # usually 0 or 1
+    threads: list[TriageThreadRow]  # usually 0 or 1
 ```
 
 Bucket mapping: `needs_me` = `drafted`, `needs_maintainer`; `waiting` =

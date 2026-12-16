@@ -42,10 +42,6 @@ named by `VOGT_CONFIG_FILE`, then the defaults shown here.
 | `branch_binding_patterns` | `VOGT_BRANCH_BINDING_PATTERNS` | list of strings | `(?i)\bwi-?(?P<n>\d+)\b`, `(?i)\bgh-(?P<forge>\d+)\b` | behaviour |
 | `branch_binding_template` | `VOGT_BRANCH_BINDING_TEMPLATE` | string | `wi-{number}` | behaviour |
 | `retention_days` | `VOGT_RETENTION_DAYS` | integer | `180` | behaviour |
-| `triage_model` | `VOGT_TRIAGE_MODEL` | string | `deepseek-chat` | behaviour |
-| `triage_litellm_url` | `VOGT_TRIAGE_LITELLM_URL` | string, optional | *(no default — must be set)* | behaviour |
-| `triage_escalation_template` | `VOGT_TRIAGE_ESCALATION_TEMPLATE` | string, optional | *(no default — must be set)* | behaviour |
-| `triage_poll_seconds` | `VOGT_TRIAGE_POLL_SECONDS` | integer | `300` | behaviour |
 | `session_messages_retention_days` | `VOGT_SESSION_MESSAGES_RETENTION_DAYS` | integer | `14` | behaviour |
 | `github_token_file` | `VOGT_GITHUB_TOKEN_FILE` | path, optional | *(no default — must be set)* | behaviour |
 | `github_app_id` | `VOGT_GITHUB_APP_ID` | string, optional | *(no default — must be set)* | behaviour |
@@ -207,22 +203,6 @@ The branch a session started from Vogt for a work item declares it will use, for
 ### `retention_days`
 
 How long observation *history* is kept. The newest observation per subject is kept indefinitely regardless, and so is anything a drift proposal references.
-
-### `triage_model`
-
-The LiteLLM model name forge triage (WI-5662) runs its bounded tool-use loop on. The key is `VOGT_TRIAGE_LITELLM_KEY` in the environment, never in config.
-
-### `triage_litellm_url`
-
-Base URL of the LiteLLM router forge triage calls (`/v1/chat/completions`). Unset, `usage_litellm_url` is used; with neither, or with no `VOGT_TRIAGE_LITELLM_KEY`, triage runs end as errors and go to the maintainer.
-
-### `triage_escalation_template`
-
-The session template forge triage starts Tier-2 workers on (WI-5664): deep PR reviews and bug repros for projects with `sandbox_repro`. It must name an isolated pod template whose agent-auth manifest grants no estate secrets, since the worker runs untrusted code. Unset, escalations are refused and the thread goes to the maintainer.
-
-### `triage_poll_seconds`
-
-How often the forge triage poller reads opted-in projects' repositories for new external threads and comments, in seconds.
 
 ### `session_messages_retention_days`
 

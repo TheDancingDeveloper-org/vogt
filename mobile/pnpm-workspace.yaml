@@ -24,5 +24,8 @@ overrides:
   # @capacitor/cli tooling pulls a vulnerable @xmldom/xmldom (build-time only,
   # not shipped in the APK); force past the moderate advisory GHSA-6gmq-8vp8-gcm6.
   "@xmldom/xmldom": ">=0.9.12"
+  # GHSA-rfgr-cjwv-66j6 (moderate), 2026-12-16: semver 7.x ReDoS in range
+  # parsing, through @capacitor/cli (build-time only). Patched in 7.8.6.
+  semver: '^7.8.6'
 patchedDependencies:
   '@capacitor-community/speech-recognition@7.0.1': patches/@capacitor-community__speech-recognition@7.0.1.patch
