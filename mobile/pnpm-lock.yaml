@@ -13,9 +13,12 @@ overrides:
   rimraf: '>=6.1.4'
   uuid: 11.1.1
   '@xmldom/xmldom': '>=0.9.12'
+  semver: ^7.8.6
 
 patchedDependencies:
-  '@capacitor-community/speech-recognition@7.0.1': 845252f29b96eb5c4aabb205464b5584fc4ecd5fc6a49796b25cbe605a1a062c
+  '@capacitor-community/speech-recognition@7.0.1':
+    hash: 845252f29b96eb5c4aabb205464b5584fc4ecd5fc6a49796b25cbe605a1a062c
+    path: patches/@capacitor-community__speech-recognition@7.0.1.patch
 
 importers:
 
@@ -443,8 +446,8 @@ packages:
     resolution: {integrity: sha512-6R3J5M4AcbtLUdZmRv2SygeVaM7IhrLXu9BmnOGmmACak8fiUtOsYNWUS4uK7upbmHIBbLBeFeI//477BKLBzA==}
     engines: {node: '>=11.0.0'}
 
-  semver@7.8.1:
-    resolution: {integrity: sha512-rkVq3IXh+4FDGch+KwzX3aV9W3kO54GyEgpvBzSyctDA6Xtd7RJQV1xmXbeQp5v7+VzLOfVqiutSE6GICgPFvg==}
+  semver@7.8.6:
+    resolution: {integrity: sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==}
     engines: {node: '>=10'}
     hasBin: true
 
@@ -578,7 +581,7 @@ snapshots:
       plist: 3.1.1
       prompts: 2.4.2
       rimraf: 6.1.4
-      semver: 7.8.1
+      semver: 7.8.6
       tar: 8.1.8
       tslib: 2.8.1
       xcode: 4.0.0
@@ -927,7 +930,7 @@ snapshots:
 
   sax@1.6.0: {}
 
-  semver@7.8.1: {}
+  semver@7.8.6: {}
 
   shebang-command@2.0.0:
     dependencies:
