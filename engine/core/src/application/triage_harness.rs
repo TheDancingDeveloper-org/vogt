@@ -753,4 +753,4 @@ pub fn run_loop(
 
 #[cfg(test)]
 #[path = "triage_harness_test.rs"]
-mod tests;
+pub(crate) mod tests;
