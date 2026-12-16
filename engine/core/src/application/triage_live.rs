@@ -222,13 +222,11 @@ impl TriageForge for LiveRepo {
             .map_err(|err| err.to_string())?;
         Ok(items
             .iter()
-            .filter_map(|item| match item {
+            .map(|item| match item {
                 IssuesItem::Issue(issue) => {
-                    Some((issue.number, issue.title.clone(), issue.state.clone()))
+                    (issue.number, issue.title.clone(), issue.state.clone())
                 }
-                IssuesItem::Pull(pull) => {
-                    Some((pull.number, pull.title.clone(), pull.state.clone()))
-                }
+                IssuesItem::Pull(pull) => (pull.number, pull.title.clone(), pull.state.clone()),
             })
             .filter(|(_, _, issue_state)| match state {
                 Some("open") => issue_state == "open",
