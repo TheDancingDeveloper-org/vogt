@@ -23,7 +23,7 @@ pub fn triage_bucket(state: &str) -> &'static str {
 pub fn triage_bucket_states(bucket: &str) -> Option<&'static [&'static str]> {
     match bucket {
         "needs_me" => Some(&["drafted", "needs_maintainer"]),
-        "waiting" => Some(&["new", "triaging", "replied", "waiting"]),
+        "waiting" => Some(&["new", "triaging", "replied", "waiting", "escalated"]),
         "handled" => Some(&["handled"]),
         _ => None,
     }

@@ -13,7 +13,8 @@ use serde_json::{json, Value};
 use crate::adapters::forge::registry::{match_repo, ForgeClient, ForgeKind};
 use crate::adapters::forge::{ForgeProvider, IssuesItem, RepoRef, WriteBackOutcome};
 use crate::application::context::AppContext;
-use crate::application::triage::{PolledThread, TriageRepo};
+use crate::application::services::sessions::{start_session, SessionBudget, StartSessionParams};
+use crate::application::triage::{EscalationRequest, Escalator, PolledThread, TriageRepo};
 use crate::application::triage_harness::{ChatModel, ChatTurn, ToolCall, TriageForge};
 use crate::config::VogtConfig;
 use crate::core::{Clock, IdFactory, Project};
@@ -348,5 +349,80 @@ impl TriageRepo for LiveRepo {
             .add_labels(&self.repo, number, labels)
             .map_err(|err| err.to_string())
             .and_then(written)
+    }
+}
+
+// -- Tier-2 escalation (WI-5664) -------------------------------------------------------
+
+/// Starts an escalated triage worker as a Vogt session on the configured
+/// isolated template (`triage_escalation_template`). The worker gets the
+/// thread by reference only and hands back through `triage.verdict`.
+pub struct SessionEscalator<'a, C: Clock + 'static, I: IdFactory + 'static> {
+    pub ctx: &'a AppContext<C, I>,
+}
+
+/// The start parameters for an escalated worker on `template`.
+pub fn escalation_params(request: &EscalationRequest, template: &str) -> StartSessionParams {
+    StartSessionParams {
+        project: Some(request.project_slug.clone()),
+        work_item: None,
+        name: Some(format!(
+            "triage-{}-{}",
+            request.escalation.kind(),
+            request.thread_id
+        )),
+        template: Some(template.to_string()),
+        placement: None,
+        task: Some(request.task()),
+        reason: format!(
+            "forge triage escalated {} ({})",
+            request.thread_id,
+            request.escalation.kind()
+        ),
+        model: None,
+        effort: None,
+        resume: None,
+        permission_mode: "default".to_string(),
+        autopilot: Some(true),
+        role: "worker".to_string(),
+        purpose: None,
+        review_of: None,
+        from_handoff: None,
+        budget: Some(SessionBudget {
+            turns: Some(40),
+            context_tokens: None,
+            wall_clock_minutes: Some(30),
+            session_wall_clock_minutes: Some(30),
+        }),
+        worktree: Some(true),
+        repo_map: Some(false),
+        // The narrow set: the worker needs triage.verdict, nothing estate-wide.
+        mcp_set: Some("worker".to_string()),
+        pod_placement: None,
+        cold_wake_opt_out: false,
+        wake_on: Vec::new(),
+        explicit_null: Vec::new(),
+        override_reason: None,
+        account: None,
+    }
+}
+
+impl<C: Clock + 'static, I: IdFactory + 'static> Escalator for SessionEscalator<'_, C, I> {
+    fn escalate(&self, request: &EscalationRequest) -> Result<String, String> {
+        let Some(template) = self
+            .ctx
+            .config
+            .triage_escalation_template
+            .as_deref()
+            .filter(|template| !template.trim().is_empty())
+        else {
+            return Err(
+                "triage_escalation_template is not set, so no isolated worker can be started"
+                    .to_string(),
+            );
+        };
+        start_session(self.ctx, &escalation_params(request, template))
+            .map(|started| started.session.id)
+            .map_err(|err| err.to_string())
     }
 }

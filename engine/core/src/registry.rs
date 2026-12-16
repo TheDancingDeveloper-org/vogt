@@ -164,6 +164,7 @@ pub fn service_for(name: &str) -> Option<ServiceFn> {
         "triage.settings_get" => Some(crate::application::triage::settings_get_op),
         "triage.settings_set" => Some(crate::application::triage::settings_set_op),
         "triage.for_work" => Some(crate::application::triage::for_work_op),
+        "triage.verdict" => Some(crate::application::triage::verdict_op),
         "session.messages" => Some(crate::application::session_messages::messages_op),
         "session.inputs_recent" => Some(crate::application::session_messages::inputs_recent_op),
         "usage.board" => Some(crate::application::usage::usage_board_op),

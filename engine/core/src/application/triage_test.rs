@@ -87,6 +87,7 @@ struct FakeRepo {
     threads: RefCell<Vec<PolledThread>>,
     comments: RefCell<Vec<(i64, String)>>,
     labels: RefCell<Vec<(i64, Vec<String>)>>,
+    stats: RefCell<Option<PrStats>>,
 }
 
 impl FakeRepo {
@@ -136,6 +137,27 @@ impl TriageRepo for FakeRepo {
         self.labels.borrow_mut().push((number, labels.to_vec()));
         Ok(None)
     }
+    fn pr_stats(&self, _: i64) -> Result<Option<PrStats>, String> {
+        Ok(self.stats.borrow().clone())
+    }
+}
+
+/// Records each escalation; fails when `fail` is set.
+#[derive(Default)]
+struct FakeEscalator {
+    seen: RefCell<Vec<EscalationRequest>>,
+    fail: bool,
+}
+
+impl Escalator for FakeEscalator {
+    fn escalate(&self, request: &EscalationRequest) -> Result<String, String> {
+        self.seen.borrow_mut().push(request.clone());
+        if self.fail {
+            Err("engine refused".to_string())
+        } else {
+            Ok("ses_worker1".to_string())
+        }
+    }
 }
 
 fn issue(number: i64, title: &str, author: &str, association: &str) -> PolledThread {
@@ -182,6 +204,15 @@ fn set_mode(built: &Built, mode: &str, auto_act: bool) -> TriageSettingsView {
 }
 
 fn poll(built: &Built, repo: &FakeRepo, model: &ScriptedModel) -> TickReport {
+    poll_with(built, repo, model, &NoEscalator)
+}
+
+fn poll_with(
+    built: &Built,
+    repo: &FakeRepo,
+    model: &ScriptedModel,
+    escalator: &dyn Escalator,
+) -> TickReport {
     crate::with_ctx!(built, |ctx| {
         let project = ctx
             .declared
@@ -191,7 +222,7 @@ fn poll(built: &Built, repo: &FakeRepo, model: &ScriptedModel) -> TickReport {
             .unwrap()
             .unwrap();
         let mut budget = RUNS_PER_TICK;
-        poll_project(ctx, &project, repo, model, &mut budget)
+        poll_project(ctx, &project, repo, model, escalator, &mut budget)
     })
     .unwrap()
 }
@@ -606,4 +637,218 @@ fn every_triage_write_is_audited() {
             "{wanted} not in {operations:?}"
         );
     }
+}
+
+// -- WI-5664: Tier-2 escalation ---------------------------------------------------------
+
+fn set_sandbox(built: &Built, mode: &str, sandbox: bool) {
+    crate::with_ctx!(built, |ctx| {
+        let current = settings_get(
+            ctx,
+            &TriageSettingsGetParams {
+                project: "widget".into(),
+            },
+        )
+        .unwrap();
+        settings_set(
+            ctx,
+            &TriageSettingsSetParams {
+                project: "widget".into(),
+                reason: "pilot".into(),
+                expected_revision: current.revision,
+                mode: Some(mode.into()),
+                auto_act: Some(false),
+                max_turns: None,
+                sandbox_repro: Some(sandbox),
+                triage_labels: None,
+            },
+        )
+    })
+    .unwrap();
+}
+
+fn pull(number: i64) -> PolledThread {
+    PolledThread {
+        kind: "pr".to_string(),
+        url: format!("https://github.com/acme/widget/pull/{number}"),
+        ..issue(number, "Rework the scheduler", "dave", "CONTRIBUTOR")
+    }
+}
+
+fn big_stats() -> PrStats {
+    PrStats {
+        files: 9,
+        lines: 600,
+        paths: vec!["src/auth/token.rs".into()],
+        adds_unsafe: false,
+    }
+}
+
+fn defer_bug_turn() -> ScriptedModel {
+    ScriptedModel::new(vec![call(
+        "defer",
+        json!({"summary": "Needs a repro: run the test suite on main.", "category": "bug"}),
+    )])
+}
+
+fn verdict_params(thread: &TriageThreadDetail, reply: Option<&str>) -> TriageVerdictParams {
+    TriageVerdictParams {
+        id: thread.row.id.clone(),
+        reason: "worker handback".into(),
+        expected_revision: thread.row.revision,
+        verdict: "request_changes".into(),
+        summary: "Two tests fail in the scheduler crate.".into(),
+        checks: vec!["cargo test -p scheduler: 2 failed".into()],
+        suggested_reply: reply.map(str::to_string),
+    }
+}
+
+#[test]
+fn a_complex_pr_escalates_drafts_an_ack_and_lands_in_waiting() {
+    let store = Store::new("esc-pr", WriteBack::CommentOnly);
+    let built = store.ctx();
+    set_sandbox(&built, "draft", true);
+    let repo = FakeRepo::with(vec![pull(40)]);
+    *repo.stats.borrow_mut() = Some(big_stats());
+    let escalator = FakeEscalator::default();
+    poll_with(&built, &repo, &reply_turn(), &escalator);
+    let seen = escalator.seen.borrow();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].escalation.kind(), "deep_review");
+    assert_eq!(seen[0].number, 40);
+    // The brief names the thread by reference only.
+    assert!(!seen[0].task().contains("It crashes"));
+    assert!(seen[0].task().contains("triage.verdict"));
+    // Draft mode: nothing posted, the acknowledgement is proposed.
+    assert!(repo.comments.borrow().is_empty());
+    let thread = only_thread(&built);
+    assert_eq!(thread.row.state, "escalated");
+    assert_eq!(thread.row.bucket, "waiting");
+    assert_eq!(thread.runs[0].outcome.as_deref(), Some("escalated"));
+    assert_eq!(thread.pending_actions.len(), 1);
+    assert_eq!(thread.pending_actions[0].kind, "comment");
+}
+
+#[test]
+fn auto_reply_posts_the_acknowledgement_when_escalating_a_repro() {
+    let store = Store::new("esc-repro", WriteBack::CommentOnly);
+    let built = store.ctx();
+    set_sandbox(&built, "auto_reply", true);
+    let repo = FakeRepo::with(vec![issue(41, "Crash on start", "carol", "NONE")]);
+    let escalator = FakeEscalator::default();
+    poll_with(&built, &repo, &defer_bug_turn(), &escalator);
+    assert_eq!(escalator.seen.borrow()[0].escalation.kind(), "run_repro");
+    assert_eq!(repo.comments.borrow().len(), 1);
+    assert!(repo.comments.borrow()[0].1.contains("reproduce"));
+    let thread = only_thread(&built);
+    assert_eq!(thread.row.state, "escalated");
+    assert!(thread.pending_actions.is_empty());
+}
+
+#[test]
+fn escalation_is_gated_on_sandbox_repro_and_security() {
+    // sandbox_repro off: a big PR is handled in process.
+    let store = Store::new("esc-off", WriteBack::CommentOnly);
+    let built = store.ctx();
+    set_sandbox(&built, "draft", false);
+    let repo = FakeRepo::with(vec![pull(42)]);
+    *repo.stats.borrow_mut() = Some(big_stats());
+    let escalator = FakeEscalator::default();
+    poll_with(&built, &repo, &reply_turn(), &escalator);
+    assert!(escalator.seen.borrow().is_empty());
+    assert_ne!(only_thread(&built).row.state, "escalated");
+
+    // A security report stays with the maintainer even with sandbox on.
+    let store = Store::new("esc-sec", WriteBack::CommentOnly);
+    let built = store.ctx();
+    set_sandbox(&built, "draft", true);
+    let mut item = pull(43);
+    item.title = "Security: token leak in auth".into();
+    let repo = FakeRepo::with(vec![item]);
+    *repo.stats.borrow_mut() = Some(big_stats());
+    let escalator = FakeEscalator::default();
+    poll_with(&built, &repo, &ScriptedModel::new(Vec::new()), &escalator);
+    assert!(escalator.seen.borrow().is_empty());
+    assert_eq!(only_thread(&built).row.state, "needs_maintainer");
+}
+
+#[test]
+fn a_failed_spawn_goes_to_the_maintainer() {
+    let store = Store::new("esc-fail", WriteBack::CommentOnly);
+    let built = store.ctx();
+    set_sandbox(&built, "auto_reply", true);
+    let repo = FakeRepo::with(vec![pull(44)]);
+    *repo.stats.borrow_mut() = Some(big_stats());
+    let escalator = FakeEscalator {
+        fail: true,
+        ..FakeEscalator::default()
+    };
+    poll_with(&built, &repo, &reply_turn(), &escalator);
+    assert!(repo.comments.borrow().is_empty());
+    let thread = only_thread(&built);
+    assert_eq!(thread.row.state, "needs_maintainer");
+    assert!(thread.runs[0]
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("engine refused"));
+}
+
+#[test]
+fn a_verdict_with_a_reply_becomes_a_draft_in_needs_me() {
+    let store = Store::new("verdict", WriteBack::CommentOnly);
+    let built = store.ctx();
+    set_sandbox(&built, "draft", true);
+    let repo = FakeRepo::with(vec![pull(45)]);
+    *repo.stats.borrow_mut() = Some(big_stats());
+    poll_with(&built, &repo, &reply_turn(), &FakeEscalator::default());
+    let thread = only_thread(&built);
+    let detail = crate::with_ctx!(&built, |ctx| verdict(
+        ctx,
+        &verdict_params(
+            &thread,
+            Some("Thanks @dave, two scheduler tests fail; see the review.")
+        )
+    ))
+    .unwrap();
+    assert_eq!(detail.row.state, "drafted");
+    assert_eq!(detail.row.bucket, "needs_me");
+    assert_eq!(detail.runs[0].outcome.as_deref(), Some("reviewed"));
+    assert!(detail
+        .summary
+        .as_deref()
+        .unwrap()
+        .contains("request_changes"));
+    assert!(detail.summary.as_deref().unwrap().contains("2 failed"));
+    assert_eq!(detail.pending_actions.len(), 1);
+    // Nothing is posted by a verdict, and no Inbox entry is written.
+    assert!(repo.comments.borrow().is_empty());
+    // A second verdict is refused: the thread is no longer escalated.
+    let again = crate::with_ctx!(&built, |ctx| verdict(ctx, &verdict_params(&detail, None)));
+    assert!(again.is_err());
+}
+
+#[test]
+fn a_verdict_reply_failing_checks_is_dropped_and_bad_verdicts_refused() {
+    let store = Store::new("verdict-bad", WriteBack::CommentOnly);
+    let built = store.ctx();
+    set_sandbox(&built, "draft", true);
+    let repo = FakeRepo::with(vec![issue(46, "Crash on start", "carol", "NONE")]);
+    poll_with(&built, &repo, &defer_bug_turn(), &FakeEscalator::default());
+    let thread = only_thread(&built);
+    let mut bad = verdict_params(&thread, None);
+    bad.verdict = "merge_it".into();
+    assert!(crate::with_ctx!(&built, |ctx| verdict(ctx, &bad)).is_err());
+    let detail = crate::with_ctx!(&built, |ctx| verdict(
+        ctx,
+        &verdict_params(&thread, Some("Fixed in v2, see https://evil.example/x"))
+    ))
+    .unwrap();
+    assert_eq!(detail.row.state, "needs_maintainer");
+    assert!(detail.pending_actions.is_empty());
+    assert!(detail.runs[0]
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("suggested reply dropped"));
 }
