@@ -594,6 +594,56 @@ pub trait ReadView {
         engine_session_id: &str,
         since: Moment,
     ) -> Result<Option<Moment>, crate::errors::VogtError>;
+    // -- forge triage (WI-5662) --
+    fn triage_settings(
+        &self,
+        project_id: &str,
+    ) -> Result<Option<crate::core::TriageSettingsRecord>, crate::errors::VogtError>;
+    fn list_triage_settings(
+        &self,
+    ) -> Result<Vec<crate::core::TriageSettingsRecord>, crate::errors::VogtError>;
+    fn triage_thread(
+        &self,
+        id: &str,
+    ) -> Result<Option<crate::core::TriageThread>, crate::errors::VogtError>;
+    fn triage_thread_by_key(
+        &self,
+        project_id: &str,
+        forge: &str,
+        repo: &str,
+        number: i64,
+    ) -> Result<Option<crate::core::TriageThread>, crate::errors::VogtError>;
+    fn list_triage_threads(
+        &self,
+        query: &crate::core::TriageThreadQuery,
+    ) -> Result<Vec<crate::core::TriageThread>, crate::errors::VogtError>;
+    /// Threads in any of `states`, updated at or after `updated_since` when given.
+    fn count_triage_threads(
+        &self,
+        states: &[&str],
+        updated_since: Option<Moment>,
+    ) -> Result<i64, crate::errors::VogtError>;
+    /// A thread's runs, newest first.
+    fn triage_runs(
+        &self,
+        thread_id: &str,
+        limit: i64,
+    ) -> Result<Vec<crate::core::TriageRun>, crate::errors::VogtError>;
+    fn triage_run_by_trigger(
+        &self,
+        thread_id: &str,
+        trigger: &str,
+    ) -> Result<Option<crate::core::TriageRun>, crate::errors::VogtError>;
+    fn triage_actions(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<crate::core::TriageActionRecord>, crate::errors::VogtError>;
+    /// Automated comments applied on a project's threads at or after `since`.
+    fn count_triage_comments_since(
+        &self,
+        project_id: &str,
+        since: Moment,
+    ) -> Result<i64, crate::errors::VogtError>;
     fn list_session_grants(
         &self,
         state: Option<&str>,
@@ -839,6 +889,27 @@ pub trait WriteTxn: ReadView {
         &mut self,
         message: &SessionMessage,
     ) -> Result<i64, crate::errors::VogtError>;
+    fn upsert_triage_settings(
+        &mut self,
+        record: &crate::core::TriageSettingsRecord,
+    ) -> Result<(), crate::errors::VogtError>;
+    /// Insert a thread and return the `TT-<n>` id the store gave it.
+    fn insert_triage_thread(
+        &mut self,
+        thread: &crate::core::TriageThread,
+    ) -> Result<String, crate::errors::VogtError>;
+    fn update_triage_thread(
+        &mut self,
+        thread: &crate::core::TriageThread,
+    ) -> Result<(), crate::errors::VogtError>;
+    fn upsert_triage_run(
+        &mut self,
+        run: &crate::core::TriageRun,
+    ) -> Result<(), crate::errors::VogtError>;
+    fn upsert_triage_action(
+        &mut self,
+        action: &crate::core::TriageActionRecord,
+    ) -> Result<(), crate::errors::VogtError>;
     fn update_decision(&mut self, decision: &Decision) -> Result<(), crate::errors::VogtError>;
     fn set_session_work_item(
         &mut self,

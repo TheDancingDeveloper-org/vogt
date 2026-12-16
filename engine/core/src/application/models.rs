@@ -151,6 +151,17 @@ pub const DERIVED: &[&str] = &[
     "session.reply",
     "session.messages",
     "session.inputs_recent",
+    "triage.list",
+    "triage.get",
+    "triage.counts",
+    "triage.approve",
+    "triage.reject",
+    "triage.mark_handled",
+    "triage.rerun",
+    "triage.link_work",
+    "triage.settings_get",
+    "triage.settings_set",
+    "triage.for_work",
     "agent_cli.list",
     "agent_cli.update",
     "llm_provider.list",
@@ -197,6 +208,7 @@ mod session;
 pub(crate) mod session_messages;
 mod session_ops;
 pub(crate) mod system;
+pub(crate) mod triage;
 pub(crate) mod views;
 pub(crate) mod work;
 pub(crate) mod workspace;
@@ -875,6 +887,61 @@ pub fn derived_schemas() -> Vec<(&'static str, serde_json::Value, serde_json::Va
             "session.inputs_recent",
             schema_of::<session_messages::SessionInputsRecentParams>(),
             schema_of::<session_messages::SessionInputsRecentResult>(),
+        ),
+        (
+            "triage.list",
+            schema_of::<triage::TriageListParams>(),
+            schema_of::<triage::TriageListResult>(),
+        ),
+        (
+            "triage.get",
+            schema_of::<triage::TriageGetParams>(),
+            schema_of::<triage::TriageThreadDetail>(),
+        ),
+        (
+            "triage.counts",
+            schema_of::<triage::TriageCountsParams>(),
+            schema_of::<triage::TriageCounts>(),
+        ),
+        (
+            "triage.approve",
+            schema_of::<triage::TriageApproveParams>(),
+            schema_of::<triage::TriageThreadDetail>(),
+        ),
+        (
+            "triage.reject",
+            schema_of::<triage::TriageThreadWriteParams>(),
+            schema_of::<triage::TriageThreadRow>(),
+        ),
+        (
+            "triage.mark_handled",
+            schema_of::<triage::TriageThreadWriteParams>(),
+            schema_of::<triage::TriageThreadRow>(),
+        ),
+        (
+            "triage.rerun",
+            schema_of::<triage::TriageThreadWriteParams>(),
+            schema_of::<triage::TriageThreadRow>(),
+        ),
+        (
+            "triage.link_work",
+            schema_of::<triage::TriageLinkWorkParams>(),
+            schema_of::<triage::TriageThreadRow>(),
+        ),
+        (
+            "triage.settings_get",
+            schema_of::<triage::TriageSettingsGetParams>(),
+            schema_of::<triage::TriageSettingsView>(),
+        ),
+        (
+            "triage.settings_set",
+            schema_of::<triage::TriageSettingsSetParams>(),
+            schema_of::<triage::TriageSettingsView>(),
+        ),
+        (
+            "triage.for_work",
+            schema_of::<triage::TriageForWorkParams>(),
+            schema_of::<triage::TriageForWorkResult>(),
         ),
         (
             "agent_cli.list",

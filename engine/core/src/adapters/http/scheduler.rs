@@ -154,6 +154,26 @@ pub fn watch_tick(config: VogtConfig) -> Tick {
     })
 }
 
+/// The forge triage poll (WI-5662): a fresh service context per tick. Only
+/// projects with triage settings are polled, so an instance that never opted
+/// in pays one empty read.
+pub fn triage_tick(config: VogtConfig) -> Tick {
+    Arc::new(move || {
+        let built = build_context(
+            config.clone(),
+            Some(scheduler_principal()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )?;
+        with_ctx!(&built, |ctx| crate::application::triage::triage_tick(ctx)
+            .map(drop))
+    })
+}
+
 /// Runs sweeps in the background for as long as the server is up.
 pub struct CollectorSchedule {
     tick: Tick,
