@@ -374,3 +374,97 @@ fn litellm_completion_parses_tool_calls_and_usage() {
     assert_eq!((turn.tokens_in, turn.tokens_out), (120, 9));
     assert!(crate::application::triage_live::parse_completion(&json!({})).is_err());
 }
+
+// -- WI-5664: escalation policy ---------------------------------------------------------
+
+fn defer_bug() -> Decision {
+    Decision::Defer {
+        summary: "needs a repro".into(),
+        suggested_reply: None,
+        category: "bug".into(),
+    }
+}
+
+#[test]
+fn pr_complexity_names_each_trigger() {
+    assert!(pr_complexity(&PrStats {
+        files: 5,
+        lines: 250,
+        paths: vec!["README.md".into()],
+        adds_unsafe: false,
+    })
+    .is_empty());
+    let reasons = pr_complexity(&PrStats {
+        files: 6,
+        lines: 251,
+        paths: vec!["engine/core/src/auth/mod.rs".into(), "docs/a.md".into()],
+        adds_unsafe: true,
+    });
+    assert_eq!(reasons.len(), 4, "{reasons:?}");
+    assert!(reasons[3].contains("engine/core/src/auth/mod.rs"));
+    assert!(!reasons[3].contains("docs/a.md"));
+}
+
+#[test]
+fn sensitive_paths_match_whole_segments() {
+    assert!(sensitive_path("src/auth.rs"));
+    assert!(sensitive_path("crates/runtime/lib.rs"));
+    assert!(sensitive_path("engine/core/src/x.rs"));
+    assert!(!sensitive_path("src/author_list.rs"));
+    assert!(!sensitive_path("docs/README.md"));
+}
+
+#[test]
+fn escalation_policy_gates() {
+    let stats = PrStats {
+        files: 20,
+        ..PrStats::default()
+    };
+    let reply = Decision::Reply {
+        body: "x".into(),
+        category: "question".into(),
+    };
+    // Opt-in, mode and forced tier 3 all gate.
+    assert!(escalation_for("pr", Some(&stats), &reply, "draft", false, false).is_none());
+    assert!(escalation_for("pr", Some(&stats), &reply, "off", true, false).is_none());
+    assert!(escalation_for("pr", Some(&stats), &reply, "draft", true, true).is_none());
+    assert_eq!(
+        escalation_for("pr", Some(&stats), &reply, "draft", true, false)
+            .unwrap()
+            .kind(),
+        "deep_review"
+    );
+    // A small PR, or one the forge gave no stats for, stays in process.
+    assert!(escalation_for("pr", None, &reply, "draft", true, false).is_none());
+    // Issues: only a deferred bug goes to repro.
+    assert_eq!(
+        escalation_for("issue", None, &defer_bug(), "auto_reply", true, false)
+            .unwrap()
+            .kind(),
+        "run_repro"
+    );
+    assert!(escalation_for("issue", None, &reply, "auto_reply", true, false).is_none());
+}
+
+#[test]
+fn the_acknowledgement_passes_the_output_checks() {
+    let policy = RunPolicy {
+        repo: "acme/widget".into(),
+        forge_host: "github.com".into(),
+        kind: "pr".into(),
+        author: "dave".into(),
+        max_turns: 8,
+        auto_act: false,
+        labels: Vec::new(),
+        extra_hosts: Vec::new(),
+    };
+    for escalation in [
+        Escalation::DeepReview(vec!["big".into()]),
+        Escalation::Repro(vec!["bug".into()]),
+    ] {
+        assert_eq!(
+            check_output(&acknowledgement(&escalation, "dave"), &policy),
+            Ok(())
+        );
+    }
+}

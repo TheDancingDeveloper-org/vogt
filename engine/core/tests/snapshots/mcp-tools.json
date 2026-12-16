@@ -7303,6 +7303,78 @@
       }
     },
     {
+      "name": "triage_verdict",
+      "description": "Hand back an escalated triage worker's verdict (deep review or repro) on its thread. It lands in the Community view, never Inbox: a suggested reply becomes a draft for the maintainer to approve.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "An escalated worker's verdict on its thread (WI-5664). Lands in the\nCommunity view, never Inbox: with a suggested reply the thread is\n`drafted` for the maintainer to approve, otherwise `needs_maintainer`.",
+        "properties": {
+          "id": {
+            "description": "`TT-n`; the thread must be `escalated`.",
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why this write is being made (audited).",
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "expected_revision": {
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "verdict": {
+            "description": "`approve`, `request_changes`, `comment`, `reproduced`, `not_reproduced` or `inconclusive`.",
+            "pattern": "^(approve|request_changes|comment|reproduced|not_reproduced|inconclusive)$",
+            "title": "Verdict",
+            "type": "string"
+          },
+          "summary": {
+            "description": "The worker's own summary of what it found.",
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          },
+          "checks": {
+            "description": "The checks it ran (e.g. `cargo test -p x: 2 failed`).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "suggested_reply": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A reply for the maintainer to approve; output-checked first.",
+            "title": "Suggested Reply"
+          }
+        },
+        "required": [
+          "id",
+          "reason",
+          "expected_revision",
+          "verdict",
+          "summary"
+        ],
+        "title": "TriageVerdictParams",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "session_inputs_recent",
       "description": "List this session's own recent inputs (who typed into it with session_input, never the text), newest first, so it can pick the `in_reply_to` for session_reply.",
       "inputSchema": {

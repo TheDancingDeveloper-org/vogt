@@ -152,6 +152,10 @@ pub const DECLARED: &[(&str, &str)] = &[
         "0036_forge_triage",
         include_str!("../../../migrations/declared/0036_forge_triage.sql"),
     ),
+    (
+        "0037_triage_escalation",
+        include_str!("../../../migrations/declared/0037_triage_escalation.sql"),
+    ),
 ];
 
 pub const OBSERVED: &[(&str, &str)] = &[

@@ -271,6 +271,36 @@ pub struct TriageSettingsSetParams {
     pub triage_labels: Option<Vec<String>>,
 }
 
+/// An escalated worker's verdict on its thread (WI-5664). Lands in the
+/// Community view, never Inbox: with a suggested reply the thread is
+/// `drafted` for the maintainer to approve, otherwise `needs_maintainer`.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TriageVerdictParams {
+    /// `TT-n`; the thread must be `escalated`.
+    #[schemars(length(min = 1))]
+    pub id: String,
+    /// Why this write is being made (audited).
+    #[schemars(length(min = 1))]
+    pub reason: String,
+    pub expected_revision: i64,
+    /// `approve`, `request_changes`, `comment`, `reproduced`, `not_reproduced` or `inconclusive`.
+    #[schemars(regex(
+        pattern = r"^(approve|request_changes|comment|reproduced|not_reproduced|inconclusive)$"
+    ))]
+    pub verdict: String,
+    /// The worker's own summary of what it found.
+    #[schemars(length(min = 1))]
+    pub summary: String,
+    /// The checks it ran (e.g. `cargo test -p x: 2 failed`).
+    #[serde(default)]
+    pub checks: Vec<String>,
+    /// A reply for the maintainer to approve; output-checked first.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_string")]
+    pub suggested_reply: Option<String>,
+}
+
 /// The threads linked to one work item.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

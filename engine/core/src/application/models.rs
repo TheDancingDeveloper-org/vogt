@@ -162,6 +162,7 @@ pub const DERIVED: &[&str] = &[
     "triage.settings_get",
     "triage.settings_set",
     "triage.for_work",
+    "triage.verdict",
     "agent_cli.list",
     "agent_cli.update",
     "llm_provider.list",
@@ -942,6 +943,11 @@ pub fn derived_schemas() -> Vec<(&'static str, serde_json::Value, serde_json::Va
             "triage.for_work",
             schema_of::<triage::TriageForWorkParams>(),
             schema_of::<triage::TriageForWorkResult>(),
+        ),
+        (
+            "triage.verdict",
+            schema_of::<triage::TriageVerdictParams>(),
+            schema_of::<triage::TriageThreadDetail>(),
         ),
         (
             "agent_cli.list",
