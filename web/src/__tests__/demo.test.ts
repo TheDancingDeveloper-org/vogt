@@ -19,6 +19,7 @@ const WRITES = new Set([
   "decision.answer", "decision.withdraw",
   "session.hibernate", "session.wake", "session.keep_awake", "session.set_role", "session.bind_work", "session.answer",
   "session.grant_decide",
+  "triage.approve", "triage.reject", "triage.mark_handled", "triage.rerun", "triage.link_work", "triage.settings_set",
 ]);
 
 describe("public demo contracts", () => {

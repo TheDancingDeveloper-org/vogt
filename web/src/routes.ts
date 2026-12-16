@@ -27,6 +27,7 @@ export const APP_ROUTES = [
   "/inbox",
   "/projects",
   "/audit",
+  "/community",
   "/files",
   "/setup",
   "/settings",

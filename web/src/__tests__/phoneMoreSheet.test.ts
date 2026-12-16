@@ -81,6 +81,7 @@ describe("the phone More sheet inventory", () => {
     expect(labels({ vogtConfigured: true, guiEnabled: true, assistantEnabled: true })).toEqual([
       "Projects",
       "Audit",
+      "Community",
       "Git",
       "Files",
       "History",

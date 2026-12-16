@@ -6,7 +6,8 @@ export type PrimaryPlace =
   | "board"
   | "backlog"
   | "projects"
-  | "audit";
+  | "audit"
+  | "community";
 
 export type SessionTool =
   | "terminal"
@@ -53,6 +54,7 @@ const PLACE_PATHS: Record<string, PrimaryPlace> = {
   "/backlog": "backlog",
   "/projects": "projects",
   "/audit": "audit",
+  "/community": "community",
 };
 
 export function describeRoute(
@@ -194,6 +196,7 @@ const PLACE_TITLES: Record<PrimaryPlace, string> = {
   backlog: "Backlog",
   projects: "Projects",
   audit: "Audit",
+  community: "Community",
 };
 
 const TOOL_TITLES: Record<SessionTool, string> = {
