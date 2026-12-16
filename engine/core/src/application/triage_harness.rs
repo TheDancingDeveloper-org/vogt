@@ -751,6 +751,166 @@ pub fn run_loop(
     }
 }
 
+// -- tier-2 escalation (WI-5664) -----------------------------------------------------
+
+/// A PR is complex past this many changed files.
+pub const ESCALATE_FILES: i64 = 5;
+/// A PR is complex past this many changed lines (additions + deletions).
+pub const ESCALATE_LINES: i64 = 250;
+/// The verdicts an escalated worker may hand back through `triage.verdict`.
+pub const VERDICTS: &[&str] = &[
+    "approve",
+    "request_changes",
+    "comment",
+    "reproduced",
+    "not_reproduced",
+    "inconclusive",
+];
+
+/// The size and reach of a pull request, as the forge reports it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PrStats {
+    pub files: i64,
+    /// Additions plus deletions.
+    pub lines: i64,
+    pub paths: Vec<String>,
+    /// Whether an added line holds `unsafe` (Rust) code.
+    pub adds_unsafe: bool,
+}
+
+/// Why a thread goes to an isolated worker instead of being answered in
+/// process.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Escalation {
+    /// A complex pull request: deep review with build and test checks.
+    DeepReview(Vec<String>),
+    /// A bug report the loop could not settle without running code.
+    Repro(Vec<String>),
+}
+
+impl Escalation {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::DeepReview(_) => "deep_review",
+            Self::Repro(_) => "run_repro",
+        }
+    }
+    pub fn reasons(&self) -> &[String] {
+        match self {
+            Self::DeepReview(reasons) | Self::Repro(reasons) => reasons,
+        }
+    }
+}
+
+/// A path that reaches auth, secrets, unsafe or async-core code.
+pub fn sensitive_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    const WORDS: &[&str] = &[
+        "auth",
+        "oauth",
+        "token",
+        "tokens",
+        "secret",
+        "secrets",
+        "crypto",
+        "unsafe",
+        "ffi",
+        "sandbox",
+        "permissions",
+        "runtime",
+        "executor",
+    ];
+    lower
+        .split(['/', '.', '_', '-'])
+        .any(|part| WORDS.contains(&part))
+        || lower.starts_with("core/")
+        || lower.contains("/core/")
+}
+
+/// Why a pull request needs a deep review; empty when it does not.
+pub fn pr_complexity(stats: &PrStats) -> Vec<String> {
+    let mut reasons = Vec::new();
+    if stats.files > ESCALATE_FILES {
+        reasons.push(format!(
+            "changes {} files (over {ESCALATE_FILES})",
+            stats.files
+        ));
+    }
+    if stats.lines > ESCALATE_LINES {
+        reasons.push(format!(
+            "changes {} lines (over {ESCALATE_LINES})",
+            stats.lines
+        ));
+    }
+    if stats.adds_unsafe {
+        reasons.push("adds unsafe code".to_string());
+    }
+    let mut touched: Vec<&str> = stats
+        .paths
+        .iter()
+        .map(String::as_str)
+        .filter(|path| sensitive_path(path))
+        .collect();
+    touched.truncate(3);
+    if !touched.is_empty() {
+        reasons.push(format!(
+            "touches auth, unsafe or core code ({})",
+            touched.join(", ")
+        ));
+    }
+    reasons
+}
+
+/// Whether a run escalates to an isolated worker (design §3, WI-5664).
+///
+/// Running untrusted code is opt-in: nothing escalates unless the project set
+/// `sandbox_repro`, and never in `off` mode or for a thread policy already
+/// forced to tier 3 (security, legal), which stays with the maintainer.
+pub fn escalation_for(
+    kind: &str,
+    stats: Option<&PrStats>,
+    decision: &Decision,
+    mode: &str,
+    sandbox_repro: bool,
+    forced: bool,
+) -> Option<Escalation> {
+    if !sandbox_repro || mode == "off" || forced {
+        return None;
+    }
+    if kind == "pr" {
+        let reasons = stats.map(pr_complexity).unwrap_or_default();
+        return (!reasons.is_empty()).then_some(Escalation::DeepReview(reasons));
+    }
+    match decision {
+        Decision::Defer {
+            category, summary, ..
+        } if category == "bug" => {
+            let mut reasons = vec!["bug report the in-process loop could not settle".to_string()];
+            let lower = summary.to_lowercase();
+            if ["repro", "run the test", "cargo test", "pytest", "compile"]
+                .iter()
+                .any(|needle| lower.contains(needle))
+            {
+                reasons.push("the model asked for a reproduction".to_string());
+            }
+            Some(Escalation::Repro(reasons))
+        }
+        _ => None,
+    }
+}
+
+/// The short note posted (or drafted) when a thread escalates.
+pub fn acknowledgement(escalation: &Escalation, author: &str) -> String {
+    match escalation {
+        Escalation::DeepReview(_) => format!(
+            "Thanks @{author}. This pull request is large or touches sensitive code, so it has been queued for a deeper automated review with build and test checks. A maintainer will read the result."
+        ),
+        Escalation::Repro(_) => format!(
+            "Thanks @{author}. We are trying to reproduce this in an isolated environment. A maintainer will follow up with what we find."
+        ),
+    }
+}
+
 #[cfg(test)]
 #[path = "triage_harness_test.rs"]
 pub(crate) mod tests;

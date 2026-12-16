@@ -75199,6 +75199,342 @@
       ],
       "exclusion": null,
       "exclusion_reason": null
+    },
+    {
+      "name": "triage.verdict",
+      "summary": "Hand back an escalated triage worker's verdict (deep review or repro) on its thread. It lands in the Community view, never Inbox: a suggested reply becomes a draft for the maintainer to approve.",
+      "scope": "work.write",
+      "mutating": true,
+      "reason_required": true,
+      "http_method": "POST",
+      "http_path": "/triage/threads/verdict",
+      "mcp_tool": "triage_verdict",
+      "cli_path": [
+        "triage",
+        "verdict"
+      ],
+      "params_schema": {
+        "additionalProperties": false,
+        "description": "An escalated worker's verdict on its thread (WI-5664). Lands in the\nCommunity view, never Inbox: with a suggested reply the thread is\n`drafted` for the maintainer to approve, otherwise `needs_maintainer`.",
+        "properties": {
+          "id": {
+            "description": "`TT-n`; the thread must be `escalated`.",
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why this write is being made (audited).",
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "expected_revision": {
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "verdict": {
+            "description": "`approve`, `request_changes`, `comment`, `reproduced`, `not_reproduced` or `inconclusive`.",
+            "pattern": "^(approve|request_changes|comment|reproduced|not_reproduced|inconclusive)$",
+            "title": "Verdict",
+            "type": "string"
+          },
+          "summary": {
+            "description": "The worker's own summary of what it found.",
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          },
+          "checks": {
+            "description": "The checks it ran (e.g. `cargo test -p x: 2 failed`).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "suggested_reply": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A reply for the maintainer to approve; output-checked first.",
+            "title": "Suggested Reply"
+          }
+        },
+        "required": [
+          "id",
+          "reason",
+          "expected_revision",
+          "verdict",
+          "summary"
+        ],
+        "title": "TriageVerdictParams",
+        "type": "object"
+      },
+      "result_schema": {
+        "$defs": {
+          "TriageActionView": {
+            "additionalProperties": false,
+            "description": "One forge write proposed or made.",
+            "properties": {
+              "id": {
+                "title": "Id",
+                "type": "string"
+              },
+              "kind": {
+                "description": "`comment`, `label`, `link_work` or `request_info`.",
+                "title": "Kind",
+                "type": "string"
+              },
+              "payload": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              },
+              "status": {
+                "description": "`proposed`, `applied` or `rejected`.",
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "payload",
+              "status"
+            ],
+            "title": "TriageActionView",
+            "type": "object"
+          },
+          "TriageRunSummary": {
+            "additionalProperties": false,
+            "description": "One run of the bounded loop.",
+            "properties": {
+              "id": {
+                "title": "Id",
+                "type": "string"
+              },
+              "outcome": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "`replied`, `acted`, `drafted`, `deferred` or `error`; null while running.",
+                "title": "Outcome"
+              },
+              "turns": {
+                "title": "Turns",
+                "type": "integer"
+              },
+              "cost_usd": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Cost Usd"
+              },
+              "finished_at": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Finished At"
+              },
+              "error": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Error"
+              }
+            },
+            "required": [
+              "id",
+              "outcome",
+              "turns",
+              "cost_usd",
+              "finished_at",
+              "error"
+            ],
+            "title": "TriageRunSummary",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "description": "A thread with our summary, what Approve would apply, and its runs.",
+        "properties": {
+          "id": {
+            "description": "`TT-n`.",
+            "title": "Id",
+            "type": "string"
+          },
+          "project_slug": {
+            "title": "Project Slug",
+            "type": "string"
+          },
+          "forge": {
+            "title": "Forge",
+            "type": "string"
+          },
+          "repo": {
+            "title": "Repo",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "`issue`, `pr` or `discussion`.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "title": {
+            "description": "The thread title: third-party text, untrusted data.",
+            "title": "Title",
+            "type": "string"
+          },
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "bucket": {
+            "description": "`needs_me`, `waiting` or `handled`, derived from `state`.",
+            "title": "Bucket",
+            "type": "string"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "linked_work_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Work Ref"
+          },
+          "last_external_at": {
+            "format": "date-time",
+            "title": "Last External At",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model's one-paragraph summary (ours, not the reporter's text).",
+            "title": "Summary"
+          },
+          "pending_actions": {
+            "items": {
+              "$ref": "#/$defs/TriageActionView"
+            },
+            "title": "Pending Actions",
+            "type": "array"
+          },
+          "runs": {
+            "description": "Newest first, at most 10.",
+            "items": {
+              "$ref": "#/$defs/TriageRunSummary"
+            },
+            "title": "Runs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "project_slug",
+          "forge",
+          "repo",
+          "number",
+          "kind",
+          "url",
+          "title",
+          "author",
+          "state",
+          "bucket",
+          "tier",
+          "category",
+          "linked_work_ref",
+          "last_external_at",
+          "revision",
+          "summary",
+          "pending_actions",
+          "runs"
+        ],
+        "title": "TriageThreadDetail",
+        "type": "object"
+      },
+      "transports": [
+        "cli",
+        "http",
+        "mcp"
+      ],
+      "exclusion": null,
+      "exclusion_reason": null
     }
   ]
 }

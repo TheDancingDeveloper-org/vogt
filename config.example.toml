@@ -136,6 +136,10 @@
 # default policy: behaviour
 # triage_litellm_url = null
 
+# The session template forge triage starts Tier-2 workers on (WI-5664): deep PR reviews and bug repros for projects with `sandbox_repro`. It must name an isolated pod template whose agent-auth manifest grants no estate secrets, since the worker runs untrusted code. Unset, escalations are refused and the thread goes to the maintainer.
+# default policy: behaviour
+# triage_escalation_template = null
+
 # How often the forge triage poller reads opted-in projects' repositories for new external threads and comments, in seconds.
 # default policy: behaviour
 # triage_poll_seconds = 300
