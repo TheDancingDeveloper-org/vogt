@@ -16,6 +16,7 @@ mod ids;
 mod principal;
 mod session_message;
 mod session_report;
+mod triage;
 mod workflow;
 
 pub use clock::*;
@@ -24,4 +25,5 @@ pub use ids::*;
 pub use principal::*;
 pub use session_message::*;
 pub use session_report::*;
+pub use triage::*;
 pub use workflow::*;

@@ -15,8 +15,9 @@ use crate::core::{
     AuthDecision, Charter, Clock, CodingSession, Comment, ContractExemption, Decision,
     DriftProposal, Event, ForgeAccount, IdFactory, InboxTriage, Initiative, InitiativeState, Label,
     Moment, PasswordCredential, Project, RelationKind, SessionGrant, SessionInputRecord,
-    SessionMessage, SessionMessageQuery, SessionReport, Suppression, Token, Watch, WorkItem,
-    WorkLink, WorkOverlay, Workflow, WriteBackAction, WriteBackOutcome, WriteBackRecord,
+    SessionMessage, SessionMessageQuery, SessionReport, Suppression, Token, TriageActionRecord,
+    TriageRun, TriageSettingsRecord, TriageThread, TriageThreadQuery, Watch, WorkItem, WorkLink,
+    WorkOverlay, Workflow, WriteBackAction, WriteBackOutcome, WriteBackRecord,
 };
 use crate::errors::VogtError;
 #[cfg(test)]
@@ -1465,6 +1466,57 @@ impl ReadView for SqliteReadView {
     ) -> Result<Option<Moment>, VogtError> {
         super::session_messages::oldest_message_since(&self.conn, engine_session_id, since)
     }
+    fn triage_settings(&self, project_id: &str) -> Result<Option<TriageSettingsRecord>, VogtError> {
+        super::triage::settings(&self.conn, project_id)
+    }
+    fn list_triage_settings(&self) -> Result<Vec<TriageSettingsRecord>, VogtError> {
+        super::triage::all_settings(&self.conn)
+    }
+    fn triage_thread(&self, id: &str) -> Result<Option<TriageThread>, VogtError> {
+        super::triage::thread(&self.conn, id)
+    }
+    fn triage_thread_by_key(
+        &self,
+        project_id: &str,
+        forge: &str,
+        repo: &str,
+        number: i64,
+    ) -> Result<Option<TriageThread>, VogtError> {
+        super::triage::thread_by_key(&self.conn, project_id, forge, repo, number)
+    }
+    fn list_triage_threads(
+        &self,
+        query: &TriageThreadQuery,
+    ) -> Result<Vec<TriageThread>, VogtError> {
+        super::triage::list_threads(&self.conn, query)
+    }
+    fn count_triage_threads(
+        &self,
+        states: &[&str],
+        updated_since: Option<Moment>,
+    ) -> Result<i64, VogtError> {
+        super::triage::count_threads(&self.conn, states, updated_since)
+    }
+    fn triage_runs(&self, thread_id: &str, limit: i64) -> Result<Vec<TriageRun>, VogtError> {
+        super::triage::runs(&self.conn, thread_id, limit)
+    }
+    fn triage_run_by_trigger(
+        &self,
+        thread_id: &str,
+        trigger: &str,
+    ) -> Result<Option<TriageRun>, VogtError> {
+        super::triage::run_by_trigger(&self.conn, thread_id, trigger)
+    }
+    fn triage_actions(&self, run_id: &str) -> Result<Vec<TriageActionRecord>, VogtError> {
+        super::triage::actions(&self.conn, run_id)
+    }
+    fn count_triage_comments_since(
+        &self,
+        project_id: &str,
+        since: Moment,
+    ) -> Result<i64, VogtError> {
+        super::triage::count_applied_comments(&self.conn, project_id, since)
+    }
     fn list_session_grants(
         &self,
         state: Option<&str>,
@@ -1942,6 +1994,42 @@ impl<I: IdFactory> ReadView for SqliteWrite<I> {
     }
     fn count_session_messages_since(&self, a: &str, b: Moment) -> Result<i64, VogtError> {
         self.view.count_session_messages_since(a, b)
+    }
+    fn triage_settings(&self, a: &str) -> Result<Option<TriageSettingsRecord>, VogtError> {
+        self.view.triage_settings(a)
+    }
+    fn list_triage_settings(&self) -> Result<Vec<TriageSettingsRecord>, VogtError> {
+        self.view.list_triage_settings()
+    }
+    fn triage_thread(&self, a: &str) -> Result<Option<TriageThread>, VogtError> {
+        self.view.triage_thread(a)
+    }
+    fn triage_thread_by_key(
+        &self,
+        a: &str,
+        b: &str,
+        c: &str,
+        d: i64,
+    ) -> Result<Option<TriageThread>, VogtError> {
+        self.view.triage_thread_by_key(a, b, c, d)
+    }
+    fn list_triage_threads(&self, a: &TriageThreadQuery) -> Result<Vec<TriageThread>, VogtError> {
+        self.view.list_triage_threads(a)
+    }
+    fn count_triage_threads(&self, a: &[&str], b: Option<Moment>) -> Result<i64, VogtError> {
+        self.view.count_triage_threads(a, b)
+    }
+    fn triage_runs(&self, a: &str, b: i64) -> Result<Vec<TriageRun>, VogtError> {
+        self.view.triage_runs(a, b)
+    }
+    fn triage_run_by_trigger(&self, a: &str, b: &str) -> Result<Option<TriageRun>, VogtError> {
+        self.view.triage_run_by_trigger(a, b)
+    }
+    fn triage_actions(&self, a: &str) -> Result<Vec<TriageActionRecord>, VogtError> {
+        self.view.triage_actions(a)
+    }
+    fn count_triage_comments_since(&self, a: &str, b: Moment) -> Result<i64, VogtError> {
+        self.view.count_triage_comments_since(a, b)
     }
     fn oldest_session_message_since(
         &self,
@@ -2626,6 +2714,21 @@ impl<I: IdFactory> WriteTxn for SqliteWrite<I> {
     }
     fn insert_session_message(&mut self, message: &SessionMessage) -> Result<i64, VogtError> {
         super::session_messages::insert_message(&self.view.conn, message)
+    }
+    fn upsert_triage_settings(&mut self, record: &TriageSettingsRecord) -> Result<(), VogtError> {
+        super::triage::upsert_settings(&self.view.conn, record)
+    }
+    fn insert_triage_thread(&mut self, thread: &TriageThread) -> Result<String, VogtError> {
+        super::triage::insert_thread(&self.view.conn, thread)
+    }
+    fn update_triage_thread(&mut self, thread: &TriageThread) -> Result<(), VogtError> {
+        super::triage::update_thread(&self.view.conn, thread)
+    }
+    fn upsert_triage_run(&mut self, run: &TriageRun) -> Result<(), VogtError> {
+        super::triage::upsert_run(&self.view.conn, run)
+    }
+    fn upsert_triage_action(&mut self, action: &TriageActionRecord) -> Result<(), VogtError> {
+        super::triage::upsert_action(&self.view.conn, action)
     }
     fn insert_session_report(&mut self, report: &SessionReport) -> Result<(), VogtError> {
         let data = crate::decisions::python_json_dumps(

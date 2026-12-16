@@ -148,6 +148,10 @@ pub const DECLARED: &[(&str, &str)] = &[
         "0035_session_messages",
         include_str!("../../../migrations/declared/0035_session_messages.sql"),
     ),
+    (
+        "0036_forge_triage",
+        include_str!("../../../migrations/declared/0036_forge_triage.sql"),
+    ),
 ];
 
 pub const OBSERVED: &[(&str, &str)] = &[

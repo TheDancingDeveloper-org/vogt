@@ -7,6 +7,7 @@ pub mod instance_store;
 pub mod migrator;
 mod query;
 mod session_messages;
+mod triage;
 
 use std::path::{Path, PathBuf};
 
