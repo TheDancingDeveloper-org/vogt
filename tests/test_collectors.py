@@ -1163,3 +1163,23 @@ def test_mentions_in_prose_are_not_markers(
     assert list(SourceMarkerCollector().collect(ctx, _project(tmp_path))) == [], (
         f"{line!r} is a mention, not an annotation"
     )
+
+
+def test_archived_projects_are_skipped_by_forge_collectors_unless_named(
+    tmp_path: Path,
+) -> None:
+    """Archived repos must not spend the shared GitHub rate budget."""
+    from vogt.application.services.collect import scope_for
+
+    live = _project(tmp_path, "live")
+    archived = _project(tmp_path, "old").model_copy(
+        update={"lifecycle_state": "archived"}
+    )
+    projects = [live, archived]
+
+    for name in ("forge-issues", "forge-prs", "forge-checks", "forge-notifications"):
+        assert scope_for(name, projects, explicit=False) == [live]
+    # Naming the project is the explicit request: it is swept regardless.
+    assert scope_for("forge-issues", [archived], explicit=True) == [archived]
+    # Collectors that read local state still see every project.
+    assert scope_for("git-local", projects, explicit=False) == projects
