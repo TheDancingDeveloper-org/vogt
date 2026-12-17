@@ -139,6 +139,7 @@ import {
   FOREIGN_SIZE_DEBOUNCE_MS,
   RESIZE_SEND_DEBOUNCE_MS,
   TerminalSizeTracker,
+  claimsOnFit,
   type TermSize,
 } from "./terminalSize";
 import {
@@ -875,8 +876,16 @@ const TerminalView: Component<Props> = (props) => {
         // A pane resized while the person is typing in it (window, split,
         // soft keyboard) is a pane in use: it takes the size. Layout settling
         // around an unfocused pane, or a refit at the same size, takes nothing.
+        const firstFit = size.fitted === null;
         const resized = size.fit({ cols: proposed.cols, rows: proposed.rows });
-        if (resized && term.textarea && document.activeElement === term.textarea) {
+        if (
+          claimsOnFit({
+            resized,
+            firstFit,
+            focused: Boolean(term.textarea) && document.activeElement === term.textarea,
+            parked: isParked(),
+          })
+        ) {
           size.claim();
         }
       }
@@ -1188,6 +1197,10 @@ const TerminalView: Component<Props> = (props) => {
         dispose();
         uncountWebgl();
       };
+      // The renderer attaches after the first fit: refit and repaint so its
+      // canvas matches the host instead of the pre-fit 80×24 box.
+      scheduleFit();
+      opened.refresh(0, Math.max(0, opened.rows - 1));
     });
     // A PTY program's window title (OSC 0/2) names the tab, and its bell (BEL)
     // lights the tab's activity dot — neither reached the tabs before.

@@ -45,6 +45,25 @@ export const FOREIGN_SIZE_DEBOUNCE_MS = 350;
 export const sameSize = (a: TermSize | null, b: TermSize | null): boolean =>
   a !== null && b !== null && a.cols === b.cols && a.rows === b.rows;
 
+/**
+ * Whether a fit takes the PTY's size for its pane. A pane resized while the
+ * person types in it is in use. So is a newly opened active pane on its first
+ * fit: it is not focused yet, and without claiming it stays pinned to the
+ * server PTY's initial 80×24 until a reload. A parked pane (inactive split,
+ * background tab, preview) never claims, and neither does a refit at the same
+ * size or layout settling around an unfocused pane.
+ */
+export function claimsOnFit(opts: {
+  resized: boolean;
+  firstFit: boolean;
+  focused: boolean;
+  parked: boolean;
+}): boolean {
+  if (opts.parked) return false;
+  if (opts.firstFit) return true;
+  return opts.resized && opts.focused;
+}
+
 export class TerminalSizeTracker {
   /** Whether this pane may ask the PTY for its fitted size. */
   owner = true;
