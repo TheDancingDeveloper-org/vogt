@@ -306,28 +306,29 @@ fn build(
         ForgeKind::GitHub => {
             // The App takes precedence over the token file, matching
             // `github_client_for`: a usable App key is a credential even when
-            // no PAT file exists. The token is still what the client sends
-            // until installation-token minting is ported; the writability
-            // gate only asks whether a credential resolves. The injected
+            // no PAT file exists. The client mints installation tokens and
+            // reads an owner the App is not installed on with the PAT, so the
+            // sweep's reads draw on the App's own rate limit. The injected
             // transport is what that client sends through, same as the
             // token-file path below; it is moved only when this branch
             // returns.
             if host == GITHUB_HOST {
-                if let Some(key) = config.github_app_private_key_file.as_deref() {
-                    if config
-                        .github_app_id
-                        .as_deref()
-                        .is_some_and(|id| !id.is_empty())
-                        && GitHubClient::usable_app_key(key)
-                    {
-                        let client = match GitHubClient::from_token_file(
-                            token_file_for(config, host),
+                if let (Some(key), Some(id)) = (
+                    config.github_app_private_key_file.as_deref(),
+                    config.github_app_id.as_deref().filter(|id| !id.is_empty()),
+                ) {
+                    if let Some(auth) = crate::adapters::github_app::AppAuth::shared(
+                        id,
+                        key,
+                        config.github_app_installation_id,
+                    ) {
+                        let client = GitHubClient::new(
+                            GitHubClient::token_from_file(token_file_for(config, host))?,
                             transport.take(),
-                        )? {
-                            Some(client) => client,
-                            None => GitHubClient::new(None, transport.take()),
-                        };
-                        return Ok(Some(ForgeClient::GitHub(GitHubProvider::new(client))));
+                        );
+                        return Ok(Some(ForgeClient::GitHub(GitHubProvider::new(
+                            client.with_app(auth),
+                        ))));
                     }
                 }
             }

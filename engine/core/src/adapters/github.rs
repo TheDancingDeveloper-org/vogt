@@ -52,6 +52,9 @@ pub struct GitHubClient {
     api_root: String,
     transport: Option<Transport>,
     timeout: Duration,
+    /// A GitHub App whose installation tokens replace `token` for owners it
+    /// is installed on. `token` stays the fallback for the rest.
+    app: Option<std::sync::Arc<super::github_app::AppAuth>>,
 }
 
 impl GitHubClient {
@@ -80,6 +83,11 @@ impl GitHubClient {
         Ok(Some(Self::new(Some(token), transport)))
     }
 
+    /// The token a file holds, `None` when there is no usable file.
+    pub fn token_from_file(path: Option<&Path>) -> Result<Option<String>, VogtError> {
+        read_token_file(path)
+    }
+
     /// A client with an explicit token, or none. A token-less client is what
     /// identity and public-import use; it never reads a file. An empty token
     /// is the same as none.
@@ -89,7 +97,33 @@ impl GitHubClient {
             api_root: API_ROOT.to_string(),
             transport,
             timeout: DEFAULT_TIMEOUT,
+            app: None,
         }
+    }
+
+    /// Authenticate reads as `app`'s installations; `self.token` becomes the
+    /// fallback for an owner the App is not installed on.
+    pub fn with_app(mut self, app: std::sync::Arc<super::github_app::AppAuth>) -> Self {
+        self.app = Some(app);
+        self
+    }
+
+    /// The bearer and rate bucket for a request to `path`.
+    fn resolve(&self, path: &str) -> Result<super::github_app::Resolved, VogtError> {
+        let Some(app) = &self.app else {
+            return Ok(super::github_app::Resolved {
+                token: self.token.clone(),
+                bucket: budget_key(self.token.as_deref()),
+                from_app: false,
+            });
+        };
+        let now = crate::core::utc_now().unix_seconds();
+        app.resolve(
+            path,
+            self.token.as_deref(),
+            now,
+            &|url, headers, body, method| self.fetch(url, headers, body, method),
+        )
     }
 
     /// Whether `path` is a usable GitHub App private key: a file whose PEM
@@ -116,7 +150,8 @@ impl GitHubClient {
     /// `github_unavailable` rather than a silent empty answer.
     pub fn get(&self, path: &str, query: &[(&str, String)]) -> Result<ForgeResponse, VogtError> {
         let url = self.url(path, query);
-        let key = budget_key(self.token.as_deref());
+        let resolved = self.resolve(path)?;
+        let key = resolved.bucket.clone();
         let now = crate::core::utc_now().unix_seconds() as f64;
         {
             let mut budget = rate_budget()
@@ -132,11 +167,41 @@ impl GitHubClient {
                 )));
             }
         }
-        let (status, body, headers) = self.fetch(&url, &self.headers(false), b"", "GET")?;
+        // A conditional read: GitHub answers 304 for an unchanged resource and
+        // a 304 costs no rate-limit point, so replay what the last 200 gave.
+        let cache_key = (key.clone(), url.clone());
+        let cached = etag_cache_get(&cache_key);
+        let mut request_headers = self.headers_with(false, resolved.token.as_deref());
+        if let Some((etag, _)) = &cached {
+            request_headers.insert("If-None-Match".to_string(), etag.clone());
+        }
+        let (mut status, mut body, mut headers) = self.fetch(&url, &request_headers, b"", "GET")?;
+        if status == 401 && resolved.from_app {
+            // The installation token died early: mint a fresh one, once.
+            if let Some(app) = &self.app {
+                app.invalidate(path);
+            }
+            let retry = self.resolve(path)?;
+            request_headers = self.headers_with(false, retry.token.as_deref());
+            if let Some((etag, _)) = &cached {
+                request_headers.insert("If-None-Match".to_string(), etag.clone());
+            }
+            (status, body, headers) = self.fetch(&url, &request_headers, b"", "GET")?;
+        }
         rate_budget()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .observe(&key, &headers);
+        if status == 304 {
+            if let Some((_, kept)) = cached {
+                status = 200;
+                body = kept;
+            }
+        } else if status == 200 {
+            if let Some(etag) = headers.get("etag").filter(|etag| !etag.is_empty()) {
+                etag_cache_store(cache_key, etag.clone(), body.clone());
+            }
+        }
         if matches!(status, 403 | 429)
             && headers
                 .get("x-ratelimit-remaining")
@@ -161,7 +226,8 @@ impl GitHubClient {
         let verb = method.as_str();
         let url = self.url(path, &[]);
         let encoded = body.map(|value| value.to_string()).unwrap_or_default();
-        let key = budget_key(self.token.as_deref());
+        let resolved = self.resolve(path)?;
+        let key = resolved.bucket.clone();
         {
             let mut budget = rate_budget()
                 .lock()
@@ -178,7 +244,7 @@ impl GitHubClient {
         }
         let (status, response, response_headers) = self.fetch(
             &url,
-            &self.headers(true),
+            &self.headers_with(true, resolved.token.as_deref()),
             encoded.as_bytes(),
             method.as_str(),
         )?;
@@ -266,6 +332,10 @@ impl GitHubClient {
     }
 
     fn headers(&self, with_body: bool) -> BTreeMap<String, String> {
+        self.headers_with(with_body, self.token.as_deref())
+    }
+
+    fn headers_with(&self, with_body: bool, token: Option<&str>) -> BTreeMap<String, String> {
         let mut headers = BTreeMap::new();
         headers.insert(
             "Accept".to_string(),
@@ -276,7 +346,7 @@ impl GitHubClient {
         if with_body {
             headers.insert("Content-Type".to_string(), "application/json".to_string());
         }
-        if let Some(token) = &self.token {
+        if let Some(token) = token {
             headers.insert("Authorization".to_string(), format!("Bearer {token}"));
         }
         headers
@@ -392,7 +462,7 @@ fn read_token_file(path: Option<&Path>) -> Result<Option<String>, VogtError> {
 
 /// `~/x` to `{home}/x`; anything else unchanged. A missing home leaves the
 /// tilde in place, so the later read fails honestly rather than guessing.
-fn expand_user(path: &Path) -> std::path::PathBuf {
+pub(super) fn expand_user(path: &Path) -> std::path::PathBuf {
     let text = path.to_string_lossy();
     if let Some(rest) = text.strip_prefix("~/") {
         if let Some(home) = std::env::var_os("HOME") {
@@ -488,6 +558,94 @@ mod tests {
             .send(WriteMethod::Patch, "/repos/org/vogt", None)
             .unwrap();
         assert_eq!(sent, serde_json::json!({}));
+    }
+
+    #[test]
+    fn a_second_read_sends_if_none_match_and_replays_a_304() {
+        let seen = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+        let record = Arc::clone(&seen);
+        let transport: Transport = Box::new(move |_url, headers, _body, _method| {
+            let sent = headers.get("If-None-Match").cloned();
+            record.lock().unwrap().push(sent.clone());
+            let mut response = BTreeMap::new();
+            response.insert("etag".to_string(), "\"v1\"".to_string());
+            match sent {
+                Some(_) => (304, Vec::new(), response),
+                None => (200, br#"[{"number":1}]"#.to_vec(), response),
+            }
+        });
+        let client = GitHubClient::new(Some("etag-test-token".into()), Some(transport));
+        let path = "/repos/etag-org/etag-repo/issues";
+        let first = client.get(path, &[]).unwrap();
+        let second = client.get(path, &[]).unwrap();
+        assert_eq!(first, second, "a 304 replays the cached body");
+        assert_eq!(
+            ForgeResponse::Json(serde_json::json!([{"number": 1}])),
+            second
+        );
+        let sent = seen.lock().unwrap().clone();
+        assert_eq!(sent, vec![None, Some("\"v1\"".to_string())]);
+    }
+
+    #[test]
+    fn the_etag_cache_is_per_token() {
+        let seen = Arc::new(Mutex::new(Vec::<bool>::new()));
+        let record = Arc::clone(&seen);
+        let transport: Transport = Box::new(move |_url, headers, _body, _method| {
+            record
+                .lock()
+                .unwrap()
+                .push(headers.contains_key("If-None-Match"));
+            let mut response = BTreeMap::new();
+            response.insert("etag".to_string(), "\"v2\"".to_string());
+            (200, b"[]".to_vec(), response)
+        });
+        let first = GitHubClient::new(Some("token-a-etag".into()), Some(transport));
+        first.get("/repos/etag-org/per-token/issues", &[]).unwrap();
+        let record = Arc::clone(&seen);
+        let transport: Transport = Box::new(move |_url, headers, _body, _method| {
+            record
+                .lock()
+                .unwrap()
+                .push(headers.contains_key("If-None-Match"));
+            (200, b"[]".to_vec(), BTreeMap::new())
+        });
+        let second = GitHubClient::new(Some("token-b-etag".into()), Some(transport));
+        second.get("/repos/etag-org/per-token/issues", &[]).unwrap();
+        assert_eq!(*seen.lock().unwrap(), vec![false, false]);
+    }
+
+    #[test]
+    fn an_app_client_reads_with_an_installation_token() {
+        use crate::adapters::github_app::AppAuth;
+        use rsa::pkcs1::DecodeRsaPrivateKey;
+        let key =
+            rsa::RsaPrivateKey::from_pkcs1_pem(include_str!("github_app_test_key.pem")).unwrap();
+        let auth = Arc::new(AppAuth::new("42", key, Some(9)));
+        let auths = Arc::new(Mutex::new(Vec::<String>::new()));
+        let record = Arc::clone(&auths);
+        let transport: Transport = Box::new(move |url, headers, _body, _method| {
+            record.lock().unwrap().push(format!(
+                "{url} {}",
+                headers.get("Authorization").cloned().unwrap_or_default()
+            ));
+            if url.ends_with("/app/installations/9/access_tokens") {
+                return (
+                    201,
+                    br#"{"token":"ghs_app","expires_at":"2099-01-01T00:00:00Z"}"#.to_vec(),
+                    BTreeMap::new(),
+                );
+            }
+            (200, b"[]".to_vec(), BTreeMap::new())
+        });
+        let client = GitHubClient::new(Some("pat".into()), Some(transport)).with_app(auth);
+        client.get("/repos/app-org/app-repo/pulls", &[]).unwrap();
+        client.get("/repos/app-org/app-repo/issues", &[]).unwrap();
+        let calls = auths.lock().unwrap().clone();
+        assert_eq!(calls.len(), 3, "one mint, then two reads: {calls:?}");
+        assert!(calls[0].contains("access_tokens"));
+        assert!(calls[1].ends_with("Bearer ghs_app"));
+        assert!(calls[2].ends_with("Bearer ghs_app"));
     }
 
     #[test]
@@ -663,6 +821,54 @@ impl RateBudget {
         (remaining < self.floor).then_some(reset)
     }
 }
+/// Most entries the conditional-request cache keeps before dropping the oldest.
+pub const ETAG_CACHE_SIZE: usize = 4096;
+
+/// ETag and body per `(token key, URL)`, process-wide because providers are
+/// built per project per sweep. Bounded, oldest first out.
+#[derive(Default)]
+pub(crate) struct EtagCache {
+    entries: std::collections::HashMap<(String, String), (String, Vec<u8>)>,
+    order: std::collections::VecDeque<(String, String)>,
+}
+
+impl EtagCache {
+    fn get(&self, key: &(String, String)) -> Option<(String, Vec<u8>)> {
+        self.entries.get(key).cloned()
+    }
+
+    fn store(&mut self, key: (String, String), etag: String, body: Vec<u8>) {
+        if self.entries.insert(key.clone(), (etag, body)).is_none() {
+            self.order.push_back(key);
+        }
+        while self.entries.len() > ETAG_CACHE_SIZE {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+    }
+}
+
+fn etag_cache() -> &'static std::sync::Mutex<EtagCache> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<EtagCache>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn etag_cache_get(key: &(String, String)) -> Option<(String, Vec<u8>)> {
+    etag_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(key)
+}
+
+fn etag_cache_store(key: (String, String), etag: String, body: Vec<u8>) {
+    etag_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .store(key, etag, body);
+}
+
 fn rate_budget() -> &'static std::sync::Mutex<RateBudget> {
     static BUDGET: std::sync::OnceLock<std::sync::Mutex<RateBudget>> = std::sync::OnceLock::new();
     BUDGET.get_or_init(Default::default)
@@ -700,7 +906,7 @@ mod rate_budget_tests {
     }
 }
 
-fn budget_key(token: Option<&str>) -> String {
+pub(super) fn budget_key(token: Option<&str>) -> String {
     use sha2::Digest;
     match token {
         Some(token) => hex::encode(sha2::Sha256::digest(token.as_bytes()))[..16].to_owned(),
