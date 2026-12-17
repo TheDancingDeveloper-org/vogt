@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TerminalSizeTracker } from "../terminalSize";
+import { TerminalSizeTracker, claimsOnFit } from "../terminalSize";
 
 const DESK = { cols: 178, rows: 32 };
 const PHONE = { cols: 66, rows: 40 };
@@ -113,5 +113,35 @@ describe("TerminalSizeTracker (WI-1089)", () => {
     // After a socket reconnect, clearPending allows sending the fitted size again.
     phone.clearPending();
     expect(phone.request()).toEqual(PHONE);
+  });
+});
+
+describe("claimsOnFit (WI-5675)", () => {
+  const base = { resized: false, firstFit: false, focused: false, parked: false };
+
+  it("claims on the first fit of an active pane that is not yet focused", () => {
+    expect(claimsOnFit({ ...base, firstFit: true })).toBe(true);
+  });
+
+  it("never claims for a parked pane, even on its first fit", () => {
+    expect(claimsOnFit({ ...base, firstFit: true, parked: true })).toBe(false);
+    expect(claimsOnFit({ ...base, resized: true, focused: true, parked: true })).toBe(false);
+  });
+
+  it("keeps the focused-resize rule after the first fit", () => {
+    expect(claimsOnFit({ ...base, resized: true, focused: true })).toBe(true);
+    expect(claimsOnFit({ ...base, resized: true })).toBe(false);
+    expect(claimsOnFit(base)).toBe(false);
+  });
+
+  it("lets a new active pane that lost ownership to the initial 80x24 take it back", () => {
+    const t = new TerminalSizeTracker();
+    t.announce({ cols: 80, rows: 24 }, true);
+    t.announce({ cols: 80, rows: 25 }, false); // an unasked resize frame
+    expect(t.owner).toBe(false);
+    const firstFit = t.fitted === null;
+    t.fit(DESK);
+    if (claimsOnFit({ ...base, firstFit })) t.claim();
+    expect(t.request()).toEqual(DESK);
   });
 });
