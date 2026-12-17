@@ -9,7 +9,7 @@
 //! `approval`, `exited`, `handoff`, `errored`, `budget`, `reported`,
 //! `escalated`) or when a tracked PR/branch reports a `ci` result.
 //!
-//! Changes are coalesced over `window` (default 60s) into one line, e.g.:
+//! Changes are coalesced over `window` (default 15s) into one line, e.g.:
 //!
 //! `[vogt] 2 workers changed (done: 3f9a1c0e; blocked: 7b2d44aa) — session_changes(since=41)`
 //!
@@ -58,9 +58,9 @@ use crate::{
 };
 
 /// How long the first change waits for others before the line is typed.
-pub const WINDOW: Duration = Duration::from_secs(60);
+pub const WINDOW: Duration = Duration::from_secs(15);
 /// The least time between two wakes of one overseer.
-pub const MIN_GAP: Duration = Duration::from_secs(60);
+pub const MIN_GAP: Duration = Duration::from_secs(15);
 /// Input this recent means a person is typing; the wake waits.
 pub const TYPING_QUIET: Duration = Duration::from_secs(30);
 /// Default low-frequency safety heartbeat for quiet oversight sessions (60m).
@@ -583,6 +583,12 @@ fn wake_kind(wake_on: &[String], change: &SessionChange) -> Option<&'static str>
 /// `autopilot::quota_report` alongside a `quota_paused` transition.
 fn is_quota_blocked_notice(change: &SessionChange) -> bool {
     change.kind == "blocked" && change.summary.contains("quota paused")
+}
+
+/// True when an `exited` change is the exit that an explicit stop request
+/// caused, so waking the overseer about it is redundant.
+fn is_requested_stop(kind: &str, stop_requested: bool) -> bool {
+    kind == "exited" && stop_requested
 }
 
 /// The overseer to tell about `change`, the worker's label and the kind to
@@ -1159,6 +1165,19 @@ async fn handle_event(
         return;
     }
 
+    // Suppress the `exited` wake for a worker that was explicitly stopped
+    // (`session_stop` / `/kill`): whoever asked already knows. A crash or an
+    // exit nobody asked for has no stop request and still wakes (WI-5674).
+    if change.kind == "exited"
+        && state
+            .sessions
+            .get(change.session)
+            .is_ok_and(|s| is_requested_stop(&change.kind, s.stop_requested()))
+    {
+        dismiss_tracker.forget(change.session);
+        return;
+    }
+
     // Track worker completion (`done` or `exited`) for the auto-remove rule.
     if policy.rules.remove_finished_after_handoff
         && matches!(change.kind.as_str(), "done" | "exited")
@@ -1212,6 +1231,30 @@ mod tests {
     /// WI-4459: a wake whose line a dialog held back is put back, and it is
     /// due on the next tick rather than dropped or waiting out the gap.
     #[test]
+    fn default_window_and_gap_are_fifteen_seconds() {
+        assert_eq!(WINDOW, Duration::from_secs(15));
+        assert_eq!(MIN_GAP, Duration::from_secs(15));
+        let t0 = Instant::now();
+        let mut c = Coalescer::default();
+        c.add(Uuid::new_v4(), "w".into(), &change(1, "done"), t0);
+        assert!(c
+            .due(t0 + Duration::from_secs(14), |_| Overseer::Ready)
+            .is_empty());
+        assert_eq!(
+            c.due(t0 + Duration::from_secs(15), |_| Overseer::Ready)
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn an_exit_after_an_explicit_stop_is_suppressed_but_a_crash_is_not() {
+        assert!(is_requested_stop("exited", true));
+        assert!(!is_requested_stop("exited", false));
+        assert!(!is_requested_stop("done", true));
+    }
+
+    #[test]
     fn a_held_back_wake_is_due_again_on_the_next_tick() {
         let overseer = Uuid::new_v4();
         let t0 = Instant::now();
@@ -1241,17 +1284,17 @@ mod tests {
             overseer,
             "vogt-1514".into(),
             &change(43, "blocked"),
-            t0 + Duration::from_secs(10),
+            t0 + Duration::from_secs(5),
         );
         // A duplicate of the same worker and kind is not repeated.
         c.add(
             overseer,
             "vogt-1513".into(),
             &change(44, "done"),
-            t0 + Duration::from_secs(20),
+            t0 + Duration::from_secs(10),
         );
         assert!(c
-            .due(t0 + Duration::from_secs(59), |_| Overseer::Ready)
+            .due(t0 + Duration::from_secs(14), |_| Overseer::Ready)
             .is_empty());
         let due = c.due(t0 + WINDOW, |_| Overseer::Ready);
         assert_eq!(
