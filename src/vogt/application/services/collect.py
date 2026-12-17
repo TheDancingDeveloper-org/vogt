@@ -209,6 +209,25 @@ class _DeclaredSessions:
         return slug
 
 
+#: Collectors that spend forge (GitHub) API budget.
+FORGE_COLLECTOR_PREFIX = "forge-"
+
+
+def scope_for(
+    collector_name: str, projects: list[Project], *, explicit: bool
+) -> list[Project]:
+    """The projects a collector sweeps.
+
+    Archived projects are not forge-swept unless named: they spend GitHub rate
+    budget on repos nobody is working on. A single-project sweep is the
+    explicit request, so it is never narrowed. Other collectors read local
+    state and see every project.
+    """
+    if explicit or not collector_name.startswith(FORGE_COLLECTOR_PREFIX):
+        return projects
+    return [p for p in projects if p.lifecycle_state != "archived"]
+
+
 def sweep(ctx: AppContext, params: SweepParams) -> SweepResult:
     """Collect over the registered projects, then rebuild the projections.
 
@@ -239,7 +258,13 @@ def sweep(ctx: AppContext, params: SweepParams) -> SweepResult:
         ctx.observed,
         CollectorContext(config=ctx.config, clock=ctx.clock),
     )
-    reports = sweeper.run(collectors, projects)
+    reports = [
+        sweeper.run_one(
+            collector,
+            scope_for(collector.name, projects, explicit=bool(params.project)),
+        )
+        for collector in collectors
+    ]
 
     # The transcript index writes its own tables, not observations, so what
     # it indexed never calls for the projections to be rebuilt.

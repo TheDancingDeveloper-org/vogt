@@ -186,7 +186,31 @@ fn sweep<C: Clock + 'static, I: IdFactory + 'static>(
         let context = CollectorContext {
             config: &ctx.config,
         };
-        Sweeper::new(&ctx.observed, context, &mut *clock).run(collectors, &projects)?
+        // Archived projects are not forge-swept unless named: they spend
+        // GitHub rate budget on repos nobody is working on. A single-project
+        // sweep is the explicit request, so it is never narrowed.
+        let forge_projects: Vec<Project> = if project_slug.is_some() {
+            projects.clone()
+        } else {
+            projects
+                .iter()
+                .filter(|project| {
+                    project.lifecycle_state != crate::core::ProjectLifecycle::Archived
+                })
+                .cloned()
+                .collect()
+        };
+        let mut sweeper = Sweeper::new(&ctx.observed, context, &mut *clock);
+        let mut reports = Vec::with_capacity(collectors.len());
+        for collector in collectors {
+            let scope = if collector.name().starts_with("forge-") {
+                &forge_projects
+            } else {
+                &projects
+            };
+            reports.push(sweeper.run_one(collector, scope)?);
+        }
+        reports
     };
 
     // An indexer writes its own tables, not observations, so what it indexed
