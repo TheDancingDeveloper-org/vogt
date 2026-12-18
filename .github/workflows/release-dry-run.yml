@@ -14,10 +14,9 @@
 #   * `policy` — the version manifests agree, and the workflow rules the
 #     release ships with (timeouts, pinned actions, required-check producers)
 #     still hold.
-#   * `build`  — the two images `build.yml` publishes can be built from this
-#     tree: the core from the root `Dockerfile`, then the merged stack from
-#     `engine/Dockerfile` on top of that local core. Both are tagged locally
-#     and never pushed.
+#   * `build`  — the merged stack image `build.yml` publishes can be built
+#     from this tree with `engine/Dockerfile`. It is tagged locally and never
+#     pushed.
 #
 # Deliberately absent: `docker/login-action`, `docker/build-push-action`,
 # `secrets.`, `id-token`, `cosign`, `imagetools create`, and `push: true`.
@@ -94,14 +93,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      # Same core, same build arguments as `build.yml`; the only difference is
-      # that the output stays in the runner's local image store.
-      - name: build the core
-        run: docker build -f Dockerfile -t vogt-dry-run-core .
-
-      # The merged image is what `deploy/stack.compose.yml` runs. CORE_IMAGE
-      # points at the image just built, so the stack is exercised against this
-      # tree rather than a published core.
+      # The merged image is what `deploy/stack.compose.yml` runs. It builds the
+      # Rust core itself (no separate core image since WI-2505), with the same
+      # build arguments as `build.yml`; the output stays in the runner's local
+      # image store.
       - name: build the merged stack
         env:
           GITHUB_SHA: ${{ github.sha }}
@@ -109,7 +104,6 @@ jobs:
         run: |
           set -euo pipefail
           docker build -f engine/Dockerfile \
-            --build-arg CORE_IMAGE=vogt-dry-run-core \
             --build-arg VOGT_SOURCE_SHA="${GITHUB_SHA}" \
             --build-arg VOGT_SOURCE_REF="${GITHUB_REF_NAME}" \
             --build-arg VOGT_PRODUCT_VERSION=dry-run \

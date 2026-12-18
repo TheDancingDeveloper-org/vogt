@@ -127,8 +127,9 @@ JSON.
   commit whose `Vogt-Run` trailer equals the run the engine started; a
   `findings` run has its `VOGT_NOTIFY:` line recorded as a finding on the run;
   an `outcome` run surfaces its exit code as an errored run.
-- **Against the contract.** [`../tests/test_fake_agent.py`](../tests/test_fake_agent.py)
-  exercises every scenario directly, including the `idle`/steer and `stall`
+- **Against the contract.** The Rust fake-agent tests in
+  [`fake_agent.rs`](../engine/core/src/scripts/fake_agent.rs)
+  exercise every scenario directly, including the `idle`/steer and `stall`
   paths that need PTY input the HTTP suite cannot easily supply.
 
 ## Example

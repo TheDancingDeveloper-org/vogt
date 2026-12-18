@@ -142,8 +142,8 @@ The script does not run everything. Run these yourself when they apply:
   git diff --exit-code -- docs/CONFIG.md config.example.toml
   ```
 
-  `vogt-core check-docs` (in the `python` half; the Rust port of
-  [`scripts/check_docs.py`](../scripts/check_docs.py)) checks that every relative link and heading anchor in the Markdown resolves;
+  `vogt-core check-docs` (the Rust command in
+  [`check_docs.rs`](../engine/core/src/scripts/check_docs.rs)) checks that every relative link and heading anchor in the Markdown resolves;
   it does not fetch external URLs.
 - **Product version.** `vogt-core check-product-version [EXPECTED]` (the
   Rust port of `scripts/check_product_version.py`) confirms `pyproject.toml`, `src/vogt/__init__.py`, `web/package.json`,
@@ -217,7 +217,7 @@ Which shape to use:
   report against a release, never to test a change — it does not contain your
   code.
 
-[`tests/test_public_delivery.py`](../tests/test_public_delivery.py) renders
+The public-delivery check renders
 every public Compose file and fails on any private registry, host path, secret
 broker or external service: the contributor stack has to stay something a
 stranger can bring up from a clone.
@@ -226,7 +226,7 @@ stranger can bring up from a clone.
 
 Every other test stops short of the whole product: the parity harness is
 in-process, `tests/test_front_door.py` pairs two processes, the Playwright
-suite runs against a mocked API, `test_public_delivery.py` only renders
+suite runs against a mocked API, the public-delivery check only renders
 Compose. [`scripts/e2e_stack_smoke.sh`](../scripts/e2e_stack_smoke.sh) walks
 the real stack the way a stranger does — an HTTP client against a base URL and
 a front-door token, holding no core token and never reaching inside a
@@ -311,7 +311,7 @@ coverage table.
 ## 6. The public forge fixture
 
 The forge adapter is normally tested against a fake HTTP transport
-([`tests/test_forge_provider.py`](../tests/test_forge_provider.py)): fast and
+(the forge provider unit tests): fast and
 deterministic, but it never meets real pagination, token scopes, check runs or
 the write-back verbs. `TheDancingDeveloper-org/vogt-fixture` closes that gap:
 a small, public, real GitHub repository driven to a known state that an opt-in
@@ -320,8 +320,8 @@ suite and the e2e smoke read and write.
 | Piece | Path |
 | --- | --- |
 | The known state, as data | [`tests/fixtures/forge_fixture_manifest.json`](../tests/fixtures/forge_fixture_manifest.json) |
-| The command that builds it | `vogt-core fixture-reset` (the Rust port of [`scripts/fixture_reset.py`](../scripts/fixture_reset.py)) |
-| The opt-in suite | [`tests/test_forge_live.py`](../tests/test_forge_live.py) |
+| The command that builds it | `vogt-core fixture-reset` ([`fixture_reset.rs`](../engine/core/src/scripts/fixture_reset.rs)) |
+| The opt-in suite | the opt-in live forge tests |
 
 The manifest is the single source of truth: the script builds to it and the
 tests grade against its `expected` counts. It holds five labels (`bug`,
