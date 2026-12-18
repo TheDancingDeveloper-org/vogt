@@ -18,6 +18,13 @@ for tool in bash sh env jq python3 flock cat cmp mkdir mktemp mv rm chmod \
     p="$(command -v "$tool" 2>/dev/null)" || continue
     [[ "$p" == /* ]] && ln -sf "$p" "$bin/$tool"
 done
+engine_dir="$(cd "$root/.." && pwd)"
+if [[ -z "${VOGT_SESSION_AGENT_BIN:-}" ]] \
+    && [[ ! -x "$engine_dir/target/debug/vogt-session-agent" ]] \
+    && [[ ! -x "$engine_dir/target/release/vogt-session-agent" ]]; then
+    (cd "$engine_dir" && cargo build --locked --quiet -p vogt-session-agent) \
+        || fail "could not build vogt-session-agent"
+fi
 
 cat >"$bin/claude" <<'PY'
 #!/usr/bin/env python3

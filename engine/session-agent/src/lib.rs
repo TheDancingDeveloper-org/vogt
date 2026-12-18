@@ -17,12 +17,15 @@
 )]
 
 pub mod agy_guidance;
+pub mod codex_config;
 pub mod codex_guidance;
 pub mod codex_policy;
 pub mod codex_snapshots;
 pub mod file_ops;
 pub mod opencode_store;
+pub mod policy_hook;
 pub mod salvage;
+pub mod socks5;
 #[cfg(test)]
 mod test_exec;
 

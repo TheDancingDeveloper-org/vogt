@@ -83,31 +83,28 @@ link_shared() {
 # session in it waits at a modal. Best effort, like the entrypoint's.
 dismiss_auto_mode() {
     local config="$1/.claude.json"
-    command -v python3 >/dev/null 2>&1 || return 0
-    python3 - "$config" <<'PY' || printf 'claude-profile: could not update %s; continuing\n' "$config" >&2
-import json, os, sys, tempfile
-path = sys.argv[1]
-try:
-    with open(path, encoding="utf-8") as fh:
-        config = json.load(fh)
-except FileNotFoundError:
-    config = {}
-if not isinstance(config, dict):
-    sys.exit(0)
-setup = config.get("autoModeEnvSetup")
-setup = dict(setup) if isinstance(setup, dict) else {}
-if setup.get("dismissed") is True:
-    sys.exit(0)
-setup["dismissed"] = True
-config["autoModeEnvSetup"] = setup
-directory = os.path.dirname(os.path.abspath(path))
-fd, tmp = tempfile.mkstemp(dir=directory, prefix=".claude.json.")
-with os.fdopen(fd, "w", encoding="utf-8") as fh:
-    json.dump(config, fh, indent=2)
-if os.path.exists(path):
-    os.chmod(tmp, os.stat(path).st_mode & 0o777)
-os.replace(tmp, path)
-PY
+    command -v jq >/dev/null 2>&1 || return 0
+    (
+        set -euo pipefail
+        if [[ -f "$config" ]]; then
+            existing="$(cat "$config")"
+        else
+            existing="{}"
+        fi
+        updated="$(printf '%s' "$existing" | jq -e '
+            if type != "object" then halt_error(0)
+            elif ((.autoModeEnvSetup | type) == "object") and (.autoModeEnvSetup.dismissed == true) then halt_error(0)
+            else .autoModeEnvSetup = ((.autoModeEnvSetup | if type == "object" then . else {} end) + {dismissed: true})
+            end
+        ')"
+        if [[ -n "$updated" ]]; then
+            dir="$(dirname "$config")"
+            tmp="$(mktemp "$dir/.claude.json.XXXXXX")"
+            printf '%s\n' "$updated" >"$tmp"
+            [[ -e "$config" ]] && chmod --reference="$config" "$tmp"
+            mv -f "$tmp" "$config"
+        fi
+    ) 2>/dev/null || printf 'claude-profile: could not update %s; continuing\n' "$config" >&2
 }
 
 register_mcp() {

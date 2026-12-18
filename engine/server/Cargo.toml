@@ -5,10 +5,15 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
+default-run = "vogt-engine"
 
 [[bin]]
 name = "vogt-engine"
 path = "src/main.rs"
+
+[[bin]]
+name = "fake-codex-app-server"
+path = "tests/fixtures/fake_codex_app_server.rs"
 
 [lib]
 name = "vogt_engine_server"

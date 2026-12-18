@@ -36,45 +36,49 @@ event="${1:-start}"
 if [[ "$event" == "install" ]]; then
     settings="${2:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json}"
     self="$(readlink -f "$0")"
-    exec python3 - "$settings" "$self" <<'PY'
-import json, os, sys, tempfile
-path, hook = sys.argv[1], sys.argv[2]
-try:
-    with open(path, encoding="utf-8") as fh:
-        settings = json.load(fh)
-except FileNotFoundError:
-    settings = {}
-except ValueError:
-    sys.exit(0)
-if not isinstance(settings, dict) or not isinstance(settings.get("hooks", {}), dict):
-    sys.exit(0)
-hooks = settings.setdefault("hooks", {})
-changed = False
-for event, arg in (("SessionStart", "start"), ("SessionEnd", "end")):
-    groups = hooks.get(event)
-    if not isinstance(groups, list):
-        groups = []
-    present = any(
-        isinstance(h, dict) and str(h.get("command", "")).split(" ")[0] == hook
-        for g in groups if isinstance(g, dict)
-        for h in (g.get("hooks") if isinstance(g.get("hooks"), list) else [])
-    )
-    if not present:
-        groups.append({"hooks": [{"type": "command", "command": f"{hook} {arg}"}]})
-        hooks[event] = groups
-        changed = True
-if not changed:
-    sys.exit(0)
-directory = os.path.dirname(os.path.abspath(path))
-os.makedirs(directory, exist_ok=True)
-fd, tmp = tempfile.mkstemp(dir=directory, prefix=".settings.json.")
-with os.fdopen(fd, "w", encoding="utf-8") as fh:
-    json.dump(settings, fh, indent=2)
-    fh.write("\n")
-if os.path.exists(path):
-    os.chmod(tmp, os.stat(path).st_mode & 0o777)
-os.replace(tmp, path)
-PY
+    command -v jq >/dev/null 2>&1 || exit 0
+    if [[ -f "$settings" ]]; then
+        existing="$(cat "$settings")" || exit 0
+    else
+        existing="{}"
+    fi
+    updated="$(printf '%s' "$existing" | jq -e --arg hook "$self" '
+        if type != "object" or (has("hooks") and (.hooks | type) != "object") then
+            halt_error(0)
+        else
+            .hooks = (.hooks // {})
+            | reduce ([["SessionStart", "start"], ["SessionEnd", "end"]][]) as [$ev, $arg] (
+                {doc: ., changed: false};
+                (.doc.hooks[$ev] | if type == "array" then . else [] end) as $groups
+                | (any(
+                    $groups[]?;
+                    type == "object" and any(
+                        (.hooks | if type == "array" then . else [] end)[]?;
+                        type == "object" and ((.command // "" | tostring | split(" ")[0]) == $hook)
+                    )
+                )) as $present
+                | if $present then .
+                  else
+                    .doc.hooks[$ev] = ($groups + [{hooks: [{type: "command", command: ($hook + " " + $arg)}]}])
+                    | .changed = true
+                  end
+              )
+            | if .changed then .doc else halt_error(0) end
+        end
+    ' 2>/dev/null)" || exit 0
+    [[ -n "$updated" ]] || exit 0
+    dir="$(dirname "$(readlink -m "$settings" 2>/dev/null || printf '%s' "$settings")")"
+    mkdir -p "$dir" || exit 1
+    tmp="$(mktemp "$dir/.settings.json.XXXXXX")" || exit 1
+    if ! printf '%s\n' "$updated" >"$tmp"; then
+        rm -f "$tmp"
+        exit 1
+    fi
+    if [[ -e "$settings" ]]; then
+        chmod --reference="$settings" "$tmp" || { rm -f "$tmp"; exit 1; }
+    fi
+    mv -f "$tmp" "$settings"
+    exit $?
 fi
 
 [[ -n "${VOGT_ENGINE_SESSION_ID:-}" ]] || exit 0

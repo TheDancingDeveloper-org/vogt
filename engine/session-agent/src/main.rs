@@ -10,15 +10,32 @@ pub fn version_line() -> String {
     )
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    if std::env::args()
-        .nth(1)
-        .is_some_and(|a| a == "--version" || a == "-V")
-    {
-        println!("{}", version_line());
-        return ExitCode::SUCCESS;
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("--version" | "-V") => {
+            println!("{}", version_line());
+            return ExitCode::SUCCESS;
+        }
+        Some("policy-hook") => return vogt_session_agent::policy_hook::run_cli(&args[1..]),
+        Some("codex-config") => return vogt_session_agent::codex_config::run_cli(&args[1..]),
+        Some("socks5-connect") => return vogt_session_agent::socks5::run_cli(&args[1..]),
+        _ => {}
     }
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(error) => {
+            eprintln!("session agent failed: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    runtime.block_on(async_main())
+}
+
+async fn async_main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()

@@ -362,6 +362,9 @@ jobs:
       # and its tests bind sockets and spawn subprocesses, so xdist would
       # trade a reliable run for a flaky one without buying wall clock.
       # See docs/ci.md.
+      - name: build vogt-session-agent helper for deploy script tests
+        run: cargo build --locked --manifest-path engine/Cargo.toml -p vogt-session-agent
+
       - name: pytest
         run: uv run --no-sync pytest
 

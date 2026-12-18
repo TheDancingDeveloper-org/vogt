@@ -67,50 +67,54 @@ profile_dir() {
 seed_state() {
     local dir="$1"
     shift
-    command -v python3 >/dev/null 2>&1 || die "python3 is needed to seed the profile"
-    python3 - "$dir/$STATE_REL" "$@" <<'PY'
-import json, os, sys, tempfile
+    command -v jq >/dev/null 2>&1 || die "jq is needed to seed the profile"
+    local state="$dir/$STATE_REL" onboarding settings trust_json existing tmp
+    onboarding="$state/cache/onboarding.json"
+    mkdir -p "$state/cache"
+    chmod 0700 "$state" "$state/cache"
+    if [[ -f "$onboarding" ]]; then
+        existing="$(cat "$onboarding")"
+    else
+        existing="{}"
+    fi
+    tmp="$(mktemp "$state/cache/.seed.XXXXXX")"
+    if ! printf '%s' "$existing" | jq '
+        (if type == "object" then . else {} end)
+        | .onboardingComplete = true
+        | .consumerOnboardingComplete = true
+    ' >"$tmp"; then
+        rm -f "$tmp"
+        die "could not update $onboarding"
+    fi
+    chmod 0600 "$tmp"
+    mv -f "$tmp" "$onboarding"
 
-state = sys.argv[1]
-trust = sys.argv[2:]
-
-
-def load(path):
-    try:
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
-    except FileNotFoundError:
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def save(path, data):
-    directory = os.path.dirname(path)
-    os.makedirs(directory, mode=0o700, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".seed.")
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2)
-        fh.write("\n")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
-
-
-onboarding = os.path.join(state, "cache", "onboarding.json")
-data = load(onboarding)
-data["onboardingComplete"] = True
-data["consumerOnboardingComplete"] = True
-save(onboarding, data)
-
-settings = os.path.join(state, "settings.json")
-data = load(settings)
-trusted = data.get("trustedWorkspaces")
-trusted = list(trusted) if isinstance(trusted, list) else []
-for path in trust:
-    if path not in trusted:
-        trusted.append(path)
-data["trustedWorkspaces"] = trusted
-save(settings, data)
-PY
+    settings="$state/settings.json"
+    mkdir -p "$state"
+    chmod 0700 "$state"
+    if (( $# )); then
+        trust_json="$(printf '%s\n' "$@" | jq -R . | jq -s .)"
+    else
+        trust_json="[]"
+    fi
+    if [[ -f "$settings" ]]; then
+        existing="$(cat "$settings")"
+    else
+        existing="{}"
+    fi
+    tmp="$(mktemp "$state/.seed.XXXXXX")"
+    if ! printf '%s' "$existing" | jq --argjson trust "$trust_json" '
+        (if type == "object" then . else {} end)
+        | .trustedWorkspaces = reduce $trust[] as $p (
+            (.trustedWorkspaces | if type == "array" then . else [] end);
+            if index($p) == null then . + [$p] else . end
+          )
+    ' >"$tmp"; then
+        rm -f "$tmp"
+        die "could not update $settings"
+    fi
+    chmod 0600 "$tmp"
+    mv -f "$tmp" "$settings"
 }
 
 token_state() {

@@ -448,8 +448,8 @@ pub async fn approve_typing_one(
 // ── Quick chats (WI-1097) ────────────────────────────────────────────────
 
 /// A test engine whose chats are driven by the scripted app-server stand-in
-/// (`tests/fixtures/fake-codex-app-server.py`), reached through a symlink
-/// named `codex` so the engine recognises the driver. `None` without python3.
+/// (`fake-codex-app-server`), reached through a symlink
+/// named `codex` so the engine recognises the driver.
 pub type ChatEngine = (
     String,
     reqwest::Client,
@@ -465,19 +465,8 @@ pub async fn boot_chats() -> Option<ChatEngine> {
 pub async fn boot_chats_with(
     tune: impl FnOnce(&mut vogt_engine_server::chats::ChatPolicy),
 ) -> Option<ChatEngine> {
-    if std::process::Command::new("python3")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
-        eprintln!("skipping: the stand-in driver is written in python3");
-        return None;
-    }
     let bin = tempfile::tempdir().unwrap();
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/fake-codex-app-server.py")
-        .canonicalize()
-        .unwrap();
+    let fixture = std::path::PathBuf::from(env!("CARGO_BIN_EXE_fake-codex-app-server"));
     let driver = bin.path().join("codex");
     std::os::unix::fs::symlink(&fixture, &driver).unwrap();
     let mut cfg = Config {
