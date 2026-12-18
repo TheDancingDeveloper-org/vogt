@@ -1,6 +1,6 @@
 name: codeql
 
-# Repository-owned code scanning for all three implementation languages.
+# Repository-owned code scanning for both implementation languages.
 # Operator decision: CodeQL runs only when a release build is cut. A beta or
 # prod tag push (the same trigger release.yml and release-mobile.yml use)
 # starts it, and so does a manual dispatch. The dev deploy lane dispatches it
@@ -28,7 +28,6 @@ jobs:
     runs-on: ci-small
     timeout-minutes: 10
     outputs:
-      python: ${{ steps.classify.outputs.python }}
       javascript-typescript: ${{ steps.classify.outputs.javascript-typescript }}
       rust: ${{ steps.classify.outputs.rust }}
     steps:
@@ -45,7 +44,7 @@ jobs:
           set -euo pipefail
           if [ "$EVENT_NAME" != "pull_request" ]; then
             echo "$EVENT_NAME: analysing every language"
-            printf 'python=true\njavascript-typescript=true\nrust=true\n' >> "$GITHUB_OUTPUT"
+            printf 'javascript-typescript=true\nrust=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git fetch --no-tags origin "$BASE_REF"
@@ -53,14 +52,13 @@ jobs:
           matches() { printf '%s\n' "$files" | grep -Eq "$1"; }
           # A change to the scanning setup itself re-analyses everything.
           if matches '^\.github/(workflows/codeql\.yml|codeql/)'; then
-            printf 'python=true\njavascript-typescript=true\nrust=true\n' >> "$GITHUB_OUTPUT"
+            printf 'javascript-typescript=true\nrust=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          py=false; js=false; rs=false
-          matches '\.py$|^(pyproject\.toml|uv\.lock)$' && py=true
+          js=false; rs=false
           matches '\.(js|jsx|mjs|cjs|ts|tsx)$|(^|/)package\.json$|pnpm-lock\.yaml$' && js=true
           matches '\.rs$|(^|/)Cargo\.(toml|lock)$' && rs=true
-          printf 'python=%s\njavascript-typescript=%s\nrust=%s\n' "$py" "$js" "$rs" >> "$GITHUB_OUTPUT"
+          printf 'javascript-typescript=%s\nrust=%s\n' "$js" "$rs" >> "$GITHUB_OUTPUT"
 
   analyze:
     name: analyze (${{ matrix.language }})
@@ -88,7 +86,6 @@ jobs:
       fail-fast: false
       matrix:
         language:
-          - python
           - javascript-typescript
           - rust
     steps:
@@ -111,7 +108,7 @@ jobs:
         with:
           node-version: "22"
 
-      # Rust, Python, and JavaScript/TypeScript all support build-mode none in
+      # Rust and JavaScript/TypeScript both support build-mode none in
       # the current CodeQL bundle. That keeps this security analysis separate
       # from the authoritative build/test jobs and avoids rebuilding the PWA
       # or engine only to extract source a second time.

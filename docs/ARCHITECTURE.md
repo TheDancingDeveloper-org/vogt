@@ -69,9 +69,9 @@ Development happens on `main`; releases are `v*` tags.
 
 ## 3. System map
 
-On `rust-2`, `VOGT_CORE_IMPL=python` selects `vogt serve` (the default),
-while `rust` selects `vogt-core serve`. Both use the core endpoint and stores.
-This overlap gate is not a claim that the Rust-only swap has shipped.
+The core is the Rust binary `vogt` (also reachable as `vogt-core` and
+`vogt-mcp-remote`, which pick their mode from `argv[0]`). The Python core was
+removed in WI-2505.
 
 ```text
 engine + selected core + embedded PWA (container or Kubernetes engine pod)

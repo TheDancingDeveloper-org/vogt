@@ -10,7 +10,7 @@ replace every `REPLACE_*` input before admission validation. This documentation
 change is not a live deployment test.
 
 The single-replica engine Deployment runs the merged engine/core/PWA image.
-`VOGT_CORE_IMPL=rust` selects the Rust core; `python` remains the default.
+The core is the Rust core; there is no Python core and no `VOGT_CORE_IMPL` switch.
 Use Recreate with a single writable state volume. Persist both core stores
 under `VOGT_DATA_DIR`, the configured engine `state_dir` (history, records,
 screens and token bookkeeping), and Claude account directories. Configure
@@ -723,23 +723,17 @@ instance id), otherwise every difference is a conflict.
    second carry would report every item touched by the first as a conflict.
 
 **Migrations run at boot.** The entrypoint runs the selected core's `init`
-before every `serve` — `vogt-core init` when `VOGT_CORE_IMPL=rust`, the Python
-`vogt init` otherwise. `init` is idempotent: it creates the instance on a new volume,
+before every `serve` (`vogt-core init`). `init` is idempotent: it creates the instance on a new volume,
 brings an existing one forward to this build's schema, and leaves the audit
 history alone after that. Until the schemas match, `/health/ready` answers
 503 naming the store and both schema numbers. Migrations are forward-only and
 run under a lock. Read [`SCHEMA.md`](SCHEMA.md) before a major version.
 
-**The stack image ships both cores.** `VOGT_CORE_IMPL` selects which one the
-entrypoint supervises and which binaries the operator names point at
-(`python` or `rust`, default `python`, WI-2660). `python` runs
-`/opt/vogt/.venv/bin/vogt` and links `vogt` and `vogt-mcp-remote` in
-`/opt/vogt/bin` (created at build time, owned by the image user, first on
-`PATH`) to the Python console scripts. `rust` runs `vogt-core`,
-built from `engine/core` in the same image (WI-1078), and links both names to
-that binary. The links are not written into `/usr/local/bin`: that directory
-is root-owned, and the entrypoint runs as the image user. The choice is read at container start, so changing it and
-redeploying is the cutover and the rollback; neither needs a rebuild.
+**The stack image ships one core.** The Rust binary, built from `engine/core`
+in the same image (WI-1078), is installed as `vogt`; `vogt-core` and
+`vogt-mcp-remote` are links to it in `/usr/local/bin`, so MCP client configs
+keep working. The entrypoint supervises `vogt-core`. There is no Python core in
+the image and no `VOGT_CORE_IMPL` switch (WI-2505).
 `vogt-core` itself stays on PATH either way, for a direct call. Besides
 `init` (with `--check`) and `serve`, `vogt` carries the registry's CLI: the admin verbs `status`,
 `token issue`, `user create`, `backup`, `restore`, `migrate`, `project import`

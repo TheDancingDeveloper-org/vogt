@@ -24,7 +24,6 @@ fi
 readonly VOGT_ENDPOINT="${_vogt_endpoint:-http://127.0.0.1:8910/mcp}"
 unset _vogt_endpoint
 readonly VOGT_WRAPPER="/usr/local/bin/vogt-mcp"
-readonly VOGT_SRC="${VOGT_SRC:-$HOME/Working/Active/apps/vogt}"
 
 # An optional agent client's state directory is created only when this uid can
 # create it. This script runs from `vogt-agent-auth run` on every launch, under
@@ -91,26 +90,6 @@ claude_lacks() {
         (.mcpServers[$n]? == null) and (.projects[$cwd].mcpServers[$n]? == null)' \
         "$config" >/dev/null 2>&1 || return 1
     [[ ! -f "$PWD/.mcp.json" ]] || ! grep -qF "\"$name\"" "$PWD/.mcp.json"
-}
-
-install_vogt_bridge() {
-    # Vogt is not on PyPI, so the image cannot install the bridge at build
-    # time. The workspace checkout is the only source. When vogt goes public
-    # this moves into the Dockerfile and this becomes a no-op fallback.
-    command -v vogt-mcp-remote >/dev/null 2>&1 && return 0
-    if [[ ! -f "$VOGT_SRC/pyproject.toml" ]]; then
-        printf 'mcp-bootstrap: no vogt checkout at %s; Vogt bridge unavailable\n' \
-            "$VOGT_SRC" >&2
-        return 0
-    fi
-    if ! pip3 install --user --break-system-packages --no-cache-dir --quiet \
-        -e "$VOGT_SRC"; then
-        printf 'mcp-bootstrap: failed to install vogt-mcp-remote from %s\n' \
-            "$VOGT_SRC" >&2
-        return 0
-    fi
-    command -v vogt-mcp-remote >/dev/null 2>&1 || printf \
-        'mcp-bootstrap: vogt-mcp-remote still not on PATH after install\n' >&2
 }
 
 install_vogt_codex() {
@@ -841,7 +820,6 @@ install_agy() {
 
 # Vogt registrations are best-effort: a failure here must not cost an agent its
 # git/gh credentials.
-optional_step "Vogt bridge" install_vogt_bridge
 optional_step "Codex Vogt registration" install_vogt_codex
 optional_step "Claude Vogt registration" install_vogt_claude
 optional_step "opencode Vogt registration" install_vogt_opencode

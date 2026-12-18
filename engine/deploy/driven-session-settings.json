@@ -59,8 +59,6 @@
       "Bash(pnpm lint *)",
       "Bash(pnpm run lint)",
       "Bash(pnpm run lint *)",
-      "Bash(uv run pytest *)",
-      "Bash(uv run ruff *)",
       "Bash(gh pr view *)",
       "Bash(gh pr checks *)",
       "Bash(gh pr diff *)",

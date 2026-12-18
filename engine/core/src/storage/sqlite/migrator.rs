@@ -1,4 +1,4 @@
-//! Forward-only migrations. Ports `src/vogt/storage/sqlite/migrator.py`.
+//! Forward-only migrations.
 //!
 //! The bookkeeping tables are `migrations` and `migration_lock`, not
 //! `schema_migrations`: that is what the Python migrator creates, and a
@@ -6,7 +6,7 @@
 //! SHA-256 of the stripped SQL, matching `checksum_of`.
 //!
 //! SQL is embedded at compile time (`embedded.rs`), because the stack image
-//! ships the binary without `src/vogt`. `VOGT_MIGRATIONS_DIR` still overrides
+//! ships the binary without a checkout. `VOGT_MIGRATIONS_DIR` still overrides
 //! that for a checkout ahead of the binary.
 
 use std::path::{Path, PathBuf};
@@ -469,40 +469,6 @@ pub fn open_and_migrate(
 mod tests {
     use super::*;
     use crate::storage::sqlite::connection::connect_with;
-
-    /// While the Python tree still carries a copy, it must be byte-identical
-    /// so checksums (and existing databases) stay valid.
-    #[test]
-    fn the_python_copy_is_byte_identical_when_present() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
-        let py = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../src/vogt/storage/sqlite/migrations");
-        if !py.exists() {
-            return;
-        }
-        for store in ["declared", "observed"] {
-            let mut names: Vec<_> = std::fs::read_dir(root.join(store))
-                .unwrap()
-                .map(|e| e.unwrap().file_name())
-                .collect();
-            names.sort();
-            let mut other: Vec<_> = std::fs::read_dir(py.join(store))
-                .unwrap()
-                .map(|e| e.unwrap().file_name())
-                .filter(|n| n.to_string_lossy().ends_with(".sql"))
-                .collect();
-            other.sort();
-            names.retain(|n| n.to_string_lossy().ends_with(".sql"));
-            assert_eq!(names, other, "{store} file lists differ");
-            for n in names {
-                assert_eq!(
-                    std::fs::read(root.join(store).join(&n)).unwrap(),
-                    std::fs::read(py.join(store).join(&n)).unwrap(),
-                    "{store}/{n:?} differs"
-                );
-            }
-        }
-    }
 
     #[test]
     fn the_embedded_sql_matches_the_checkout() {

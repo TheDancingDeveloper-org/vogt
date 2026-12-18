@@ -493,8 +493,8 @@ if (exists(".github/workflows/release.yml") && exists(".github/workflows/build.y
   check(!rel.includes("cosign") && !rel.includes("sigstore"), "release.yml must not sign images");
   check(rel.includes("BUILD_TAG_PREFIX: sha-"), "release.yml missing BUILD_TAG_PREFIX: sha-");
   check(rel.includes('BUILD_TAG_SHA_LENGTH: "7"'), 'release.yml missing BUILD_TAG_SHA_LENGTH: "7"');
-  check(count(build, "type=sha,enable=${{ github.ref == 'refs/heads/main' }}") === 4, "build.yml must have 4 sha-tag metadata entries");
-  for (const img of ["IMAGE", "STACK_IMAGE", "STACK_WORKBENCH_IMAGE", "VOICE_IMAGE"]) {
+  check(count(build, "type=sha,enable=${{ github.ref == 'refs/heads/main' }}") === 3, "build.yml must have 3 sha-tag metadata entries");
+  for (const img of ["STACK_IMAGE", "STACK_WORKBENCH_IMAGE", "VOICE_IMAGE"]) {
     const rm = rel.match(new RegExp(`^  ${img}: (\\S+)$`, "m"));
     const bm = build.match(new RegExp(`^  ${img}: (\\S+)$`, "m"));
     check(Boolean(rm && bm && rm[1] === bm[1]), `release.yml and build.yml disagree on ${img}`);

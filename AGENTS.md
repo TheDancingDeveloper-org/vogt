@@ -18,8 +18,9 @@ depends on the engine.
 ## Start here
 
 On graft line `rust-2`, `engine/core` builds `vogt-core`.
-`VOGT_CORE_IMPL=python|rust` selects the core at startup (default `python`).
-Python remains the reference contract during the overlap. Pod templates run
+The core is Rust only; the Python core, its `pytest` suite and `pyproject.toml`
+are gone (WI-2505). The image installs the binary as `vogt`, with `vogt-core`
+and `vogt-mcp-remote` as links to it. Pod templates run
 `engine/session-agent` in a separate Kubernetes pod; local templates still
 run a PTY beside the engine. A pod has its own graft clone, not the engine's
 shared workspace. Read the pod sections in `docs/ENGINE.md` before relying

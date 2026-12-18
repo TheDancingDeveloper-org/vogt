@@ -14,8 +14,6 @@ Check the gates you ran locally for the surfaces this touches (CI runs on
 self-hosted runners and cannot run from a fork as-is — see
 `docs/CONTRIBUTING.md`):
 
-- [ ] Python core: `uv run pytest`, `uv run mypy`, `uv run ruff check .`,
-      `uv run ruff format --check .`
 - [ ] Docs: `cargo run --manifest-path engine/core/Cargo.toml --bin vogt-core -- check-docs`
 - [ ] PWA (`web/`): `pnpm typecheck`, `pnpm test`, `pnpm test:browser`
       (Playwright)

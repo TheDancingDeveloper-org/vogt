@@ -41,7 +41,7 @@ ENV_EXAMPLE="${REPO_ROOT}/deploy/stack.env.example"
 # ── inputs ───────────────────────────────────────────────────────────────────
 # Default the images to this checkout's product version, so CI tests the pair a
 # release of *this* commit would publish; override either to test another pair.
-VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "${REPO_ROOT}/src/vogt/__init__.py" 2>/dev/null || true)"
+VERSION="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' "${REPO_ROOT}/engine/core/Cargo.toml" 2>/dev/null | head -n 1 || true)"
 VERSION="${VERSION:-latest}"
 STACK_IMAGE="${VOGT_STACK_IMAGE:-ghcr.io/thedancingdeveloper-org/vogt-stack:${VERSION}}"
 VOICE_IMAGE="${VOGT_VOICE_IMAGE:-ghcr.io/thedancingdeveloper-org/vogt-voice:${VERSION}}"

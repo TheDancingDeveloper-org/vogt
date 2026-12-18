@@ -31,7 +31,7 @@
     schedule: null,
   },
 
-  // Keep uv.lock fresh even when no manifest range moved; CI fails on a
+  // Keep lockfiles fresh even when no manifest range moved; CI fails on a
   // manifest/lockfile mismatch, so the lockfile is not optional here.
   lockFileMaintenance: {
     enabled: true,

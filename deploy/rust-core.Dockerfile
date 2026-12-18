@@ -1,19 +1,16 @@
 # syntax=docker/dockerfile:1
 #
-# The Rust core as a drop-in for the Python core image.
+# The Rust core as a standalone image.
 #
-# Same contract as the root Dockerfile's runtime: user 1000:0, data at
-# /var/lib/vogt, entrypoint the lifecycle runner, and a `vogt` binary on PATH
-# that answers `init` and `serve`. The compose files call `vogt`, not
-# `vogt`, which is the name the compose files call.
+# Contract: user 1000:0, data at /var/lib/vogt, entrypoint the lifecycle
+# runner, and a `vogt` binary on PATH that answers `init` and `serve`.
 #
 # Build context is the repository root:
 #
 #   docker build -t vogt-core:rust -f deploy/rust-core.Dockerfile .
 #
-# It is the core slot of `deploy/vogt.compose.yml`. The engine image still
-# copies the Python core for its own loopback half; this image is the
-# standalone core the contributor stack fronts.
+# It is the core slot of `deploy/vogt.compose.yml`: the standalone core the
+# contributor stack fronts.
 
 ARG RUST_IMAGE=rust:1-bookworm
 ARG DEBIAN_IMAGE=debian:bookworm-slim
@@ -28,10 +25,6 @@ COPY engine/core core
 # sit beside the copied core, or cargo stops at
 # `failed to read /src/contract/Cargo.toml`.
 COPY engine/contract contract
-# embedded.rs includes the SQL five directories above the core crate, which
-# from engine/core is the repository's src/vogt. This image has no engine/
-# directory, so the crate sits at core/ and the SQL has to sit five up.
-COPY src/vogt/storage/sqlite/migrations /src/vogt/storage/sqlite/migrations
 # A generated workspace, not engine/Cargo.lock: that lock names the engine
 # server, which this image does not build, and cargo refuses a lock whose
 # members are absent. The rust-version is read from the workspace file so it
@@ -63,8 +56,6 @@ LABEL org.opencontainers.image.title="vogt" \
 # wget is the health probe. vogt-lifecycle health GETs
 # VOGT_LIFECYCLE_HEALTHCHECK_URL, and the Rust image has no Python (WI-1082,
 # WI-2679). A compose healthcheck that exits 127 stays unhealthy forever.
-# Same Dockerfile with python3 instead of wget: 240526609 bytes. With wget:
-# 205913320 bytes (about 33 MiB smaller).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates wget \
     && rm -rf /var/lib/apt/lists/* \
@@ -74,12 +65,11 @@ RUN apt-get update \
     && chown root:0 /var/lib/vogt \
     && chmod 0770 /var/lib/vogt
 
-# Installed where the Python image puts its CLI, plus the names `vogt` and
-# `vogt-core` on PATH. `.rust-core` tells engine/Dockerfile this is the Rust
-# layout, so it does not go looking for vogt-mcp inside the venv.
-COPY --from=build /src/target/release/vogt-core /opt/vogt/.venv/bin/vogt
-RUN ln -s /opt/vogt/.venv/bin/vogt /usr/local/bin/vogt \
-    && touch /opt/vogt/.venv/bin/.rust-core
+# The binary is installed as `vogt`; `vogt-core` and `vogt-mcp-remote` link to
+# it (it picks its mode from argv[0]).
+COPY --from=build /src/target/release/vogt-core /usr/local/bin/vogt
+RUN ln -s vogt /usr/local/bin/vogt-core \
+    && ln -s vogt /usr/local/bin/vogt-mcp-remote
 COPY --chmod=755 vogt-lifecycle.sh /usr/local/bin/vogt-lifecycle
 
 ENV VOGT_DATA_DIR=/var/lib/vogt

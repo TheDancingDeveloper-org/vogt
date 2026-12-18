@@ -1,6 +1,6 @@
 //! Migration SQL embedded at compile time.
 //!
-//! The stack image ships the binary without `src/vogt`, so the SQL cannot
+//! The stack image ships the binary without a checkout, so the SQL cannot
 //! be read from the checkout at runtime. A migration added on `main` is
 //! picked up by the next build; `VOGT_MIGRATIONS_DIR` still overrides this
 //! for a checkout that is ahead of the binary.

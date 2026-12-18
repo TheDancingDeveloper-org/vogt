@@ -3,8 +3,7 @@
 This module is the whole framework: what a case is, what it may return, how a
 failure is turned into a readable result, and the guarantees the suite keeps
 about credentials. It imports the standard library only, so
-``python3 tests/acceptance/run.py`` works in a checkout that has never run
-``uv sync``.
+``python3 tests/acceptance/run.py`` works with no virtualenv or package install.
 
 Three rules shape it:
 

@@ -45,11 +45,6 @@ permissions:
   contents: read
 
 env:
-  # The core alone — the verifiable build input of the product (the stack
-  # image copies `/opt/vogt` out of it by digest), not the product. Promoted
-  # and promoted with the pair so the manifest records all four.
-  # Nothing tells an operator to deploy it (DEPLOYMENT.md).
-  IMAGE: ghcr.io/thedancingdeveloper-org/vogt
   # The product: core plus session engine, PWA and agent CLIs in one
   # container — the image `deploy/stack.compose.yml` runs. build.yml builds it
   # from the `lean` pod base with INSTALL_AI_CLIENTS=true and proves `claude`
@@ -206,7 +201,6 @@ jobs:
       contents: read
       packages: write
     outputs:
-      core: ${{ steps.resolve.outputs.core }}
       stack: ${{ steps.resolve.outputs.stack }}
       workbench: ${{ steps.resolve.outputs.workbench }}
       voice: ${{ steps.resolve.outputs.voice }}
@@ -248,7 +242,7 @@ jobs:
           # build-run gate above proved build.yml published it. There is no
           # signature check: image signing was dropped.
           fail=""
-          for pair in "core=${IMAGE}" "stack=${STACK_IMAGE}" "workbench=${STACK_WORKBENCH_IMAGE}" "voice=${VOICE_IMAGE}"; do
+          for pair in "stack=${STACK_IMAGE}" "workbench=${STACK_WORKBENCH_IMAGE}" "voice=${VOICE_IMAGE}"; do
             name="${pair%%=*}"; repo="${pair#*=}"
             ref="${repo}:${build_tag}"
             err="${RUNNER_TEMP}/inspect-${name}.err"
@@ -282,13 +276,12 @@ jobs:
       - name: retag by digest
         env:
           TAGS: ${{ steps.tags.outputs.tags }}
-          CORE_DIGEST: ${{ steps.resolve.outputs.core }}
           STACK_DIGEST: ${{ steps.resolve.outputs.stack }}
           WORKBENCH_DIGEST: ${{ steps.resolve.outputs.workbench }}
           VOICE_DIGEST: ${{ steps.resolve.outputs.voice }}
         run: |
           set -euo pipefail
-          for pair in "${IMAGE}@${CORE_DIGEST}" "${STACK_IMAGE}@${STACK_DIGEST}" "${STACK_WORKBENCH_IMAGE}@${WORKBENCH_DIGEST}" "${VOICE_IMAGE}@${VOICE_DIGEST}"; do
+          for pair in "${STACK_IMAGE}@${STACK_DIGEST}" "${STACK_WORKBENCH_IMAGE}@${WORKBENCH_DIGEST}" "${VOICE_IMAGE}@${VOICE_DIGEST}"; do
             repo="${pair%@*}"; digest="${pair#*@}"
             args=()
             for t in $TAGS; do args+=(-t "${repo}:${t}"); done
@@ -315,7 +308,6 @@ jobs:
       - name: report what to pin
         env:
           TAGS: ${{ steps.tags.outputs.tags }}
-          CORE_DIGEST: ${{ steps.resolve.outputs.core }}
           STACK_DIGEST: ${{ steps.resolve.outputs.stack }}
           WORKBENCH_DIGEST: ${{ steps.resolve.outputs.workbench }}
           VOICE_DIGEST: ${{ steps.resolve.outputs.voice }}
@@ -330,8 +322,6 @@ jobs:
             echo "VOGT_STACK_IMAGE=${STACK_IMAGE}@${STACK_DIGEST}"
             echo "VOGT_STACK_WORKBENCH_IMAGE=${STACK_WORKBENCH_IMAGE}@${WORKBENCH_DIGEST}"
             echo "VOGT_VOICE_IMAGE=${VOICE_IMAGE}@${VOICE_DIGEST}"
-            echo "# build input, not a deployment target:"
-            echo "${IMAGE}@${CORE_DIGEST}"
             echo '```'
             echo
             echo "Publishing is not deploying. See \`docs/DEPLOYMENT.md\` §2."
@@ -484,18 +474,17 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
           TAGS: ${{ needs.promote.outputs.tags }}
-          CORE_DIGEST: ${{ needs.promote.outputs.core }}
           STACK_DIGEST: ${{ needs.promote.outputs.stack }}
           WORKBENCH_DIGEST: ${{ needs.promote.outputs.workbench }}
           VOICE_DIGEST: ${{ needs.promote.outputs.voice }}
         run: |
           set -euo pipefail
-          case "$CORE_DIGEST:$STACK_DIGEST:$WORKBENCH_DIGEST:$VOICE_DIGEST" in
-            sha256:*:sha256:*:sha256:*:sha256:*) ;;
-            *) echo "::error::release image digests are missing (core/stack/workbench/voice)" >&2; exit 1;;
+          case "$STACK_DIGEST:$WORKBENCH_DIGEST:$VOICE_DIGEST" in
+            sha256:*:sha256:*:sha256:*) ;;
+            *) echo "::error::release image digests are missing (stack/workbench/voice)" >&2; exit 1;;
           esac
           fail=""
-          for pair in "core|${IMAGE}|${CORE_DIGEST}" "stack|${STACK_IMAGE}|${STACK_DIGEST}" "workbench|${STACK_WORKBENCH_IMAGE}|${WORKBENCH_DIGEST}" "voice|${VOICE_IMAGE}|${VOICE_DIGEST}"; do
+          for pair in "stack|${STACK_IMAGE}|${STACK_DIGEST}" "workbench|${STACK_WORKBENCH_IMAGE}|${WORKBENCH_DIGEST}" "voice|${VOICE_IMAGE}|${VOICE_DIGEST}"; do
             IFS='|' read -r name repo digest <<<"$pair"
             for t in $TAGS; do
               got="$(docker buildx imagetools inspect "${repo}:${t}" --format '{{json .Manifest}}' | jq -r .digest)"
@@ -509,7 +498,7 @@ jobs:
             echo "the stack and voice images are not a matching release pair — see the errors above" >&2
             exit 1
           fi
-          echo "core, stack and voice ${TAGS}: one commit's build, one release pair"
+          echo "stack, workbench and voice ${TAGS}: one commit's build, one release pair"
 
   github-release:
     name: create the durable GitHub Release
@@ -533,7 +522,6 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
           SOURCE_SHA: ${{ github.sha }}
-          CORE_DIGEST: ${{ needs.promote.outputs.core }}
           STACK_DIGEST: ${{ needs.promote.outputs.stack }}
           WORKBENCH_DIGEST: ${{ needs.promote.outputs.workbench }}
           VOICE_DIGEST: ${{ needs.promote.outputs.voice }}
@@ -549,9 +537,9 @@ jobs:
           # the voice sidecar
           # are one release pair, so a manifest missing the voice half
           # is not a complete release.
-          case "$CORE_DIGEST:$STACK_DIGEST:$WORKBENCH_DIGEST:$VOICE_DIGEST" in
-            sha256:*:sha256:*:sha256:*:sha256:*) ;;
-            *) echo "release image digests are missing (core/stack/workbench/voice)" >&2; exit 1;;
+          case "$STACK_DIGEST:$WORKBENCH_DIGEST:$VOICE_DIGEST" in
+            sha256:*:sha256:*:sha256:*) ;;
+            *) echo "release image digests are missing (stack/workbench/voice)" >&2; exit 1;;
           esac
           [ -n "$BUILD_RUN_ID" ] || { echo "the build.yml run is unknown" >&2; exit 1; }
           build_tag="${BUILD_TAG_PREFIX}${SOURCE_SHA:0:${BUILD_TAG_SHA_LENGTH}}"
@@ -567,11 +555,9 @@ jobs:
             --arg schema "vogt-release-manifest.v1" \
             --arg tag "$TAG" \
             --arg source_sha "$SOURCE_SHA" \
-            --arg core_repo "$IMAGE" \
             --arg stack_repo "$STACK_IMAGE" \
             --arg workbench_repo "$STACK_WORKBENCH_IMAGE" \
             --arg voice_repo "$VOICE_IMAGE" \
-            --arg core_digest "$CORE_DIGEST" \
             --arg stack_digest "$STACK_DIGEST" \
             --arg workbench_digest "$WORKBENCH_DIGEST" \
             --arg voice_digest "$VOICE_DIGEST" \
@@ -588,13 +574,12 @@ jobs:
               source_tag: $tag,
               source_sha: $source_sha,
               images: {
-                core: "\($core_repo)@\($core_digest)",
                 merged_stack: "\($stack_repo)@\($stack_digest)",
                 workbench_stack: "\($workbench_repo)@\($workbench_digest)",
                 voice: "\($voice_repo)@\($voice_digest)"
               },
-              image_digests: {core: $core_digest, merged_stack: $stack_digest, workbench_stack: $workbench_digest, voice: $voice_digest},
-              image_repositories: {core: $core_repo, merged_stack: $stack_repo, workbench_stack: $workbench_repo, voice: $voice_repo},
+              image_digests: {merged_stack: $stack_digest, workbench_stack: $workbench_digest, voice: $voice_digest},
+              image_repositories: {merged_stack: $stack_repo, workbench_stack: $workbench_repo, voice: $voice_repo},
               release_tags: ($tags | split(" ") | map(select(length > 0))),
               promotion: {
                 method: "build-once-promote-by-digest",
