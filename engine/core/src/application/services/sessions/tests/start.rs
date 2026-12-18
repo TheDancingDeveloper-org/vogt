@@ -315,3 +315,13 @@ mod tracked {
         assert_eq!(filled.template, None);
     }
 }
+
+#[test]
+fn only_an_oversight_start_of_an_oversight_session_is_a_successor() {
+    use super::super::start::is_oversight_successor as successor;
+    assert!(successor("oversight", Some("oversight")));
+    assert!(!successor("worker", Some("oversight")));
+    assert!(!successor("oversight", Some("worker")));
+    assert!(!successor("oversight", Some("person")));
+    assert!(!successor("oversight", None));
+}

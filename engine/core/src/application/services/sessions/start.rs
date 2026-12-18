@@ -940,6 +940,13 @@ struct StartRecord {
     failover_from: Option<String>,
 }
 
+/// Whether a start is an oversight session handing its role to a successor
+/// (WI-5755): the new session is `oversight` and its starter, by the engine's
+/// own role, is `oversight` too. A worker or an unknown caller never is.
+pub(super) fn is_oversight_successor(role: &str, started_by_kind: Option<&str>) -> bool {
+    role == "oversight" && started_by_kind == Some("oversight")
+}
+
 /// The audited write of a started session: actor, token and session rows, the
 /// cold-wake opt-out, the override audit and the declared branch, then the
 /// `session.started` event.
@@ -959,6 +966,34 @@ fn write_start(
             record.work_item_ref.as_deref(),
             &record.override_rules,
             &record.override_notes,
+            record.now,
+        )?;
+    }
+    // WI-5755: an oversight session starting an oversight successor keeps
+    // the role and tier by an explicit, audited event, so a rotation is
+    // never a silent privilege copy.
+    if is_oversight_successor(&record.role, record.started_by_kind.as_deref()) {
+        let successor = json!({
+            "successor": &recorded.id,
+            "predecessor_actor": &caller.id,
+            "role": "oversight",
+        });
+        let audit = txn.append_audit(
+            caller,
+            OVERSIGHT_SUCCESSOR,
+            "session",
+            &recorded.id,
+            "oversight session started an oversight successor",
+            &crate::decisions::digest_of(&successor),
+            record.now,
+        )?;
+        txn.append_event(
+            OVERSIGHT_SUCCESSOR,
+            "session",
+            &recorded.id,
+            Some(&caller.id),
+            Some(&audit.id),
+            &successor,
             record.now,
         )?;
     }
