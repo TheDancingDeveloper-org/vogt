@@ -37,15 +37,12 @@ on:
       - ".github/workflows/build.yml"
       - ".github/workflows/pod-base.yml"
       - ".github/workflows/mirror-base-images.yml"
-      - "Dockerfile"
       - "engine/Dockerfile"
       - "engine/Dockerfile.pod"
       - ".dockerignore"
       - "engine/Dockerfile.dockerignore"
       - "engine/core/**"
       - "scripts/check_workflow_policy.py"
-      - "tests/test_release_workflow.py"
-      - "tests/test_check_workflow_policy.py"
       - "deploy/stack.compose.yml"
       - ".github/stack-bake.hcl"
   # Nightly on the default branch: a change that lands without touching the
@@ -70,12 +67,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
-        with:
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-
-      - run: uv sync --locked
 
       # Same binary `release.yml` runs on a tag, so the dry run is not the
       # first time that command is compiled (WI-2660).
@@ -86,10 +77,6 @@ jobs:
           workspaces: engine
           shared-key: rust-core
 
-      # The tests that pin the release's shape (build once, promote by digest)
-      # and the workflow rules it depends on.
-      - name: release and workflow-policy tests
-        run: uv run --no-sync pytest tests/test_release_workflow.py tests/test_check_workflow_policy.py --no-cov
 
       - name: workflow policy holds
         run: python3 scripts/check_workflow_policy.py --root .

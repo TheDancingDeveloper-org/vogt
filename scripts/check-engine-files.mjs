@@ -78,13 +78,15 @@ if (!existsSync(join(root, "engine/server/src/app.rs"))) {
   check(w.includes("${POD_IMAGE}@${POD_DIGEST}"), "run does not report the pod image digest");
 }
 
-// --- engine image (tests/test_engine_image_core.py) ---
+// --- engine image ---
 {
   const text = read("engine/Dockerfile");
   const code = codeLines(text).join("\n");
   check(text.includes("-p vogt-engine-server -p vogt-core"), "server-build does not compile vogt-core");
-  check(text.includes("COPY --from=server-build /usr/local/bin/vogt-core /usr/local/bin/vogt-core"),
-    "runtime does not copy vogt-core");
+  check(text.includes("COPY --from=server-build /usr/local/bin/vogt-core /usr/local/bin/vogt"),
+    "runtime does not install the core binary as vogt");
+  for (const l of ["vogt-core", "vogt-mcp-remote"])
+    check(code.includes(`ln -s vogt /usr/local/bin/${l}`), `runtime does not link ${l} to vogt`);
   const cargo = read("engine/Cargo.toml");
   const members = [...(cargo.match(/members\s*=\s*\[([\s\S]*?)\]/)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
   check(members.length > 0, "no workspace members parsed from engine/Cargo.toml");
@@ -93,30 +95,17 @@ if (!existsSync(join(root, "engine/server/src/app.rs"))) {
   const stage = (parts[1] ?? "").split("\n\n")[0];
   for (const m of members) for (const e of ["Cargo.toml", "src"])
     check(stage.includes(`copy engine/${m}/${e} ${m}/${e}`), `server-build check does not copy engine/${m}/${e}`);
-  for (const r of ["UV_IMAGE", "CORE_IMAGE", "AS core", "AS uv"])
+  for (const r of ["UV_IMAGE", "CORE_IMAGE", "AS core", "AS uv", "python-core", "PYTHON_IMAGE", "/opt/vogt/.venv", "src/vogt"])
     check(!code.includes(r), `engine/Dockerfile still refers to ${r}`);
   check(!/COPY --from=core\b/.test(code), "engine/Dockerfile copies from a published core");
-  check(code.includes("AS python-core"), "engine/Dockerfile has no python-core stage");
-  check(code.includes("COPY --from=python-core /opt/vogt /opt/vogt"), "python-core not copied");
-  check(!code.includes("ln -sfn /usr/local/bin/vogt-core /usr/local/bin/vogt"), "build-time link of vogt to rust");
-  check(!code.includes("ln -sfn /usr/local/bin/vogt-core /usr/local/bin/vogt-mcp-remote"), "build-time link of vogt-mcp-remote to rust");
-  check(code.includes("ghcr.io/thedancingdeveloper-org/vogt-base/python:3.13-slim@"), "python base not digest pinned");
-  check(text.includes("install -d -o ${SPROOTY_UID} -g ${SPROOTY_GID} -m 0755 /opt/vogt/bin"), "/opt/vogt/bin not created");
-  const pl = text.split("\n").filter((l) => l.startsWith("ENV PATH="));
-  check(pl.length > 0, "engine/Dockerfile sets no PATH");
-  check(pl.length > 0 && pl.at(-1).startsWith('ENV PATH="/opt/vogt/bin:'), "/opt/vogt/bin is not first on PATH");
 
   const lines = codeLines(read("engine/deploy/entrypoint.sh"));
   const ep = lines.join("\n");
   check(!lines.some((l) => /(?<![\w-])vogt (init|serve)\b/.test(l)), "entrypoint calls bare vogt init/serve");
-  for (const s of [
-    '"$bin" init', '"$bin" serve --host "$host" --port "$port"',
-    'local impl="${VOGT_CORE_IMPL:-rust}"', 'cli="${VOGT_PYTHON_BIN:-/opt/vogt/.venv/bin/vogt}"',
-    'mcp="${VOGT_PYTHON_MCP_BIN:-/opt/vogt/.venv/bin/vogt-mcp-remote}"',
-    'local dest="${VOGT_BIN_DIR:-/opt/vogt/bin}"', 'ln -sfn "$cli" "$dest/vogt"',
-    'ln -sfn "$mcp" "$dest/vogt-mcp-remote"', "link_vogt_names",
-  ]) check(ep.includes(s), `entrypoint.sh lacks: ${s}`);
-  check(!ep.includes('local dest="${VOGT_BIN_DIR:-/usr/local/bin}"'), "entrypoint links into /usr/local/bin");
+  for (const s of ['"$bin" init', '"$bin" serve --host "$host" --port "$port"'])
+    check(ep.includes(s), `entrypoint.sh lacks: ${s}`);
+  for (const s of ["VOGT_CORE_IMPL", "VOGT_PYTHON_BIN", "link_vogt_names", "/opt/vogt/.venv"])
+    check(!ep.includes(s), `entrypoint.sh still refers to ${s}`);
 
   const wf = join(root, ".github/workflows");
   for (const f of readdirSync(wf).filter((f) => f.endsWith(".yml")).sort())

@@ -60,17 +60,10 @@ permissions:
   contents: read
 
 env:
-  # The core alone. Built and pushed per commit until I7 retires the root
-  # Dockerfile. The merged image no longer takes its core from here (WI-1078),
-  # so nothing downstream reads it; it is not a deployment target (DEPLOYMENT.md).
-  IMAGE: ghcr.io/thedancingdeveloper-org/vogt
-  # The product — the Python core *and* the session engine in one container,
+  # The product: the Rust core and the session engine in one container,
   # which is what `deploy/stack.compose.yml` runs and the one supported
-  # install of Vogt. A separate repository rather than a tag on the core
-  # above, because they are different artefacts: one is a build input, this
-  # is what gets deployed. One repository with two kinds of tag in it is how
-  # somebody eventually pins the wrong one. `main` publishes `sha-<commit>`
-  # and every release publishes the semver pair; nothing else pushes here.
+  # install of Vogt. `main` publishes `sha-<commit>` and every release
+  # publishes the semver pair; nothing else pushes here.
   STACK_IMAGE: ghcr.io/thedancingdeveloper-org/vogt-stack
   # The same merged image built on the public `workbench` pod base instead of
   # `lean`. Additive: nothing in this repository deploys it. A derivative that
@@ -139,155 +132,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-
-  image:
-    name: build and publish a commit image
-    needs: base-images
-    # Not on a `rust-core` dispatch: that builds only the preview images below.
-    if: github.ref != 'refs/heads/rust-core'
-    runs-on: [self-hosted, publish]
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      packages: write
-    # The merged image derives its core from this one by digest, so the
-    # digest has to leave this job rather than being re-derived from a tag.
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
-        with:
-          # The layer cache lives on the operator's configured plaintext LAN
-          # registry. The default
-          # docker-container builder speaks HTTPS to every registry and sits
-          # on a bridge network, so the first attempt at this failed its cache
-          # import with `http: server gave HTTP response to HTTPS client`
-          # before any layer was reused. Host networking reaches the LAN
-          # address; the inline buildkitd entry says HTTP is intentional.
-          driver-opts: network=host
-          buildkitd-config-inline: |
-            [registry."${{ vars.VOGT_BUILDKIT_CACHE_REGISTRY }}"]
-              http = true
-
-      # No Docker Hub login, deliberately — and this is a trap worth naming,
-      # because the obvious "improvement" is to add one.
-      #
-      # A Docker Hub credential shared across an organisation's CI has its
-      # 200 pulls/hour split between every job that uses it, so it is empty
-      # exactly when CI is busy — which is when builds happen — while the
-      # anonymous per-IP allowance of a single self-hosted runner is barely
-      # touched. Authenticating trades a bucket this repository mostly
-      # controls for one it does not control at all.
-      #
-      # So this build does not reach Docker Hub at all. The bases are
-      # `ghcr.io/thedancingdeveloper-org/vogt-base/*`, copied there by
-      # `mirror-base-images.yml`, which the `base-images` job runs as a
-      # prerequisite so a Renovate digest bump is mirrored before anything
-      # builds from it. A Docker Hub login here would not help anything and
-      # would put a shared bucket on this repository's critical path.
-
-      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302
-        id: meta
-        with:
-          images: ${{ env.IMAGE }}
-          # A commit and nothing else. No semver, and explicitly no `latest`:
-          # a moving alias is what makes "which build is that?" unanswerable,
-          # and deployed references are digest-pinned anyway (NFR-PO4).
-          # This action no longer applies the tag. The build pushes by digest
-          # and `tag the smoked digest` writes `sha-<commit>` only after the
-          # smoke passes. The line stays because release.yml and
-          # tests/test_release_workflow.py treat it as the contract for what
-          # main publishes.
-          tags: |
-            type=sha,enable=${{ github.ref == 'refs/heads/main' }}
-          flavor: |
-            latest=false
-
-      # Built once and pushed by digest, with no tag. The smoke below pulls
-      # that digest, so what is tested is what was pushed. A failed smoke
-      # leaves an untagged orphan; ghcr-retention.yml prunes untagged
-      # versions after the pinned policy's grace period (7 days). Nothing is
-      # tagged until the smoke passes, and the layer cache is
-      # written once, here.
-      #
-      # v0.1.0 shipped an image whose entrypoint did not exist and v0.1.1 one
-      # that imported no application; both builds were green and both
-      # artefacts had never been started.
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
-        id: push
-        with:
-          context: .
-          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-          labels: ${{ steps.meta.outputs.labels }}
-          provenance: true
-          sbom: true
-          cache-from: type=registry,ref=${{ env.CACHE_IMAGE }}:core-${{ github.ref_name }}
-          cache-to: type=registry,ref=${{ env.CACHE_IMAGE }}:core-${{ github.ref_name }},mode=max
-          build-args: |
-            PYTHON_IMAGE=ghcr.io/thedancingdeveloper-org/vogt-base/python:3.13-slim@sha256:ffb752e139c0a19692a43af8d8523b274222dd68eebad5d583b45c2201c6e30a
-
-      - name: the image runs
-        env:
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          set -euo pipefail
-          # The digest just pushed, never a tag: the tag does not exist yet.
-          # The pull is local; this runner built it.
-          docker pull "${IMAGE}@${DIGEST}"
-          CANDIDATE="${IMAGE}@${DIGEST}"
-          docker run --rm "$CANDIDATE" --version
-          # git is a runtime dependency and nothing else is red when it is
-          # missing: `project.import` shells out to it, and the `git-local`
-          # collector shells out to it, so the loss shows up only in
-          # production, as an import that cannot run and a collector recording
-          # a checkout it never read. Reading the Dockerfile cannot catch a
-          # build that silently drops a package; running the binary can.
-          docker run --rm --entrypoint git "$CANDIDATE" --version
-          if docker run --rm "$CANDIDATE" serve 2>/dev/null; then
-            echo "serve started without being told where to listen" >&2
-            exit 1
-          fi
-          echo "image runs, has git, and still refuses to guess an address"
-
-      # Registry-side manifest write. `release.yml` finds the image by this
-      # `sha-<commit>` tag, and only a digest that passed the smoke gets one.
-      # `--prefer-index=false` keeps buildx from wrapping the manifest in a
-      # new index, which would change the digest release.yml pins.
-      - name: tag the smoked digest
-        if: github.ref == 'refs/heads/main'
-        env:
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          set -euo pipefail
-          docker buildx imagetools create --prefer-index=false \
-            -t "${IMAGE}:sha-${GITHUB_SHA:0:7}" "${IMAGE}@${DIGEST}"
-
-      - name: report what to pin
-        env:
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          {
-            echo "### Built the core from \`${GITHUB_SHA:0:7}\`"
-            echo
-            echo "A standalone core image. The stack image no longer takes its"
-            echo "core from this one, so this is not the image to pin: pin the"
-            echo "*merged* stack digest reported below."
-            echo
-            echo '```'
-            echo "${IMAGE}@${DIGEST}"
-            echo '```'
-            echo
-            echo "This is a build, not a release: no version was assigned, no"
-            echo "semver tag was created, and \`latest\` did not move."
-          } >> "$GITHUB_STEP_SUMMARY"
 
   voice-image:
     name: build and publish the voice sidecar
@@ -792,6 +636,29 @@ jobs:
           done
           echo "stack image carries the agent CLIs"
 
+          # The Python core is gone (WI-2505): the image must carry no copy of
+          # it. `vogt` is the Rust binary, and the names MCP client configs
+          # use are links to it, not Python console scripts.
+          docker run --rm --entrypoint sh "$CANDIDATE" -ceu '
+            for path in /opt/vogt/.venv /opt/vogt/python /opt/vogt/src /app/src/vogt /src/vogt /opt/vogt/bin; do
+              if [ -e "$path" ]; then
+                echo "the stack image still carries the Python core: $path" >&2
+                exit 1
+              fi
+            done
+            [ "$(head -c 4 "$(command -v vogt)" | od -An -c | tr -d " ")" = "177ELF" ] \
+              || { echo "vogt is not a native binary" >&2; exit 1; }
+            for name in vogt-core vogt-mcp-remote; do
+              [ "$(readlink -f "$(command -v "$name")")" = "$(readlink -f "$(command -v vogt)")" ] \
+                || { echo "$name does not resolve to the vogt binary" >&2; exit 1; }
+            done
+            if find / -xdev -path /proc -prune -o -name "vogt*.dist-info" -print 2>/dev/null | grep -q .; then
+              echo "a vogt Python distribution is installed in the image" >&2
+              exit 1
+            fi
+          '
+          echo "stack image carries no Python core"
+
       # Registry-side manifest write, and only after the smoke passed.
       # `release.yml` finds the stack by this tag.
       # `--prefer-index=false` keeps the tag on the digest that was smoked.
@@ -1040,8 +907,8 @@ jobs:
             RUST_IMAGE=ghcr.io/thedancingdeveloper-org/vogt-base/rust:1-bookworm@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea
 
       # What the preview stack does on every start: `init` on an empty data
-      # directory, then `serve`, and readiness answers 200. python3 is checked
-      # because vogt-lifecycle's health mode shells out to it.
+      # directory, then `serve`, and readiness answers 200. wget is the probe
+      # because vogt-lifecycle health mode uses it; the image has no python3.
       - name: the image initialises, serves and is ready
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
@@ -1051,13 +918,13 @@ jobs:
           docker pull "$CANDIDATE"
           docker run --rm --entrypoint vogt "$CANDIDATE" --version
           docker run --rm --entrypoint git "$CANDIDATE" --version
-          docker run --rm --entrypoint python3 "$CANDIDATE" --version
+          docker run --rm --entrypoint wget "$CANDIDATE" --version >/dev/null
           name="rust-core-smoke-${GITHUB_RUN_ID}"
           trap 'docker logs "$name" 2>&1 | tail -40 || true; docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
           docker run -d --name "$name" --entrypoint /bin/sh "$CANDIDATE" \
             -c 'vogt init && exec vogt serve --host 127.0.0.1 --port 8000'
           for _ in $(seq 1 30); do
-            if docker exec "$name" python3 -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3).status == 200 else 1)" 2>/dev/null; then
+            if docker exec "$name" wget -q -O /dev/null http://127.0.0.1:8000/health/ready 2>/dev/null; then
               echo "rust core initialised, served and reported ready"
               exit 0
             fi

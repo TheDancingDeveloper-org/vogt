@@ -152,7 +152,6 @@ spec:
             - {name: ENGINE_CONFIG, value: /etc/vogt/engine.toml}
             - {name: VOGT_DATA_DIR, value: /var/lib/vogt/core}
             - {name: VOGT_ENGINE_STATE_DIR, value: /var/lib/vogt/engine}
-            - {name: VOGT_CORE_IMPL, value: rust}
             - {name: VOGT_CORE_URL, value: "http://127.0.0.1:8911"}
             - {name: VOGT_ENGINE_URL, value: "http://127.0.0.1:8910"}
             - {name: VOGT_CORE_TOKEN_FILE, value: /run/vogt/core-token}

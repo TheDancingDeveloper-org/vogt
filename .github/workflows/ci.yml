@@ -1,8 +1,8 @@
 name: ci
 
-# One pipeline for a product with five halves: the Python core, the
-# Rust engine that fronts it, the Solid PWA the engine embeds, the
-# first-party voice sidecar, and the Capacitor shell that points at it.
+# One pipeline for a product with four halves: the Rust engine and core, the
+# Solid PWA the engine embeds, the first-party voice sidecar, and the
+# Capacitor shell that points at it.
 #
 # Runs on every push and PR, but does the expensive work only when the tree
 # it belongs to changed. A change to anything *shared* runs
@@ -70,7 +70,7 @@ jobs:
     runs-on: ci-small
     timeout-minutes: 10
     outputs:
-      python: ${{ steps.classify.outputs.python }}
+      product: ${{ steps.classify.outputs.product }}
       engine: ${{ steps.classify.outputs.engine }}
       rust: ${{ steps.classify.outputs.rust }}
       rust_full: ${{ steps.classify.outputs.rust_full }}
@@ -101,7 +101,7 @@ jobs:
 
           everything() {
             {
-              echo "python=true"
+              echo "product=true"
               echo "engine=true"
               echo "rust=true"
               echo "rust_full=true"
@@ -114,8 +114,7 @@ jobs:
               echo "voice_packages="
               echo "mobile=true"
               # A shared file is a change to every half, so the jobs that
-              # narrow themselves on a PR (the Python matrix, the core-alone
-              # job) run their full form too. This must be set here rather
+              # narrow themselves on a PR run their full form too. This must be set here rather
               # than only on the non-PR path below: a PR touching a shared
               # file reaches this function having already written
               # `full=false`, and only the last write to an output wins.
@@ -125,8 +124,8 @@ jobs:
           }
 
           if [ "$EVENT_NAME" != "pull_request" ]; then
-            # `full` widens the jobs that narrow themselves on a PR (the
-            # Python matrix, the core-alone job). Only a PR is ever partial.
+            # `full` widens the jobs that narrow themselves on a PR. Only a PR
+            # is ever partial.
             echo "full=true" >> "$GITHUB_OUTPUT"
             # A push or merge-queue run checks everything, always. The concurrency group is
             # newest-wins per ref, so a superseded push run is cancelled —
@@ -162,7 +161,7 @@ jobs:
             exit 0
           fi
 
-          python=false
+          product=false
           rust=false
           session_entrypoint=false
           session_agent=false
@@ -175,7 +174,7 @@ jobs:
           # previously classified as no change at all, and `docs.yml` does not
           # trigger on it either, so the one file whose whole purpose is to be
           # checked for staleness was the one nothing checked.
-          matches '^(src/|tests/|scripts/|pyproject\.toml$|uv\.lock$|config\.example\.toml$)' && python=true
+          matches '^(tests/|scripts/|engine/core/|docs/CONFIG\.md$|config\.example\.toml$)' && product=true
           # `engine/server/src/assets.rs` embeds `../../web/dist/` with
           # rust-embed, so the PWA is a *build input* to the Rust crate rather
           # than a neighbour of it: a web-only change changes what the engine
@@ -271,7 +270,7 @@ jobs:
           matches '^mobile/' && mobile=true
 
           {
-            echo "python=$python"
+            echo "product=$product"
             echo "engine=$engine"
             echo "rust=$rust"
             echo "rust_full=$rust_full"
@@ -285,65 +284,31 @@ jobs:
             echo "mobile=$mobile"
           } >> "$GITHUB_OUTPUT"
 
-          if [ "$python" = false ] && [ "$engine" = false ] && [ "$voice" = false ] && [ "$mobile" = false ]; then
+          if [ "$product" = false ] && [ "$engine" = false ] && [ "$voice" = false ] && [ "$mobile" = false ]; then
             echo "any=false" >> "$GITHUB_OUTPUT"
           else
             echo "any=true" >> "$GITHUB_OUTPUT"
           fi
 
   build:
-    name: lint, type-check, test (py${{ matrix.python-version }})
+    name: product version and generated config docs
     needs: changes
-    if: needs.changes.outputs.python == 'true'
+    if: needs.changes.outputs.product == 'true'
     runs-on: [rust-unpriv]
     timeout-minutes: 30
-    env:
-      UV_PYTHON: ${{ matrix.python-version }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # The declared floor and a current release. A PR runs the current
-        # release only; the floor runs in the merge queue and on `main`.
-        python-version: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["3.11", "3.13"]' || '["3.13"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-      # Pinned to an exact version, not `@v9`: from v8 onwards setup-uv stopped
-      # publishing major and minor tags, so `@v9` does not resolve. Renovate
-      # bumps this line.
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
-        # `auto` caches only on GitHub-hosted runners; these are self-hosted,
-        # so the cache is asked for explicitly and keyed on the lockfile.
-        with:
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-
-      # The self-hosted image preinstalls no language runtime.
-      - name: install matrix Python
-        run: uv python install ${{ matrix.python-version }}
 
       # The version and config-doc checks run from the Rust port (WI-1079).
       # The pin matches the engine job.
       - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c
 
-      # `--locked` fails on any manifest/lockfile mismatch.
-      - run: uv sync --locked
-
       - name: canonical product version is aligned
         run: cargo run --quiet --manifest-path engine/core/Cargo.toml --bin vogt-core -- check-product-version
 
-      - name: ruff (lint)
-        run: uv run --no-sync ruff check .
-
-      - name: ruff (format)
-        run: uv run --no-sync ruff format --check .
-
-      - name: mypy --strict
-        run: uv run --no-sync mypy
-
       # Checked on the path that actually causes drift. The same check lives
       # in `docs.yml`, which triggers on `docs/**` and `**/*.md` — so a commit
-      # that adds a field to `src/vogt/config.py` and nothing else ran this
+      # that adds a field to the config schema and nothing else ran this
       # job, where the check was absent, and landed with the generated files
       # stale. A recorded gate failure: CI is meant to fail on drift, and
       # for code-only changes it did not.
@@ -352,58 +317,6 @@ jobs:
           set -euo pipefail
           cargo run --quiet --manifest-path engine/core/Cargo.toml --bin vogt-core -- gen-config-docs
           git diff --exit-code -- docs/CONFIG.md config.example.toml
-
-      # Includes the coverage gate, the transport-parity matrix
-      # and the demo acceptance test. Forge-less by construction:
-      # nothing here provisions a token or a network, which is the first of
-      # the two absence-modes the core must survive.
-      #
-      # Deliberately serial: the suite is bound by SQLite file I/O, not CPU,
-      # and its tests bind sockets and spawn subprocesses, so xdist would
-      # trade a reliable run for a flaky one without buying wall clock.
-      # See docs/ci.md.
-      - name: build vogt-session-agent helper for deploy script tests
-        run: cargo build --locked --manifest-path engine/Cargo.toml -p vogt-session-agent
-
-      - name: pytest
-        run: uv run --no-sync pytest
-
-  core:
-    name: the core alone, with no engine present
-    needs: changes
-    # The job deletes engine/, web/ and mobile/ before it tests, so on a PR
-    # only a Python change can change its result; the queue runs it always.
-    if: needs.changes.outputs.python == 'true'
-    runs-on: ci-small
-    timeout-minutes: 20
-    env:
-      UV_PYTHON: "3.13"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
-        # `auto` caches only on GitHub-hosted runners; these are self-hosted,
-        # so the cache is asked for explicitly and keyed on the lockfile.
-        with:
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-
-      - name: install Python
-        run: uv python install 3.13
-
-      # Second absence-mode: vogt-core remains fully testable alone.
-      # Asserted by deletion rather than by inspection — a grep for `engine`
-      # would have passed all along and would keep passing the day someone
-      # adds a fixture that shells out to `cargo` or reads `web/dist`. This
-      # runs on any code change, not just a Python one, because the coupling
-      # that would break it gets introduced from the other side.
-      - name: delete every tree the core is not allowed to need
-        run: rm -rf engine web mobile
-
-      - run: uv sync --locked
-
-      - name: pytest, with three quarters of the repository missing
-        run: uv run --no-sync pytest
 
   engine:
     name: fmt, clippy, test (engine) and the PWA it embeds
@@ -459,15 +372,6 @@ jobs:
         # Runs after a failed step too, so one round reports every failure.
         if: always() && !cancelled()
         run: python3 scripts/check_rust_core_dockerfile.py
-
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
-        # `auto` caches only on GitHub-hosted runners; these are self-hosted,
-        # so the cache is asked for explicitly and keyed on the lockfile.
-        with:
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-        # Runs after a failed step too, so one round reports every failure.
-        if: always() && !cancelled()
 
       # `rust-version` is a promise about the oldest toolchain that builds the
       # locked tree. CI builds with current stable, so nothing else would
@@ -935,11 +839,6 @@ jobs:
           # shellcheck disable=SC2086  # filtered is cargo's own -p list
           cargo test --locked $filtered --doc
 
-      # VOGT_CORE_IMPL selection (WI-2660). Sources the entrypoint's selector
-      # and checks python is the default and the operator names follow it.
-      - name: core implementation selector
-        if: always() && !cancelled() && needs.changes.outputs.rust == 'true'
-        run: bash engine/deploy/tests/core-impl.sh
 
   voice:
     name: fmt, clippy, test (voice sidecar foundation)
@@ -990,13 +889,6 @@ jobs:
       - name: cargo fmt
         working-directory: voice
         run: cargo fmt --all -- --check
-
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
-        # `auto` caches only on GitHub-hosted runners; these are self-hosted,
-        # so the cache is asked for explicitly and keyed on the lockfile.
-        with:
-          enable-cache: true
-          cache-dependency-glob: uv.lock
 
       # `rust-version` is a promise about the oldest toolchain that builds the
       # locked tree. CI builds with current stable, so nothing else would
@@ -1214,7 +1106,7 @@ jobs:
 
   ci:
     name: ci
-    needs: [changes, build, core, engine, voice, android, security]
+    needs: [changes, build, engine, voice, android, security]
     if: always()
     runs-on: ci-small
     timeout-minutes: 10
@@ -1222,8 +1114,7 @@ jobs:
       - name: gate
         env:
           CHANGES: ${{ needs.changes.result }}
-          PYTHON: ${{ needs.build.result }}
-          CORE: ${{ needs.core.result }}
+          BUILD: ${{ needs.build.result }}
           ENGINE: ${{ needs.engine.result }}
           VOICE: ${{ needs.voice.result }}
           ANDROID: ${{ needs.android.result }}
@@ -1237,8 +1128,7 @@ jobs:
 
           failed=0
           for half in \
-            "python:$PYTHON" \
-            "core-alone:$CORE" \
+            "build:$BUILD" \
             "engine:$ENGINE" \
             "voice:$VOICE" \
             "android:$ANDROID" \

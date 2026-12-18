@@ -15,7 +15,7 @@ render, and not the size of `dist/`.
 
 Run after `pnpm build`, from anywhere:
 
-    uv run python scripts/check_bundle.py
+    python3 scripts/check_bundle.py
 
 `--record` prints the table without enforcing anything, for a before/after.
 """

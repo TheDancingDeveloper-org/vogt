@@ -654,27 +654,33 @@ fn the_engine_image_builds_its_own_rust_core() {
         "engine/Dockerfile no longer builds vogt-core in server-build"
     );
     assert!(
-        text.contains("COPY --from=server-build /usr/local/bin/vogt-core /usr/local/bin/vogt-core"),
-        "engine/Dockerfile no longer copies vogt-core into the runtime image"
+        text.contains("COPY --from=server-build /usr/local/bin/vogt-core /usr/local/bin/vogt"),
+        "engine/Dockerfile no longer installs the core binary as vogt"
     );
-    for retired in ["CORE_IMAGE", "UV_IMAGE", "AS core", "AS uv"] {
+    for retired in [
+        "CORE_IMAGE",
+        "UV_IMAGE",
+        "AS core",
+        "AS uv",
+        "python-core",
+        "PYTHON_IMAGE",
+        "/opt/vogt/.venv",
+        "src/vogt",
+    ] {
         assert!(
             !text.contains(retired),
             "engine/Dockerfile still refers to the retired {retired}"
         );
     }
-    // The Python stage is back for the overlap: VOGT_CORE_IMPL defaults to
-    // python, so the venv console scripts have to be in the image. A build
-    // that drops them is the cutover, not the gate.
-    assert!(
-        text.contains("/opt/vogt/.venv"),
-        "engine/Dockerfile no longer ships the Python venv the overlap needs"
-    );
     let rust = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../deploy/rust-core.Dockerfile");
     let rust_text = std::fs::read_to_string(&rust).expect("rust core Dockerfile");
     assert!(
-        rust_text.contains("/opt/vogt/.venv/bin/vogt"),
+        rust_text.contains("/usr/local/bin/vogt"),
         "the Rust image no longer installs where the stack expects a core"
+    );
+    assert!(
+        !rust_text.contains("src/vogt") && !rust_text.contains("/opt/vogt/.venv"),
+        "the Rust image still refers to the deleted Python core"
     );
 }
 

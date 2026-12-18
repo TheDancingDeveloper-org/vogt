@@ -120,8 +120,7 @@ jobs:
           copy engine/core/build.rs core/build.rs
           copy engine/core/migrations core/migrations
           copy engine/core/src core/src
-          mkdir -p "$stage/src/vogt/storage/sqlite" "$stage/web/dist"
-          cp -a src/vogt/storage/sqlite/migrations "$stage/src/vogt/storage/sqlite/migrations"
+          mkdir -p "$stage/web/dist"
           # metadata proves the workspace loads; cargo check proves the embedded SQL
           # resolves, which a missing COPY or a wrong include_str! depth would
           # not. --offline uses the cache the job already warmed.

@@ -40,7 +40,7 @@ jobs:
           args=(--output ghcr-retention-report.json)
           for package in \
             vogt vogt-stack vogt-stack-workbench vogt-voice \
-            vogt-base/node vogt-base/python vogt-base/rust vogt-base/ubuntu \
+            vogt-base/node vogt-base/rust vogt-base/ubuntu \
             vogt-pod-base vogt-demo; do
             args+=(--package "$package")
           done

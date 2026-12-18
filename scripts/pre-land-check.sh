@@ -2,8 +2,8 @@
 # The CI gates a worker skips by running only its touched tests.
 #
 # Batches 131-134 each landed and then turned the line red on a gate nobody
-# ran locally: cargo deny, the engine/MCP route parity test, ruff, or mypy.
-# This script runs those gates in the order the workflows run them and stops
+# ran locally: cargo deny or the engine/MCP route parity test. This script runs
+# those gates in the order the workflows run them and stops
 # at the first failure with one line and a log path.
 #
 #     scripts/pre-land-check.sh              # quick: default, no workspace test
@@ -101,22 +101,6 @@ if [ "$SELF_TEST" -eq 1 ]; then
     fi
     echo "self-test: ok (--targeted docs-only skipped heavy gates)"
 
-    # --targeted on a Python file runs ruff-check and skips cargo-deny.
-    output=$(PRE_LAND_CHANGED_FILES="src/vogt/cli.py" PRE_LAND_FORCE_FAIL=ruff-check \
-        "$0" --targeted 2>&1)
-    rc=$?
-    if [ "$rc" -eq 0 ] || ! printf '%s\n' "$output" | grep -q 'FAIL ruff-check'; then
-        echo "self-test: --targeted on Python file did not run/fail ruff-check:" >&2
-        printf '%s\n' "$output" >&2
-        exit 1
-    fi
-    if printf '%s\n' "$output" | grep -q 'cargo-deny'; then
-        echo "self-test: --targeted on Python file unexpectedly ran cargo-deny:" >&2
-        printf '%s\n' "$output" >&2
-        exit 1
-    fi
-    echo "self-test: ok (--targeted python selected ruff-check, skipped cargo-deny)"
-
     # --targeted on engine/Cargo.toml runs cargo-deny.
     output=$(PRE_LAND_CHANGED_FILES="engine/Cargo.toml" PRE_LAND_FORCE_FAIL=cargo-deny \
         "$0" --targeted 2>&1)
@@ -208,22 +192,6 @@ route_map_gate() {
     "${NICE[@]}" node web/scripts/check-route-map.mjs || return 1
 }
 
-ruff_check_gate() {
-    cd "$ROOT" || return 1
-    ensure_venv || return 1
-    "${NICE[@]}" uv run --no-sync ruff check . || return 1
-}
-
-ruff_format_gate() {
-    cd "$ROOT" || return 1
-    "${NICE[@]}" uv run --no-sync ruff format --check . || return 1
-}
-
-mypy_gate() {
-    cd "$ROOT" || return 1
-    "${NICE[@]}" uv run --no-sync mypy || return 1
-}
-
 changed_files() {
     if [ "${PRE_LAND_CHANGED_FILES+x}" = "x" ]; then
         printf '%s\n' "$PRE_LAND_CHANGED_FILES"
@@ -276,19 +244,6 @@ for item in data.get("changes") or []:
         fi
     fi
     return 1
-}
-
-ensure_venv() {
-    if [ ! -d "$ROOT/.venv" ]; then
-        ( cd "$ROOT" && uv sync --locked ) || return 1
-    fi
-}
-
-python_targeted_pytest_gate() {
-    cd "$ROOT" || return 1
-    ensure_venv || return 1
-    # shellcheck disable=SC2086  # space-separated test paths
-    "${NICE[@]}" uv run --no-sync pytest $TARGETED_PYTEST_FILES --no-cov -q || return 1
 }
 
 web_typecheck_gate() {
@@ -375,7 +330,6 @@ run_targeted_gates() {
         exit 1
     fi
 
-    local run_python=0
     local run_engine_parity=0
     local run_route_map=0
     local run_rust=0
@@ -383,7 +337,6 @@ run_targeted_gates() {
     local run_rust_core_image=0
     local run_web=0
     local gates_ran=0
-    TARGETED_PYTEST_FILES=""
     TARGETED_WEB_TESTS=""
     TARGETED_SH_FILES=""
 
@@ -400,23 +353,6 @@ run_targeted_gates() {
             ;;
         scripts/check-engine-files.mjs)
             run_engine_parity=1
-            ;;
-        src/vogt/registry/*)
-            run_python=1
-            run_engine_parity=1
-            ;;
-        src/vogt/* | pyproject.toml | uv.lock | scripts/*.py)
-            run_python=1
-            ;;
-        tests/*)
-            run_python=1
-            case "$file" in
-            tests/test_*.py | tests/*/test_*.py)
-                if [ -f "$ROOT/$file" ]; then
-                    TARGETED_PYTEST_FILES="$TARGETED_PYTEST_FILES $file"
-                fi
-                ;;
-            esac
             ;;
         engine/Cargo.toml | engine/Cargo.lock | engine/deny.toml | engine/*/Cargo.toml)
             run_rust=1
@@ -479,16 +415,6 @@ run_targeted_gates() {
         run_gate route-map route_map_gate
         gates_ran=1
     fi
-    if [ "$run_python" -eq 1 ]; then
-        ensure_venv || exit 1
-        run_gate ruff-check ruff_check_gate
-        run_gate ruff-format ruff_format_gate
-        run_gate mypy mypy_gate
-        gates_ran=1
-        if [ -n "$TARGETED_PYTEST_FILES" ]; then
-            run_gate pytest-targeted python_targeted_pytest_gate
-        fi
-    fi
     if [ "$run_rust" -eq 1 ]; then
         run_gate rust rust_gate
         gates_ran=1
@@ -515,9 +441,6 @@ else
     run_gate rust-core-image rust_core_image_gate
     run_gate engine-parity engine_parity_gate
     run_gate route-map route_map_gate
-    run_gate ruff-check ruff_check_gate
-    run_gate ruff-format ruff_format_gate
-    run_gate mypy mypy_gate
 
     if [ "$MODE" = rust ]; then
         run_gate rust rust_gate

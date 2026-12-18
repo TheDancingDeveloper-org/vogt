@@ -5,21 +5,17 @@
 # One image, two processes, one published port: the Rust engine is the front
 # door and vogt-core runs beside it on loopback. Both halves are built here.
 #
-# **The build context is the repository root, not `engine/`.** Two things force
-# that and neither is negotiable:
+# **The build context is the repository root, not engine/.** One thing forces
+# that and it is not negotiable:
 #
 #   * `server/src/assets.rs` embeds `../../web/dist/`, which from
 #     `engine/server/` is `<repo>/web/dist` — the PWA moved to the repository
 #     root when the trees were merged, so a build rooted at `engine/` cannot
 #     see the bundle it is supposed to embed.
-#   * The Python core is `<repo>/pyproject.toml` + `<repo>/src`. An image that
-#     ships both halves has to be able to read both halves.
 #
-# So: `docker build -f engine/Dockerfile .` from the repository root. The
-# context is trimmed by `engine/Dockerfile.dockerignore`, which BuildKit reads
-# in preference to any `.dockerignore` at the context root — so this build
-# stays lean without changing what the root `Dockerfile` (the core-only image,
-# still published by .github/workflows) sees.
+# So: docker build -f engine/Dockerfile . from the repository root. The
+# context is trimmed by engine/Dockerfile.dockerignore, which BuildKit reads
+# in preference to any .dockerignore at the context root.
 #
 # Stages:
 #   1. web-build    — pnpm install + vite build of web/
@@ -69,7 +65,6 @@
 # these build args back to their Docker Hub names still works and is the
 # escape hatch for a builder that cannot reach GHCR.
 ARG NODE_IMAGE=ghcr.io/thedancingdeveloper-org/vogt-base/node:22-bookworm@sha256:e13726ca604184d7a91fcacab1fc09eefd642dc28e79ac34e85540dd93b78cfb
-ARG PYTHON_IMAGE=ghcr.io/thedancingdeveloper-org/vogt-base/python:3.13-slim@sha256:ffb752e139c0a19692a43af8d8523b274222dd68eebad5d583b45c2201c6e30a
 # The static demo's *runtime* base, deliberately not `NODE_IMAGE`. Building the
 # PWA needs a toolchain; serving the built bytes does not — `demo-server.mjs`
 # imports only `node:` builtins. `node:22-bookworm` derives from
@@ -101,7 +96,7 @@ ARG VOGT_PRODUCT_VERSION=local/dev
 # graft changeset id in VOGT_SOURCE_SHA.
 ARG VOGT_GIT_SHA=local/dev
 # The version the Rust core reports. Empty means "the product version"; CI passes
-# it explicitly, read from pyproject.toml.
+# it explicitly, read from engine/core/Cargo.toml.
 ARG VOGT_VERSION=
 # Off by default. A build that wants the pinned agent CLIs must ask for them:
 # the published stack/workbench bakes pass INSTALL_AI_CLIENTS=true, while a
@@ -186,27 +181,6 @@ ENV DEMO_BIND=0.0.0.0 \
 ENTRYPOINT ["node", "/app/demo-server.mjs"]
 
 
-# ─── Stage 1b: Python core (fallback when VOGT_CORE_IMPL=python) ─────────────
-# Same lockfile install as the root Dockerfile, so the console script in this
-# image is the published core, not a second resolution. Copied into the pod
-# below. Cost is the managed CPython plus the venv (on the order of the
-# core-only image); the alternative, a build-arg that drops this stage, would
-# make VOGT_CORE_IMPL=python a rebuild. See the note beside the vogt symlink.
-FROM ${PYTHON_IMAGE} AS python-core
-COPY --from=ghcr.io/astral-sh/uv:0.9.18@sha256:5713fa8217f92b80223bc83aac7db36ec80a84437dbc0d04bbc659cae030d8c9 /uv /usr/local/bin/uv
-ENV UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy \
-    UV_PYTHON=3.13 \
-    UV_PYTHON_DOWNLOADS=automatic \
-    UV_PYTHON_INSTALL_DIR=/opt/vogt/python \
-    UV_PYTHON_PREFERENCE=only-managed \
-    UV_PROJECT_ENVIRONMENT=/opt/vogt/.venv
-WORKDIR /src
-COPY pyproject.toml uv.lock README.md LICENSE NOTICE ./
-RUN uv sync --locked --no-install-project --no-dev
-COPY src/ ./src/
-RUN uv sync --locked --no-dev --no-editable
-
 # ─── Stage 2: rust binary with embedded web/ ────────────────────────────────
 FROM ${RUST_IMAGE} AS server-build
 ARG VOGT_SOURCE_REF
@@ -230,12 +204,11 @@ COPY engine/session-agent/build.rs ./session-agent/build.rs
 COPY engine/session-agent/src ./session-agent/src
 # vogt-core is a workspace member, so the workspace will not load without it,
 # and its migrations are compiled in from the checkout rather than read at
-# runtime. The stack image does not ship src/vogt.
+# runtime. The stack image ships no checkout.
 COPY engine/core/Cargo.toml ./core/Cargo.toml
 COPY engine/core/build.rs ./core/build.rs
 COPY engine/core/migrations ./core/migrations
 COPY engine/core/src ./core/src
-COPY src/vogt/storage/sqlite/migrations /app/src/vogt/storage/sqlite/migrations
 COPY --from=web-build /app/web/dist /app/web/dist
 # BuildKit cache mounts keep registry/git deps + the target dir warm across
 # rebuilds without the brittle "dummy main.rs to prime deps" dance. They are
@@ -622,63 +595,19 @@ RUN set -eu; \
 # The server binary (built in stage 2 with the web bundle embedded; cache
 # mounts in stage 2 mean we have to copy out of /usr/local/bin, not /app).
 COPY --from=server-build /usr/local/bin/vogt-engine /usr/local/bin/vogt-engine
-COPY --from=server-build /usr/local/bin/vogt-core /usr/local/bin/vogt-core
+COPY --from=server-build /usr/local/bin/vogt-core /usr/local/bin/vogt
 COPY --from=server-build /usr/local/bin/vogt-session-agent /usr/local/bin/vogt-session-agent
-COPY --from=python-core /opt/vogt /opt/vogt
-# The venv is appended, not prepended. Python installs its own `vogt-mcp`
-# console script into the venv, and putting the venv first made `command -v
-# vogt-mcp` resolve there instead of to the engine script copied into
-# /usr/local/bin below, which is the one a session runs. Appending changes
-# PATH order only, so it adds no layer content.
-#
-# Measured image size (`docker image inspect .Size`) of the local stack image
-# vogt-engine-e2e:local (id cb3998cfe1f9, built 2026-10-18 from this Dockerfile
-# before the PATH reorder and before the python-core stage): 7,555,153,795 B
-# (7.56 GB). That figure predates shipping both cores. Rebuilt at the line tip
-# on 2026-10-28 (`docker build -f engine/Dockerfile -t vogt-engine-size:tip .`,
-# id cc83e72569e0, both cores, venv appended): 7,677,095,176 B (7.68 GB),
-# +121,941,381 B over that baseline. The published comparison in
-# docs/rust-port/stack-image-numbers.md (2026-10-19, INSTALL_AI_CLIENTS=false)
-# is 7,536,275,581 B (7.54 GB) against the Python core image at 7,620,979,615 B
-# (7.62 GB).
-# /opt/vogt/bin is first so the core the entrypoint selected (the `vogt` and
-# `vogt-mcp-remote` symlinks it writes there) wins for the supervisor, for
-# `docker exec` shells, and for vogt-mcp-auth.sh, which calls `vogt-mcp-remote`
-# by name. The venv stays last so `vogt-mcp` remains the engine script in
-# /usr/local/bin rather than the Python console script.
-ENV PATH="/opt/vogt/bin:${PATH}:/opt/vogt/.venv/bin"
-RUN chmod +x /usr/local/bin/vogt-engine /usr/local/bin/vogt-core /usr/local/bin/vogt-session-agent
-
-# The other half is the Rust core, built in `server-build` and copied above, so
-# nothing is lifted from another image. Three names on PATH, all one binary:
-#
-#   vogt            — the operator's CLI (`docker exec vogt init`); it answers
-#                     `init` and `serve` only, the verbs the Rust core has.
-#   vogt-core       — the name the entrypoint runs the core under.
-#   vogt-mcp-remote — the stdio bridge. The binary chooses its mode from argv[0],
-#                     so the name alone is what mcp-bootstrap and connect ask for.
-#
-# Both cores stay in this image (WI-2660). `VOGT_CORE_IMPL` (rust|python,
-# default rust, read by entrypoint.sh) picks which one the supervisor runs,
-# so rollback to Python is an env flip plus a redeploy, not a rebuild. A
-# build-arg that omitted one core would shrink the layer by the unused binary
-# (and, for python, the uv venv) but would make rollback a rebuild — the wrong
-# trade for the overlap window.
-#
-# The operator names `vogt` and `vogt-mcp-remote` are NOT linked here. Linking
-# them at build time always pointed them at the rust binary, so a container
-# running with `VOGT_CORE_IMPL=python` still answered `vogt` and
-# `vogt-mcp-remote` with rust. entrypoint.sh retargets both from the env at
-# container start: python -> /opt/vogt/.venv/bin/*, rust -> vogt-core.
-# The links are written into /opt/vogt/bin (created below, owned by the image
-# user), which this image puts first on PATH. /usr/local/bin stays root-owned
-# and is not written at runtime. `vogt-mcp` is not linked: the engine's own
-# script of that name, copied below, is what a session runs.
-RUN set -eu; \
-    test -x /usr/local/bin/vogt-core; \
-    test -x /opt/vogt/.venv/bin/vogt; \
-    test -x /opt/vogt/.venv/bin/vogt-mcp-remote; \
-    vogt-core --version
+# The core is one Rust binary installed as `vogt`; it picks its mode from
+# argv[0]. `vogt-core` (the name the entrypoint and supervisor use) and
+# `vogt-mcp-remote` (the stdio bridge mcp-bootstrap and connect ask for) are
+# symlinks to it, so MCP client configs keep working. `vogt-mcp` is not linked:
+# the engine's own script of that name, copied below, is what a session runs.
+# The image carries no Python core.
+RUN chmod +x /usr/local/bin/vogt-engine /usr/local/bin/vogt /usr/local/bin/vogt-session-agent \
+    && ln -s vogt /usr/local/bin/vogt-core \
+    && ln -s vogt /usr/local/bin/vogt-mcp-remote \
+    && test -x /usr/local/bin/vogt-core \
+    && vogt --version
 
 # The core's data directory (declared.sqlite3, observed.sqlite3, backups).
 # Owned by the pod's user rather than root:0 group-writable as in the
@@ -693,12 +622,8 @@ RUN set -eu; \
 # base defaults them to the same 1000/1000.
 ARG SPROOTY_UID=1000
 ARG SPROOTY_GID=1000
-# /opt/vogt/bin is where entrypoint.sh writes the `vogt` and `vogt-mcp-remote`
-# symlinks at start (VOGT_CORE_IMPL). It has to exist and be writable by the
-# image user. /usr/local/bin is root-owned and is not written at runtime.
 RUN install -d -o ${SPROOTY_UID} -g ${SPROOTY_GID} -m 0750 /var/lib/vogt \
-    && install -d -o ${SPROOTY_UID} -g ${SPROOTY_GID} -m 0755 /opt/vogt/agent-clis \
-    && install -d -o ${SPROOTY_UID} -g ${SPROOTY_GID} -m 0755 /opt/vogt/bin
+    && install -d -o ${SPROOTY_UID} -g ${SPROOTY_GID} -m 0755 /opt/vogt/agent-clis
 
 # Runtime scripts. Agent-specific CLIs are optional; these helpers only broker
 # credentials on demand for neutral tools already present in the image.
@@ -741,10 +666,9 @@ RUN chmod +x \
     /usr/local/bin/vogt-cargo-cache \
     /usr/local/bin/vogt-policy-hook \
     /usr/local/bin/git-forgejo
-# `vogt-mcp` must be the engine script, not the Python console script the venv
-# also installs. The venv is last on PATH, and this asserts the winner. It runs
-# after chmod: a copied script is not executable until then, and `command -v`
-# skips a non-executable file, so the check before chmod resolved the venv copy.
+# `vogt-mcp` must be the engine script in /usr/local/bin. It runs after chmod:
+# a copied script is not executable until then, and `command -v` skips a
+# non-executable file.
 RUN test "$(command -v vogt-mcp)" = /usr/local/bin/vogt-mcp
 
 # The agent-auth helper runs `infisical` by name for every brokered secret,
