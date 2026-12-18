@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# WI-2660: VOGT_CORE_IMPL selects the supervised core. Default is python.
+# WI-2660 / WI-5748: VOGT_CORE_IMPL selects the supervised core. Default is rust.
 # This does not boot the image; it sources the selector the entrypoint uses
 # (extracted by running the function definitions) and asserts the contract:
-# unset and python name the Python console script, rust names vogt-core, and
+# unset and rust name vogt-core, python names the Python console script, and
 # any other value fails closed.
 set -euo pipefail
 
@@ -25,7 +25,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 export VOGT_PYTHON_BIN=/opt/vogt/fake-python-vogt
 unset VOGT_CORE_IMPL || true
 got="$(vogt_core_bin)" || fail "default impl should succeed"
-[[ "$got" == /opt/vogt/fake-python-vogt ]] || fail "default got $got"
+[[ "$got" == vogt-core ]] || fail "default got $got"
 
 export VOGT_CORE_IMPL=python
 got="$(vogt_core_bin)" || fail "python impl should succeed"
@@ -60,13 +60,17 @@ trap 'rm -rf "$bindir"' EXIT
 export VOGT_BIN_DIR="$bindir"
 export VOGT_PYTHON_BIN="$bindir/python-vogt"
 export VOGT_PYTHON_MCP_BIN="$bindir/python-mcp"
-touch "$VOGT_PYTHON_BIN" "$VOGT_PYTHON_MCP_BIN"
+export VOGT_RUST_CORE_BIN="$bindir/rust-core"
+touch "$VOGT_PYTHON_BIN" "$VOGT_PYTHON_MCP_BIN" "$VOGT_RUST_CORE_BIN"
 unset VOGT_CORE_IMPL || true
 link_vogt_names || fail "default link"
-[[ "$(readlink "$bindir/vogt")" == "$VOGT_PYTHON_BIN" ]] || fail "default link target"
-[[ "$(readlink "$bindir/vogt-mcp-remote")" == "$VOGT_PYTHON_MCP_BIN" ]] || fail "default mcp target"
+[[ "$(readlink "$bindir/vogt")" == "$bindir/rust-core" ]] || fail "default link target"
+[[ "$(readlink "$bindir/vogt-mcp-remote")" == "$bindir/rust-core" ]] || fail "default mcp target"
+export VOGT_CORE_IMPL=python
+link_vogt_names || fail "python link"
+[[ "$(readlink "$bindir/vogt")" == "$VOGT_PYTHON_BIN" ]] || fail "python link target"
+[[ "$(readlink "$bindir/vogt-mcp-remote")" == "$VOGT_PYTHON_MCP_BIN" ]] || fail "python mcp target"
 export VOGT_CORE_IMPL=rust
-export VOGT_RUST_CORE_BIN="$bindir/rust-core"
 link_vogt_names || fail "rust link"
 [[ "$(readlink "$bindir/vogt")" == "$bindir/rust-core" ]] || fail "rust link target"
 [[ "$(readlink "$bindir/vogt-mcp-remote")" == "$bindir/rust-core" ]] || fail "rust mcp target"

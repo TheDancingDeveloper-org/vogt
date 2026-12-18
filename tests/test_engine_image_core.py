@@ -2,7 +2,7 @@
 
 Static checks on `engine/Dockerfile` and `engine/deploy/entrypoint.sh`. The
 merged image builds `vogt-core` in `server-build` and also installs the Python
-core under `/opt/vogt/.venv`. `VOGT_CORE_IMPL` (default `python`) chooses which
+core under `/opt/vogt/.venv`. `VOGT_CORE_IMPL` (default `rust`) chooses which
 one the entrypoint supervises, and the same choice retargets the operator
 names `vogt` and `vogt-mcp-remote`. The listen address and health URL are
 unchanged, which is why the compose files do not change.
@@ -99,7 +99,7 @@ def test_the_entrypoint_selects_the_core_and_retargets_the_names() -> None:
     assert not any(re.search(r"(?<![\w-])vogt (init|serve)\b", line) for line in lines)
     assert '"$bin" init' in code
     assert '"$bin" serve --host "$host" --port "$port"' in code
-    assert 'local impl="${VOGT_CORE_IMPL:-python}"' in code
+    assert 'local impl="${VOGT_CORE_IMPL:-rust}"' in code
     assert 'cli="${VOGT_PYTHON_BIN:-/opt/vogt/.venv/bin/vogt}"' in code
     assert 'mcp="${VOGT_PYTHON_MCP_BIN:-/opt/vogt/.venv/bin/vogt-mcp-remote}"' in code
     assert 'local dest="${VOGT_BIN_DIR:-/opt/vogt/bin}"' in code

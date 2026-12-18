@@ -18,9 +18,9 @@
 #                                the core there. Unset → no core, and the
 #                                engine runs alone, as it shipped.
 #   VOGT_CORE_IMPL               which core that loopback process is:
-#                                `python` (default) or `rust`. Merging the
-#                                rust binary into this image is not the
-#                                cutover; flipping this and redeploying is.
+#                                `rust` (default) or `python`. Both cores stay
+#                                in the image during the overlap window so
+#                                rollback is an env flip, not a rebuild.
 #                                Anything else refuses to boot.
 #   VOGT_DATA_DIR                the core's SQLite + backups (default from the
 #                                image: /var/lib/vogt)
@@ -306,8 +306,8 @@ vogt_core_listen() {
 # Point the operator names at the core VOGT_CORE_IMPL selected. The image
 # ships both binaries and links neither name at build time: a build-time link
 # to vogt-core would make `vogt` rust even when the supervisor is running
-# python. python (the default) uses the venv console scripts; rust uses
-# vogt-core for both names, because that binary picks its mode from argv[0].
+# python. rust (the default) uses vogt-core for both names, because that binary
+# picks its mode from argv[0]; python uses the venv console scripts.
 #
 # The links live in /opt/vogt/bin, created at build time and owned by the
 # image user. /usr/local/bin is root-owned 755, and this function runs as
@@ -317,7 +317,7 @@ vogt_core_listen() {
 # `vogt-mcp-remote` by name) all see the selected core. Nothing is written
 # under /usr/local/bin at runtime.
 link_vogt_names() {
-    local impl="${VOGT_CORE_IMPL:-python}"
+    local impl="${VOGT_CORE_IMPL:-rust}"
     local cli mcp
     case "$impl" in
         python)
@@ -344,12 +344,12 @@ link_vogt_names() {
     ln -sfn "$mcp" "$dest/vogt-mcp-remote"
 }
 
-# Which binary the supervisor runs. Default python so an image that already
-# contains vogt-core does not become the cutover the moment it is deployed.
+# Which binary the supervisor runs. Default rust (WI-5748); `VOGT_CORE_IMPL=python`
+# selects the Python console script during the overlap window.
 # `vogt` is the operator CLI name; on the python path it must be the Python
 # console script, never the rust binary.
 vogt_core_bin() {
-    local impl="${VOGT_CORE_IMPL:-python}"
+    local impl="${VOGT_CORE_IMPL:-rust}"
     case "$impl" in
         python)
             if [[ -n "${VOGT_PYTHON_BIN:-}" ]]; then
@@ -380,7 +380,7 @@ supervise_vogt_core() {
         echo "vogt-core: not starting (see above)" >&2
         return 78
     fi
-    echo "vogt-core: implementation ${VOGT_CORE_IMPL:-python} (${bin})"
+    echo "vogt-core: implementation ${VOGT_CORE_IMPL:-rust} (${bin})"
 
     # `init` before every `serve`, because nothing else migrates. `serve` does
     # not, and there is no `vogt migrate` verb, so an image carrying a new
