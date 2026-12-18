@@ -2901,13 +2901,21 @@ root=${WORKSPACE_ROOT:?WORKSPACE_ROOT is required}
 url=${WORKSPACE_SNAPSHOT_URL:?WORKSPACE_SNAPSHOT_URL is required}
 token_file=${WORKSPACE_TOKEN_FILE:?WORKSPACE_TOKEN_FILE is required}
 mkdir -p "$root/session" "$root/notes"
+# Every "continuing without" path leaves its reason here; the session
+# entrypoint prints it as a warning, since the tree is otherwise silently empty.
+unavailable() {
+  printf '%s\n' "$1" >"$root/.workspace-unavailable" 2>/dev/null || true
+  chmod 644 "$root/.workspace-unavailable" 2>/dev/null || true
+}
 if [ ! -r "$token_file" ]; then
   echo 'workspace-init: bootstrap credential is not readable; continuing without the workspace tree' >&2
+  unavailable "bootstrap credential is not readable"
   exit 0
 fi
 token=$(cat "$token_file")
 if [ -z "$token" ]; then
   echo 'workspace-init: bootstrap credential is empty; continuing without the workspace tree' >&2
+  unavailable "bootstrap credential is empty"
   exit 0
 fi
 archive=/tmp/workspace-snapshot.tar.gz
@@ -2930,11 +2938,13 @@ rm -f "$auth"
 if [ "$rc" -ne 0 ]; then
   rm -f "$archive"
   echo "workspace-init: could not fetch the workspace snapshot (curl exit $rc); continuing without it" >&2
+  unavailable "could not fetch the workspace snapshot (curl exit $rc)"
   exit 0
 fi
 if ! tar -xzf "$archive" -C "$root" --no-same-owner --no-same-permissions; then
   rm -f "$archive"
   echo 'workspace-init: could not unpack the workspace snapshot; continuing without it' >&2
+  unavailable "could not unpack the workspace snapshot"
   exit 0
 fi
 rm -f "$archive"

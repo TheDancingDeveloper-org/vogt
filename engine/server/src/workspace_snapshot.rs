@@ -687,6 +687,13 @@ pub const WORKSPACE_CONFIG_REPO: &str = "agent-workspace-config";
 /// clone at session start. Only the exact value `1` opts in, matching the pod
 /// feature flags beside it.
 const WORKSPACE_REFRESH_ENV: &str = "ENGINE_POD_WORKSPACE_REFRESH";
+/// Where the refresh clones `agent-workspace-config` from when the engine's
+/// own init container left no clone (it could not reach a credential at
+/// start). Unset, a missing clone stays missing until the engine restarts.
+const WORKSPACE_REPO_URL_ENV: &str = "ENGINE_POD_WORKSPACE_REPO_URL";
+/// The `core.sshCommand` for that clone (the deploy-key copy the init
+/// container leaves), kept in the clone's own config for later fetches.
+const WORKSPACE_REPO_SSH_COMMAND_ENV: &str = "ENGINE_POD_WORKSPACE_REPO_SSH_COMMAND";
 /// Refresh at most this often, however many pods start in between.
 const WORKSPACE_REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
 /// The whole fetch + checkout + install must finish inside this window.
@@ -719,12 +726,54 @@ pub fn workspace_config_commit(source: &Path) -> Option<String> {
 }
 
 /// The one-line workspace-config status a worker brief carries, separated
-/// from the section above it.
+/// from the section above it. A source holding none of the allowlisted paths
+/// serves no snapshot, so the session gets no rules or skills: the line says
+/// so instead of naming a commit that never reached the pod.
 pub fn workspace_config_brief_line(source: &Path) -> String {
+    if !holds_any_allowlisted(source) {
+        return "\n\nWorkspace config: unavailable. The engine's workspace tree is empty, \
+                so this session has no workspace AGENTS.md, CLAUDE.md, rules or skills; \
+                report it rather than working around it."
+            .to_string();
+    }
     match workspace_config_commit(source) {
         Some(sha) => format!("\n\nWorkspace config: agent-workspace-config @ {sha}"),
         None => "\n\nWorkspace config: agent-workspace-config @ unknown".to_string(),
     }
+}
+
+/// Whether any allowlisted path exists under `source` (not symlinks).
+fn holds_any_allowlisted(source: &Path) -> bool {
+    SNAPSHOT_ALLOWLIST.iter().any(|rel| {
+        fs::symlink_metadata(source.join(rel)).is_ok_and(|meta| !meta.file_type().is_symlink())
+    })
+}
+
+/// Where to clone a missing `agent-workspace-config` from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CloneFrom {
+    url: String,
+    ssh_command: Option<String>,
+}
+
+fn workspace_clone_from() -> Option<CloneFrom> {
+    clone_from_values(
+        std::env::var(WORKSPACE_REPO_URL_ENV).ok().as_deref(),
+        std::env::var(WORKSPACE_REPO_SSH_COMMAND_ENV)
+            .ok()
+            .as_deref(),
+    )
+}
+
+fn clone_from_values(url: Option<&str>, ssh_command: Option<&str>) -> Option<CloneFrom> {
+    let url = url.map(str::trim).filter(|u| !u.is_empty())?;
+    Some(CloneFrom {
+        url: url.to_string(),
+        ssh_command: ssh_command
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .map(str::to_string),
+    })
 }
 
 /// Whether the deployment opted into the session-start refresh.
@@ -757,7 +806,8 @@ async fn refresh_workspace_config(source: &Path, enabled: bool) {
         }
         *last = Some(Instant::now());
     }
-    if let Err(error) = run_workspace_config_refresh(source).await {
+    if let Err(error) = run_workspace_config_refresh(source, workspace_clone_from().as_ref()).await
+    {
         tracing::warn!(
             source = %source.display(),
             error = %error,
@@ -767,16 +817,59 @@ async fn refresh_workspace_config(source: &Path, enabled: bool) {
 }
 
 /// Move the clone to `origin/main` and reinstall the installed tree. Fails
-/// fast on the first failing command.
-async fn run_workspace_config_refresh(source: &Path) -> Result<(), String> {
+/// fast on the first failing command. With no clone at all (the engine's init
+/// container could not make one), clone `main` from `clone` first, so the
+/// tree heals within one refresh interval rather than at the next restart.
+async fn run_workspace_config_refresh(
+    source: &Path,
+    clone: Option<&CloneFrom>,
+) -> Result<(), String> {
     let repo = source.join(WORKSPACE_CONFIG_REPO);
     tokio::time::timeout(WORKSPACE_REFRESH_TIMEOUT, async {
-        run_git(&repo, &["fetch", "--depth", "1", "origin", "main"]).await?;
-        run_git(&repo, &["checkout", "--detach", "FETCH_HEAD"]).await?;
+        if repo.join(".git").exists() {
+            run_git(&repo, &["fetch", "--depth", "1", "origin", "main"]).await?;
+            run_git(&repo, &["checkout", "--detach", "FETCH_HEAD"]).await?;
+        } else {
+            let Some(clone) = clone else {
+                return Err(format!(
+                    "{} is not a clone and {WORKSPACE_REPO_URL_ENV} is not set",
+                    repo.display()
+                ));
+            };
+            clone_workspace_config(&repo, clone).await?;
+            tracing::info!(repo = %repo.display(), "workspace-config: cloned the missing tree");
+        }
         run_install(source, &repo).await
     })
     .await
     .map_err(|_| format!("timed out after {}s", WORKSPACE_REFRESH_TIMEOUT.as_secs()))?
+}
+
+/// `git clone --depth 1 --branch main` into `repo`, recording the ssh
+/// command in the clone's own config so later fetches use it too. Git refuses
+/// a non-empty `repo`, which is left as it is.
+async fn clone_workspace_config(repo: &Path, clone: &CloneFrom) -> Result<(), String> {
+    let mut command = tokio::process::Command::new("git");
+    command.args(["clone", "--quiet", "--depth", "1", "--branch", "main"]);
+    if let Some(ssh) = &clone.ssh_command {
+        command.arg("-c").arg(format!("core.sshCommand={ssh}"));
+        // The clone itself needs it too; `-c` only reaches the new config.
+        command.env("GIT_SSH_COMMAND", ssh);
+    }
+    let output = command
+        .arg(&clone.url)
+        .arg(repo)
+        .output()
+        .await
+        .map_err(|e| format!("spawn git clone: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "git clone {} failed: {}",
+            clone.url,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(())
 }
 
 async fn run_git(repo: &Path, args: &[&str]) -> Result<(), String> {
@@ -1147,8 +1240,21 @@ mod tests {
     }
 
     #[test]
+    fn the_brief_line_says_unavailable_when_nothing_would_be_served() {
+        let dir = TempDir::new().unwrap();
+        // A clone alone serves nothing: only installed paths are allowlisted.
+        init_workspace_config(dir.path());
+        let line = workspace_config_brief_line(dir.path());
+        assert!(
+            line.starts_with("\n\nWorkspace config: unavailable."),
+            "{line}"
+        );
+    }
+
+    #[test]
     fn the_brief_line_carries_the_commit_or_unknown() {
         let dir = TempDir::new().unwrap();
+        write(dir.path(), "AGENTS.md", "agents");
         assert_eq!(
             workspace_config_brief_line(dir.path()),
             "\n\nWorkspace config: agent-workspace-config @ unknown"
@@ -1201,5 +1307,83 @@ mod tests {
             names.iter().any(|n| n == ".claude/rules/r.md"),
             "the existing tree is still served: {names:?}"
         );
+    }
+
+    #[test]
+    fn clone_settings_need_a_url() {
+        assert_eq!(clone_from_values(None, Some("ssh -i k")), None);
+        assert_eq!(clone_from_values(Some("  "), None), None);
+        assert_eq!(
+            clone_from_values(Some("ssh://h/r.git"), Some(" ")),
+            Some(CloneFrom {
+                url: "ssh://h/r.git".into(),
+                ssh_command: None
+            })
+        );
+    }
+
+    /// An `agent-workspace-config` origin on `main` whose install script
+    /// writes `AGENTS.md` into `$WORKSPACE_ROOT`, as the real one does.
+    fn init_origin(dir: &Path) -> PathBuf {
+        let origin = dir.join("origin");
+        fs::create_dir_all(&origin).unwrap();
+        git_in(&origin, &["init", "-q", "-b", "main"]);
+        git_in(&origin, &["config", "user.email", "t@example.com"]);
+        git_in(&origin, &["config", "user.name", "t"]);
+        write(
+            &origin,
+            "bootstrap/install.sh",
+            "#!/bin/sh\nset -eu\nprintf 'installed\\n' > \"$WORKSPACE_ROOT/AGENTS.md\"\n",
+        );
+        fs::set_permissions(
+            origin.join("bootstrap/install.sh"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        git_in(&origin, &["add", "bootstrap/install.sh"]);
+        git_in(&origin, &["commit", "-qm", "awc"]);
+        origin
+    }
+
+    #[tokio::test]
+    async fn refresh_clones_a_missing_tree_and_installs_it() {
+        let dir = TempDir::new().unwrap();
+        let origin = init_origin(dir.path());
+        let source = dir.path().join("Working");
+        fs::create_dir_all(&source).unwrap();
+        // The engine's init container left nothing: no snapshot to serve.
+        assert!(build_tarball(&source, 1024 * 1024).is_err());
+        let clone = CloneFrom {
+            url: format!("file://{}", origin.display()),
+            ssh_command: Some("ssh -o BatchMode=yes".into()),
+        };
+        run_workspace_config_refresh(&source, Some(&clone))
+            .await
+            .unwrap();
+        let repo = source.join(WORKSPACE_CONFIG_REPO);
+        assert_eq!(rev_parse_head(&repo), rev_parse_head(&origin));
+        let recorded = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["config", "core.sshCommand"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(recorded.stdout).unwrap().trim(),
+            "ssh -o BatchMode=yes",
+            "later fetches reuse the deploy key"
+        );
+        let names = names(&build_tarball(&source, 1024 * 1024).unwrap());
+        assert!(names.iter().any(|n| n == "AGENTS.md"), "{names:?}");
+        assert!(workspace_config_brief_line(&source).contains("agent-workspace-config @ "));
+    }
+
+    #[tokio::test]
+    async fn refresh_without_a_clone_or_a_url_reports_why() {
+        let dir = TempDir::new().unwrap();
+        let error = run_workspace_config_refresh(dir.path(), None)
+            .await
+            .unwrap_err();
+        assert!(error.contains(WORKSPACE_REPO_URL_ENV), "{error}");
     }
 }

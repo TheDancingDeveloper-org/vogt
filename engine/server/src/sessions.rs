@@ -6375,7 +6375,7 @@ fn session_list_order(a: &SessionSummary, b: &SessionSummary) -> std::cmp::Order
 
 /// Append the MCP and workspace-config sections to a worker brief (WI-2746,
 /// WI-4806). The workspace line names the `agent-workspace-config` commit the
-/// pod fetched, or `unknown`.
+/// pod fetched, `unknown`, or that the tree is unavailable.
 fn worker_brief_sections(
     text: &str,
     servers: &[String],
@@ -9779,6 +9779,8 @@ mod host_placement_tests {
         let source = tmp.path();
         let repo = source.join("agent-workspace-config");
         std::fs::create_dir_all(&repo).unwrap();
+        // An installed tree, so the snapshot (and the line) is available.
+        std::fs::write(source.join("AGENTS.md"), "agents").unwrap();
         let git = |args: &[&str]| {
             let status = std::process::Command::new("git")
                 .arg("-C")

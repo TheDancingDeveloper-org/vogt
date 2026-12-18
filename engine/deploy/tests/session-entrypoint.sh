@@ -710,6 +710,29 @@ out=$(run_case "$tmp/cskills" VOGT_CLI=claude VOGT_WORKSPACE_ROOT="$tmp/cskills/
 mkdir -p "$tmp/cskillsx/ws/.claude/skills/graft"
 run_case "$tmp/cskillsx" VOGT_CLI=codex VOGT_WORKSPACE_ROOT="$tmp/cskillsx/ws" >/dev/null 2>&1 || fail "codex skills path"
 [ ! -e "$tmp/cskillsx/claude/skills" ] || fail "claude skills copied for codex"
+# A workspace pod whose tree never arrived warns, with the init container's
+# reason; one whose tree arrived does not.
+mkdir -p "$tmp/wsun/ws"
+echo 'could not fetch the workspace snapshot (curl exit 22)' >"$tmp/wsun/ws/.workspace-unavailable"
+out=$(run_case "$tmp/wsun" VOGT_WORKSPACE_ROOT="$tmp/wsun/ws" 2>&1) || fail "workspace unavailable path: $out"
+grep -q '\*\*\* workspace config unavailable: could not fetch the workspace snapshot (curl exit 22)' <<<"$out" || fail "no workspace-unavailable warning: $out"
+grep -q 'agent:' <<<"$out" || fail "the agent did not start without the workspace tree: $out"
+mkdir -p "$tmp/wsok/ws"; echo agents >"$tmp/wsok/ws/AGENTS.md"
+out=$(run_case "$tmp/wsok" VOGT_WORKSPACE_ROOT="$tmp/wsok/ws" 2>&1) || fail "workspace ok path: $out"
+! grep -q 'workspace config unavailable' <<<"$out" || fail "warned with the tree present: $out"
+# A shell pod gets the workspace skills for a hand-typed claude and codex, and
+# opencode's global config points at the workspace guidance, keeping its own.
+mkdir -p "$tmp/wsshell/ws/.claude/skills/graft" "$tmp/wsshell/ws/.codex/skills/graft" "$tmp/wsshell/home/.config/opencode"
+echo agents >"$tmp/wsshell/ws/AGENTS.md"
+echo workspace >"$tmp/wsshell/ws/.claude/skills/graft/SKILL.md"
+echo workspace >"$tmp/wsshell/ws/.codex/skills/graft/SKILL.md"
+echo '{"instructions":["mine.md"]}' >"$tmp/wsshell/home/.config/opencode/opencode.json"
+out=$(run_case "$tmp/wsshell" VOGT_CLI=codex VOGT_SESSION_COMMAND='["sleep","1"]' VOGT_WORKSPACE_ROOT="$tmp/wsshell/ws" 2>&1) || fail "shell pod workspace path: $out"
+[[ $(<"$tmp/wsshell/claude/skills/graft/SKILL.md") == workspace ]] || fail "workspace claude skill not copied in a shell pod"
+[[ $(<"$tmp/wsshell/home/.codex/skills/graft/SKILL.md") == workspace ]] || fail "workspace codex skill not copied in a shell pod"
+jq -e --arg ws "$tmp/wsshell/ws" '.instructions == ["mine.md", ($ws + "/AGENTS.md"), ($ws + "/.claude/rules/*.md")]
+  and .skills.paths == [$ws + "/.claude/skills"]' "$tmp/wsshell/home/.config/opencode/opencode.json" >/dev/null ||
+  fail "opencode not pointed at the workspace guidance: $(cat "$tmp/wsshell/home/.config/opencode/opencode.json")"
 for output in "$tmp/missing.out" "$tmp/401.out" "$tmp/clone.out" "$tmp/skip.out" "$tmp/unavail.out"; do
   ! grep -Eq "$BOOT|$SESSION|graft-secret-value|default-graft-token-value" "$output" || fail "secret appeared in output"
 done
