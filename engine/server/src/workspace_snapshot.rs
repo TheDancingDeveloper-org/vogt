@@ -856,20 +856,34 @@ async fn clone_workspace_config(repo: &Path, clone: &CloneFrom) -> Result<(), St
         // The clone itself needs it too; `-c` only reaches the new config.
         command.env("GIT_SSH_COMMAND", ssh);
     }
+    // A timed-out refresh drops this future; kill the clone with it rather
+    // than leave it writing a half-made directory for the next refresh.
     let output = command
         .arg(&clone.url)
         .arg(repo)
+        .kill_on_drop(true)
         .output()
         .await
         .map_err(|e| format!("spawn git clone: {e}"))?;
     if !output.status.success() {
-        return Err(format!(
-            "git clone {} failed: {}",
-            clone.url,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        let url = redact_url(&clone.url);
+        let stderr = String::from_utf8_lossy(&output.stderr).replace(&clone.url, &url);
+        return Err(format!("git clone {url} failed: {}", stderr.trim()));
     }
     Ok(())
+}
+
+/// `scheme://user:secret@host/...` without the userinfo, so a credential in
+/// the configured URL never reaches a log line.
+fn redact_url(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_string();
+    };
+    let authority_end = rest.find('/').unwrap_or(rest.len());
+    match rest[..authority_end].rfind('@') {
+        Some(at) => format!("{scheme}://***@{}", &rest[at + 1..]),
+        None => url.to_string(),
+    }
 }
 
 async fn run_git(repo: &Path, args: &[&str]) -> Result<(), String> {
@@ -877,6 +891,7 @@ async fn run_git(repo: &Path, args: &[&str]) -> Result<(), String> {
         .arg("-C")
         .arg(repo)
         .args(args)
+        .kill_on_drop(true)
         .output()
         .await
         .map_err(|e| format!("spawn git {args:?}: {e}"))?;
@@ -894,6 +909,7 @@ async fn run_install(source: &Path, repo: &Path) -> Result<(), String> {
         .args(["--manifest=/dev/null", "--force-shared"])
         .current_dir(repo)
         .env("WORKSPACE_ROOT", source)
+        .kill_on_drop(true)
         .output()
         .await
         .map_err(|e| format!("spawn bootstrap/install.sh: {e}"))?;
@@ -1307,6 +1323,33 @@ mod tests {
             names.iter().any(|n| n == ".claude/rules/r.md"),
             "the existing tree is still served: {names:?}"
         );
+    }
+
+    #[test]
+    fn a_clone_url_is_logged_without_its_userinfo() {
+        assert_eq!(
+            redact_url("https://bot:s3cret@example.com/o/r.git"),
+            "https://***@example.com/o/r.git"
+        );
+        assert_eq!(
+            redact_url("ssh://git@ssh.github.com:443/o/r.git"),
+            "ssh://***@ssh.github.com:443/o/r.git"
+        );
+        assert_eq!(redact_url("file:///srv/r"), "file:///srv/r");
+        assert_eq!(redact_url("https://h/p@q"), "https://h/p@q");
+    }
+
+    #[tokio::test]
+    async fn a_failed_clone_does_not_log_the_url_credential() {
+        let dir = TempDir::new().unwrap();
+        let clone = CloneFrom {
+            url: "https://bot:s3cret@127.0.0.1:9/nowhere.git".into(),
+            ssh_command: None,
+        };
+        let error = run_workspace_config_refresh(dir.path(), Some(&clone))
+            .await
+            .unwrap_err();
+        assert!(!error.contains("s3cret"), "{error}");
     }
 
     #[test]
