@@ -49,6 +49,9 @@ const SESSION_START: &str = "session.start";
 /// The audit operation (and event) an oversight `override` writes beside the
 /// start it allowed (WI-1329); the Inbox lists them.
 pub const DISPATCH_OVERRIDE: &str = "dispatch.override";
+/// The audit operation (and event) written when an oversight session starts
+/// an oversight successor (WI-5755).
+pub const OVERSIGHT_SUCCESSOR: &str = "session.oversight_successor";
 const SESSION_STOP: &str = "session.stop";
 const SESSION_INPUT: &str = "session.input";
 const SESSION_ANSWER: &str = "session.answer";
