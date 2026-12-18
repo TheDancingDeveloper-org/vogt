@@ -200,12 +200,17 @@ rust_core_image_gate() {
 
 engine_parity_gate() {
     cd "$ROOT" || return 1
-    uv sync --locked || return 1
-    "${NICE[@]}" uv run --no-sync pytest tests/test_engine_parity.py --no-cov -q || return 1
+    "${NICE[@]}" node scripts/check-engine-files.mjs || return 1
+}
+
+route_map_gate() {
+    cd "$ROOT" || return 1
+    "${NICE[@]}" node web/scripts/check-route-map.mjs || return 1
 }
 
 ruff_check_gate() {
     cd "$ROOT" || return 1
+    ensure_venv || return 1
     "${NICE[@]}" uv run --no-sync ruff check . || return 1
 }
 
@@ -372,6 +377,7 @@ run_targeted_gates() {
 
     local run_python=0
     local run_engine_parity=0
+    local run_route_map=0
     local run_rust=0
     local run_cargo_deny=0
     local run_rust_core_image=0
@@ -385,6 +391,16 @@ run_targeted_gates() {
     while IFS= read -r file; do
         [ -n "$file" ] || continue
         case "$file" in
+        tests/fixtures/engine_parity.json)
+            run_engine_parity=1
+            ;;
+        tests/fixtures/registry.json)
+            run_engine_parity=1
+            run_route_map=1
+            ;;
+        scripts/check-engine-files.mjs)
+            run_engine_parity=1
+            ;;
         src/vogt/registry/*)
             run_python=1
             run_engine_parity=1
@@ -395,9 +411,6 @@ run_targeted_gates() {
         tests/*)
             run_python=1
             case "$file" in
-            tests/test_engine_parity.py)
-                run_engine_parity=1
-                ;;
             tests/test_*.py | tests/*/test_*.py)
                 if [ -f "$ROOT/$file" ]; then
                     TARGETED_PYTEST_FILES="$TARGETED_PYTEST_FILES $file"
@@ -424,6 +437,7 @@ run_targeted_gates() {
             ;;
         web/*)
             run_web=1
+            run_route_map=1
             case "$file" in
             web/*.test.ts | web/*.test.tsx | web/*/*.test.ts | web/*/*.test.tsx | web/*/*/*.test.ts | web/*/*/*.test.tsx | web/*/*/*/*.test.ts | web/*/*/*/*.test.tsx)
                 if [ -f "$ROOT/$file" ]; then
@@ -461,10 +475,12 @@ run_targeted_gates() {
         run_gate engine-parity engine_parity_gate
         gates_ran=1
     fi
+    if [ "$run_route_map" -eq 1 ]; then
+        run_gate route-map route_map_gate
+        gates_ran=1
+    fi
     if [ "$run_python" -eq 1 ]; then
-        if [ "$run_engine_parity" -eq 0 ]; then
-            ensure_venv || exit 1
-        fi
+        ensure_venv || exit 1
         run_gate ruff-check ruff_check_gate
         run_gate ruff-format ruff_format_gate
         run_gate mypy mypy_gate
@@ -498,6 +514,7 @@ else
     run_gate cargo-deny cargo_deny_gate
     run_gate rust-core-image rust_core_image_gate
     run_gate engine-parity engine_parity_gate
+    run_gate route-map route_map_gate
     run_gate ruff-check ruff_check_gate
     run_gate ruff-format ruff_format_gate
     run_gate mypy mypy_gate

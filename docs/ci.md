@@ -196,11 +196,14 @@ and stops at the first failure with one line and a log path:
 2. `python3 scripts/check_rust_core_dockerfile.py` (the Rust core image
    copies every local path dependency of `vogt-core` and its ignore file
    does not exclude them).
-3. `pytest tests/test_engine_parity.py` (every engine route has an MCP
-   counterpart or a reason).
-4. `ruff check .`.
-5. `ruff format --check .`.
-6. `mypy`.
+3. `node scripts/check-engine-files.mjs` (every engine route has an MCP
+   counterpart in `tests/fixtures/registry.json` or a reason in
+   `tests/fixtures/engine_parity.json`, plus OpenAPI and image checks).
+4. `node web/scripts/check-route-map.mjs` (every PWA route matches
+   `tests/fixtures/registry.json` and engine paths are served and documented).
+5. `ruff check .`.
+6. `ruff format --check .`.
+7. `mypy`.
 
 `--rust` adds `cargo fmt --all -- --check`, then clippy and nextest scoped
 to the crates the diff touches; `engine/Cargo.toml`, a new crate or an

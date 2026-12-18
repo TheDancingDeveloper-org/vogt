@@ -1,5 +1,6 @@
 // Engine-spec, image and workflow checks with no Python (WI-4610).
-// Also ports tests/test_engine_parity.py (WI-4663) against a golden.
+// Also checks engine/MCP route parity (WI-4663) against
+// tests/fixtures/engine_parity.json and Rust-owned tests/fixtures/registry.json.
 // Ports the assertions of tests/test_check_engine_spec.py (the real-tree
 // half), tests/test_dev_images_workflow.py and tests/test_engine_image_core.py.
 // Run from anywhere: node scripts/check-engine-files.mjs
@@ -125,14 +126,20 @@ if (!existsSync(join(root, "engine/server/src/app.rs"))) {
     });
 }
 
-// --- engine routes vs MCP (tests/test_engine_parity.py, WI-4663) ---
-// Reads the golden dumped from ENGINE_COUNTERPARTS, ENGINE_ONLY and the MCP
-// registry (regenerate: uv run python tests/test_engine_parity.py --regenerate).
+// --- engine routes vs MCP (WI-4663) ---
+// Reads ENGINE_COUNTERPARTS / ENGINE_ONLY from tests/fixtures/engine_parity.json
+// and validates MCP counterparts against Rust-owned tests/fixtures/registry.json.
 {
   const golden = JSON.parse(read("tests/fixtures/engine_parity.json"));
+  const registry = JSON.parse(read("tests/fixtures/registry.json"));
   const counterparts = golden.engine_counterparts;
   const only = golden.engine_only;
-  const mcp = new Set(golden.mcp_operations);
+  const mcp = new Set(
+    (registry.operations ?? [])
+      .filter((op) => Array.isArray(op.transports) && op.transports.includes("mcp"))
+      .map((op) => op.name),
+  );
+  check(mcp.size > 0, "no MCP operations found in tests/fixtures/registry.json");
   const engineSrc = "engine/server/src";
   const consts = {};
   for (const dir of [engineSrc, "engine/session-agent/src"])
@@ -173,7 +180,7 @@ if (!existsSync(join(root, "engine/server/src/app.rs"))) {
   const cKeys = Object.keys(counterparts), oKeys = Object.keys(only);
   const listed = new Set([...cKeys, ...oKeys]);
   const unaccounted = [...routes].filter((r) => !listed.has(r)).sort();
-  check(!unaccounted.length, `engine routes ${JSON.stringify(unaccounted)} have no MCP counterpart and no reason: add the core operation that proxies each to ENGINE_COUNTERPARTS, or say why there is none in ENGINE_ONLY (src/vogt/registry/engine_routes.py), then regenerate tests/fixtures/engine_parity.json`);
+  check(!unaccounted.length, `engine routes ${JSON.stringify(unaccounted)} have no MCP counterpart and no reason: add the core operation that proxies each to engine_counterparts, or say why there is none in engine_only in tests/fixtures/engine_parity.json`);
   const stale = [...listed].filter((r) => !routes.has(r)).sort();
   check(!stale.length, `entries name routes the engine no longer serves: ${JSON.stringify(stale)}`);
   const both = cKeys.filter((r) => r in only).sort();
