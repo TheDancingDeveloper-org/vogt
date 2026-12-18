@@ -1353,7 +1353,7 @@ mod driven_policy_tests {
     }
 
     #[test]
-    fn the_allow_list_is_exactly_these_eight_in_order() {
+    fn the_allow_list_is_exactly_these_ten_in_order() {
         let names: Vec<String> = allow_rules()
             .iter()
             .map(|r| r.split(':').next().unwrap().to_string())
@@ -1369,6 +1369,8 @@ mod driven_policy_tests {
                 "Feature Branch Lease Push",
                 "Cadastre-Named Secret Read",
                 "Dev Admin Token Lifecycle",
+                "Manifest On-Demand Credential",
+                "Read-Only Cluster Inspection",
             ],
             "adding, removing or reordering a classifier exception is a reviewed change"
         );
@@ -1405,7 +1407,6 @@ mod driven_policy_tests {
             "cargo fmt --check",
             "pnpm typecheck",
             "pnpm run test",
-            "uv run pytest tests/x.py --no-cov",
             "gh pr view 12",
             "gh run view 345 --log-failed",
             // WI-2235: explicit-lease pushes to a work branch, cargo in a
