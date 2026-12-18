@@ -620,6 +620,48 @@ class VogtConfig(BaseSettings):
         ),
         json_schema_extra={"default_policy": "behaviour"},
     )
+    # Forge triage (WI-5662, WI-5664) runs in the Rust core; these mirror its
+    # schema so both renderers produce the same CONFIG.md and example config.
+    triage_model: str = Field(
+        default="deepseek-chat",
+        description=(
+            "The LiteLLM model name forge triage (WI-5662) runs its bounded "
+            "tool-use loop on. The key is `VOGT_TRIAGE_LITELLM_KEY` in the "
+            "environment, never in config."
+        ),
+        json_schema_extra={"default_policy": "behaviour"},
+    )
+    triage_litellm_url: str | None = Field(
+        default=None,
+        description=(
+            "Base URL of the LiteLLM router forge triage calls "
+            "(`/v1/chat/completions`). Unset, `usage_litellm_url` is used; "
+            "with neither, or with no `VOGT_TRIAGE_LITELLM_KEY`, triage runs "
+            "end as errors and go to the maintainer."
+        ),
+        json_schema_extra={"default_policy": "behaviour"},
+    )
+    triage_escalation_template: str | None = Field(
+        default=None,
+        description=(
+            "The session template forge triage starts Tier-2 workers on "
+            "(WI-5664): deep PR reviews and bug repros for projects with "
+            "`sandbox_repro`. It must name an isolated pod template whose "
+            "agent-auth manifest grants no estate secrets, since the worker "
+            "runs untrusted code. Unset, escalations are refused and the "
+            "thread goes to the maintainer."
+        ),
+        json_schema_extra={"default_policy": "behaviour"},
+    )
+    triage_poll_seconds: int = Field(
+        default=300,
+        ge=60,
+        description=(
+            "How often the forge triage poller reads opted-in projects' "
+            "repositories for new external threads and comments, in seconds."
+        ),
+        json_schema_extra={"default_policy": "behaviour"},
+    )
     session_messages_retention_days: int = Field(
         default=14,
         ge=1,

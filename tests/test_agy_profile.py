@@ -68,7 +68,9 @@ def test_prepare_seeds_onboarding_and_trust(env: dict[str, str]) -> None:
     settings = json.loads((state / "settings.json").read_text())
     assert settings["trustedWorkspaces"] == ["/work/a"]
     assert "telemetry" not in json.dumps(settings).lower()
-    assert stat.S_IMODE(profile(env, "work").stat().st_mode) == 0o700
+    # Owner-only. Only the permission bits: GNU chmod keeps a directory's
+    # setgid bit, which a setgid parent (CI runner work dirs) passes down.
+    assert stat.S_IMODE(profile(env, "work").stat().st_mode) & 0o777 == 0o700
     assert "login: none yet" in result.stdout
 
 
