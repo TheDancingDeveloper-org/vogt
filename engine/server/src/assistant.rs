@@ -3144,6 +3144,7 @@ mod tests {
             llm_providers_file: None,
             llm_model_allowlist: vec![],
             agent_grant_projects: vec![],
+            agent_grant_write_projects: None,
             session_templates: vec![],
             pod_backends_enabled: false,
             host_placement: Default::default(),

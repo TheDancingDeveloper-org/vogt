@@ -68,6 +68,7 @@ pub fn test_config() -> Config {
         llm_providers_file: None,
         llm_model_allowlist: vec![],
         agent_grant_projects: vec![],
+        agent_grant_write_projects: None,
         // The synthetic agent CLI is registered as a session preset in the
         // *test* config — never the production defaults — so agent-task
         // scenarios can be driven without a real `claude`/`codex` in a PTY

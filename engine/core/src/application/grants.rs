@@ -153,15 +153,21 @@ fn request<C: Clock + 'static, I: IdFactory + 'static>(
     // count and manifest-file error stay on the inbox, for a person (WI-4543).
     // An engine that cannot answer is no refusal, as on the inbox path; the
     // apply stays the gate.
-    if engine
-        .grant_refusal(&target_engine_id, &project)
+    let mode_str = match mode {
+        GrantMode::Read => "read",
+        GrantMode::Write => "write",
+    };
+    if let Some(refusal) = engine
+        .grant_refusal(&target_engine_id, &project, mode_str)
         .ok()
         .flatten()
-        .is_some()
     {
-        return Err(VogtError::GrantRefused(format!(
-            "project {project} is not open to grants"
-        )));
+        let msg = if mode == GrantMode::Write && refusal.contains("write grants") {
+            format!("project {project} is not open to write grants")
+        } else {
+            format!("project {project} is not open to grants")
+        };
+        return Err(VogtError::GrantRefused(msg));
     }
 
     let reason = asked.reason.to_string();
@@ -1005,6 +1011,7 @@ mod tests {
         sessions: std::collections::BTreeMap<String, (bool, String)>,
         /// Projects the engine refuses, as one not open to grants is.
         closed_projects: std::collections::BTreeSet<String>,
+        readonly_projects: std::collections::BTreeSet<String>,
         /// An engine built before the grant check (WI-4523): it 404s.
         no_grant_check: bool,
         /// An engine that errors on the grant check (down, or a bad reply).
@@ -1079,12 +1086,27 @@ mod tests {
                         if state.grant_check_fails {
                             return (500, Vec::new());
                         }
-                        let project = check.split("project_id=").nth(1).unwrap_or("");
-                        let refusal = state.closed_projects.contains(project).then(|| {
-                            format!(
+                        let query = check.strip_prefix("grant-check?").unwrap_or("");
+                        let mut project = "";
+                        let mut mode = "read";
+                        for pair in query.split('&') {
+                            if let Some(v) = pair.strip_prefix("project_id=") {
+                                project = v;
+                            } else if let Some(v) = pair.strip_prefix("mode=") {
+                                mode = v;
+                            }
+                        }
+                        let refusal = if state.closed_projects.contains(project) {
+                            Some(format!(
                                 "project {project} is not open to grants: refused by engine test"
-                            )
-                        });
+                            ))
+                        } else if mode == "write" && state.readonly_projects.contains(project) {
+                            Some(format!(
+                                "project {project} is not open to write grants: the engine machine identity is read-only there; refused by engine test"
+                            ))
+                        } else {
+                            None
+                        };
                         let body = json!({
                             "project_id": project,
                             "grantable": refusal.is_none(),
@@ -1562,6 +1584,33 @@ mod tests {
         // An engine without the check leaves the apply as the gate.
         shared.lock().unwrap().no_grant_check = true;
         ask(&overseer_of(&dir, &shared), "eng-worker", json!({}));
+    }
+
+    #[test]
+    fn a_write_request_for_a_readonly_project_is_refused_when_made() {
+        let (dir, shared, built) = estate("readonly-write-at-ask");
+        shared
+            .lock()
+            .unwrap()
+            .readonly_projects
+            .insert("apps".to_string());
+        let refused = try_ask(
+            &overseer_of(&dir, &shared),
+            "eng-worker",
+            json!({"project_id": "apps", "mode": "write"}),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(refused, VogtError::GrantRefused(ref message) if message == "project apps is not open to write grants"),
+            "{refused:?}"
+        );
+        // Nothing queued; a read grant on the same project is still allowed.
+        assert!(list(&built, None)["grants"].as_array().unwrap().is_empty());
+        ask(
+            &overseer_of(&dir, &shared),
+            "eng-worker",
+            json!({"project_id": "apps", "mode": "read"}),
+        );
     }
 
     #[test]

@@ -586,45 +586,130 @@ resolve_secret() {
 # hash is printed.
 write_secret() {
     local access_token="$1" project_id="$2" secret_name="$3"
-    local base secs dir status outcome rc=0 want got
-    command -v curl >/dev/null 2>&1 || return 1
-    command -v jq >/dev/null 2>&1 || return 1
-    command -v sha256sum >/dev/null 2>&1 || return 1
+    local base secs dir status outcome rc=0 curl_rc=0 want got err_reason=""
+    local val_text
+    if ! command -v curl >/dev/null 2>&1; then
+        printf 'vogt-agent-auth: Infisical write failed for secret %s: required command not found: curl\n' "$secret_name" >&2
+        return 1
+    fi
+    if ! command -v jq >/dev/null 2>&1; then
+        printf 'vogt-agent-auth: Infisical write failed for secret %s: required command not found: jq\n' "$secret_name" >&2
+        return 1
+    fi
+    if ! command -v sha256sum >/dev/null 2>&1; then
+        printf 'vogt-agent-auth: Infisical write failed for secret %s: required command not found: sha256sum\n' "$secret_name" >&2
+        return 1
+    fi
     secs="$(call_timeout)"
-    (( secs > 0 )) || return 1
+    if (( secs <= 0 )); then
+        printf 'vogt-agent-auth: Infisical write failed for secret %s (project %s): network timeout (launch budget exhausted)\n' \
+            "$secret_name" "$project_id" >&2
+        return 1
+    fi
     base="${INFISICAL_API_URL%/}"
     base="${base%/api}"
-    dir="$(umask 077; mktemp -d)" || return 1
+    dir="$(umask 077; mktemp -d)" || {
+        printf 'vogt-agent-auth: Infisical write failed for secret %s: could not create temp directory\n' "$secret_name" >&2
+        return 1
+    }
     # The command substitution strips trailing newlines, as `set_one` and the
     # store route always have; the stored value is exactly what is in this file.
-    (umask 077; printf '%s' "$(cat)" >"$dir/value") || { rm -rf "$dir"; return 1; }
+    val_text="$(cat)"
+    (umask 077; printf '%s' "$val_text" >"$dir/value") || {
+        rm -rf "$dir"
+        printf 'vogt-agent-auth: Infisical write failed for secret %s: could not stage secret payload\n' "$secret_name" >&2
+        return 1
+    }
     (umask 077; jq -nc --rawfile v "$dir/value" \
         --arg ws "$project_id" --arg env "$INFISICAL_ENV" \
         '{workspaceId: $ws, environment: $env, secretPath: "/", type: "shared", secretValue: $v}' \
-        >"$dir/body.json") || { rm -rf "$dir"; return 1; }
+        >"$dir/body.json") || {
+        rm -rf "$dir"
+        printf 'vogt-agent-auth: Infisical write failed for secret %s: could not encode request body\n' "$secret_name" >&2
+        return 1
+    }
+
+    _infisical_status_label() {
+        case "$1" in
+            400) printf 'bad request' ;;
+            401) printf 'unauthorized' ;;
+            403) printf 'forbidden' ;;
+            404) printf 'not found' ;;
+            409) printf 'conflict' ;;
+            422) printf 'unprocessable entity' ;;
+            429) printf 'rate limited' ;;
+            5??) printf 'server error' ;;
+            *) printf 'error' ;;
+        esac
+    }
+
+    _infisical_error_detail() {
+        local file="$1" msg=""
+        [[ -s "$file" ]] || return 0
+        msg="$(jq -r 'if (.message | type) == "string" then .message elif (.error | type) == "string" then .error else empty end' \
+            "$file" 2>/dev/null | tr -d '\r\n' | cut -c1-160)" || msg=""
+        # Never echo the secret value if an upstream error message happened to quote it.
+        if [[ -n "$msg" && ${#val_text} -ge 6 && "$msg" == *"$val_text"* ]]; then
+            msg=""
+        fi
+        printf '%s' "$msg"
+    }
 
     _infisical_secret_call() {
         local method="$1"
-        curl -sS --connect-timeout "$secs" --max-time "$secs" \
+        curl_rc=0
+        status="$(curl -sS --connect-timeout "$secs" --max-time "$secs" \
             -o "$dir/response" -w '%{http_code}' -X "$method" \
             -H @<(printf 'Authorization: Bearer %s\n' "$access_token") \
             -H 'Content-Type: application/json' \
             --data-binary "@$dir/body.json" \
-            "$base/api/v3/secrets/raw/$secret_name" 2>/dev/null || printf '000'
+            "$base/api/v3/secrets/raw/$secret_name" 2>/dev/null)" || curl_rc=$?
+        [[ "$status" =~ ^[0-9]{3}$ ]] || status="000"
     }
 
-    status="$(_infisical_secret_call PATCH)"
+    _infisical_format_http_err() {
+        local op="$1" code="$2" crc="$3" file="$4" msg label
+        if [[ "$crc" == 28 ]]; then
+            printf 'Infisical %s failed for secret %s (project %s): network timeout' \
+                "$op" "$secret_name" "$project_id"
+        elif [[ "$code" == "000" || "$crc" != 0 ]]; then
+            printf 'Infisical %s failed for secret %s (project %s): network error (curl exit %s)' \
+                "$op" "$secret_name" "$project_id" "$crc"
+        else
+            label="$(_infisical_status_label "$code")"
+            msg="$(_infisical_error_detail "$file")"
+            if [[ -n "$msg" ]]; then
+                printf 'Infisical %s failed for secret %s (project %s): HTTP %s %s: %s' \
+                    "$op" "$secret_name" "$project_id" "$code" "$label" "$msg"
+            else
+                printf 'Infisical %s failed for secret %s (project %s): HTTP %s %s' \
+                    "$op" "$secret_name" "$project_id" "$code" "$label"
+            fi
+        fi
+    }
+
+    _infisical_secret_call PATCH
     case "$status" in
         2??) outcome=updated ;;
         404)
-            status="$(_infisical_secret_call POST)"
-            case "$status" in 2??) outcome=created ;; *) rc=1 ;; esac
+            _infisical_secret_call POST
+            case "$status" in
+                2??) outcome=created ;;
+                *)
+                    rc=1
+                    err_reason="$(_infisical_format_http_err POST "$status" "$curl_rc" "$dir/response")"
+                    ;;
+            esac
             ;;
-        *) rc=1 ;;
+        *)
+            rc=1
+            err_reason="$(_infisical_format_http_err PATCH "$status" "$curl_rc" "$dir/response")"
+            ;;
     esac
 
     if [[ "$rc" == 0 ]]; then
         # Read it back and compare. The value lands only in a 0600 file.
+        curl_rc=0
         status="$(curl -sS --connect-timeout "$secs" --max-time "$secs" \
             -o "$dir/readback.json" -w '%{http_code}' \
             -H @<(printf 'Authorization: Bearer %s\n' "$access_token") \
@@ -633,20 +718,30 @@ write_secret() {
             --data-urlencode "environment=$INFISICAL_ENV" \
             --data-urlencode "secretPath=/" \
             --data "type=shared&viewSecretValue=true&expandSecretReferences=false" \
-            2>/dev/null)" || status="000"
-        if [[ "$status" != 200 ]] \
-            || ! (umask 077; jq -je '.secret.secretValue | strings' \
+            2>/dev/null)" || curl_rc=$?
+        [[ "$status" =~ ^[0-9]{3}$ ]] || status="000"
+        if [[ "$status" != 200 || "$curl_rc" != 0 ]]; then
+            rc=1
+            err_reason="$(_infisical_format_http_err readback "$status" "$curl_rc" "$dir/readback.json")"
+        elif ! (umask 077; jq -je '.secret.secretValue | strings' \
                 <"$dir/readback.json" >"$dir/readback"); then
             rc=1
+            err_reason="Infisical readback failed for secret $secret_name (project $project_id): invalid readback response"
         else
             want="$(wc -c <"$dir/value") $(sha256sum <"$dir/value" | cut -d' ' -f1)"
             got="$(wc -c <"$dir/readback") $(sha256sum <"$dir/readback" | cut -d' ' -f1)"
-            [[ "$want" == "$got" ]] || rc=1
+            if [[ "$want" != "$got" ]]; then
+                rc=1
+                err_reason="Infisical readback mismatch for secret $secret_name (project $project_id): secret did not read back as written"
+            fi
         fi
     fi
     rm -rf "$dir"
-    unset -f _infisical_secret_call
-    [[ "$rc" == 0 ]] || return 1
+    unset -f _infisical_secret_call _infisical_status_label _infisical_error_detail _infisical_format_http_err
+    if [[ "$rc" != 0 ]]; then
+        printf 'vogt-agent-auth: %s\n' "${err_reason:-Infisical secret $secret_name could not be stored, or did not read back as written}" >&2
+        return 1
+    fi
     printf '%s' "$outcome"
 }
 
@@ -743,8 +838,9 @@ set_one() {
     access_token="$(mint_access_token)" || die "Infisical universal-auth login failed"
     # write_secret upserts (PATCH, then POST when absent), reads the value back
     # and compares it; only then does it name `updated` or `created` (WI-4908).
-    outcome="$(printf '%s' "$value" | write_secret "$access_token" "$project" "$name")" \
-        || die "Infisical secret $name could not be stored, or did not read back as written"
+    # On failure it prints the HTTP status or failure category to stderr (never
+    # the secret value or hash), so exit without overwriting it (WI-5746).
+    outcome="$(printf '%s' "$value" | write_secret "$access_token" "$project" "$name")" || exit 1
     printf '%s' "$outcome"
 }
 

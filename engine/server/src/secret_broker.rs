@@ -48,11 +48,12 @@
 //! then the presenting session's own grants, so a grant never shadows a
 //! manifest entry and never reaches another session. The helper is run with
 //! `ENGINE_AGENT_AUTH_SECRETS` replaced by exactly the granted line, so its own
-//! manifest check still holds. A `once` grant is spent by its first fetch,
-//! whether or not the helper succeeds: it is taken out of the table before the
-//! helper runs and never put back, so a revoke that lands mid-fetch cannot be
-//! undone by the fetch failing. Grants live in memory: a hibernation, an exit
-//! or an engine restart drops them, which fails closed.
+//! manifest check still holds. A `once` grant is checked out before the helper
+//! runs so two concurrent requests cannot both use it, and is permanently
+//! consumed only on 2xx success: if the helper or upstream fails (or a `store`
+//! body is rejected), it is restored unless it expired, was explicitly revoked
+//! mid-flight, or the session exited (WI-5746). Grants live in memory: a
+//! hibernation, an exit or an engine restart drops them, which fails closed.
 //!
 //! Honest caveat: the engine and its sessions run as the
 //! same uid today, so `/proc/1/environ` still exposes the identity to any
@@ -545,11 +546,22 @@ pub struct SecretBroker {
     /// Projects beyond the manifest's that an approved grant may fetch from
     /// (`ENGINE_AGENT_GRANT_PROJECTS`).
     grant_projects: Vec<String>,
+    /// Optional allowlist of projects that an approved `mode=write` grant may
+    /// write to (`ENGINE_AGENT_GRANT_WRITE_PROJECTS`, WI-5746). `None` keeps
+    /// every grantable project writable (backwards compatible); `Some(list)`
+    /// restricts write grants to projects in `list` (an empty list denies all).
+    grant_write_projects: Option<Vec<String>>,
     /// This engine's identity (`ENGINE_POD_ENGINE_ID`), named in a grant
     /// refusal so the operator knows which engine said no.
     engine: String,
     /// Session id → the person-approved credential grants it holds (WI-973).
     session_grants: DashMap<Uuid, Vec<HeldGrant>>,
+    /// `once` grants currently checked out by an in-flight `fetch`/`store`
+    /// (WI-5746). Always lock `session_grants` before touching this map.
+    /// `remove_grant` and `drop_grants` remove entries from here too so a
+    /// mid-flight revoke or session exit prevents `restore_grant` from putting
+    /// a failed grant back.
+    inflight_grants: DashMap<(Uuid, String), ()>,
     /// Sessions the engine spawned as estate-admin tier (WI-4815): the one
     /// signal `tier` manifest entries are checked against. Set from the same
     /// spawn decision that sets `VOGT_AGENT_AUTH_TIER`; cleared on revoke.
@@ -634,6 +646,9 @@ pub enum GrantRefusal {
         grantable: usize,
         manifest_file: Option<String>,
     },
+    /// The project is open to read grants, but not to `mode=write` grants
+    /// (`ENGINE_AGENT_GRANT_WRITE_PROJECTS`, WI-5746).
+    ProjectNotWritable { project: String, engine: String },
     /// Another live grant already lets this session fetch that `var`.
     VarInUse(String),
 }
@@ -666,6 +681,10 @@ impl std::fmt::Display for GrantRefusal {
                     None => Ok(()),
                 }
             }
+            GrantRefusal::ProjectNotWritable { project, engine } => write!(
+                f,
+                "project {project} is not open to write grants: the engine machine identity is read-only there or ENGINE_AGENT_GRANT_WRITE_PROJECTS does not list it; refused by engine {engine}"
+            ),
             GrantRefusal::VarInUse(var) => write!(
                 f,
                 "the session already holds a live grant for {var}; revoke it first, or choose another var"
@@ -697,8 +716,10 @@ impl SecretBroker {
             grants: DashMap::new(),
             vogt_tokens: DashMap::new(),
             grant_projects: Vec::new(),
+            grant_write_projects: None,
             engine: crate::pod_backend::DEFAULT_ENGINE_ID.into(),
             session_grants: DashMap::new(),
+            inflight_grants: DashMap::new(),
             tier_sessions: DashMap::new(),
             bundle: DashMap::new(),
             bundle_versions: DashMap::new(),
@@ -926,6 +947,13 @@ impl SecretBroker {
         self
     }
 
+    /// Restrict `mode=write` grants to `projects` (when `Some`). `None` leaves
+    /// every grantable project open to write grants (WI-5746).
+    pub fn with_grant_write_projects(mut self, projects: Option<Vec<String>>) -> Self {
+        self.grant_write_projects = projects;
+        self
+    }
+
     /// Whether an approved grant may fetch from `project`: one the manifest
     /// already names, or one the deployment opened to grants.
     pub fn project_grantable(&self, project: &str) -> bool {
@@ -947,6 +975,29 @@ impl SecretBroker {
             grantable: self.grantable_count(),
             manifest_file: self.manifest_file_error(),
         })
+    }
+
+    /// Like [`Self::project_refusal`], also checking `mode=write` against
+    /// `ENGINE_AGENT_GRANT_WRITE_PROJECTS` when configured (WI-5746).
+    pub fn project_refusal_for_mode(
+        &self,
+        project: &str,
+        mode: vogt_engine_contract::GrantMode,
+    ) -> Option<GrantRefusal> {
+        if let Some(refusal) = self.project_refusal(project) {
+            return Some(refusal);
+        }
+        if mode == vogt_engine_contract::GrantMode::Write {
+            if let Some(writable) = &self.grant_write_projects {
+                if !writable.iter().any(|p| p == project) {
+                    return Some(GrantRefusal::ProjectNotWritable {
+                        project: project.to_string(),
+                        engine: self.engine.clone(),
+                    });
+                }
+            }
+        }
+        None
     }
 
     /// Name this engine for a grant refusal (the pod engine id).
@@ -1011,7 +1062,7 @@ impl SecretBroker {
         if self.permitted(&grant.var).is_some() {
             return Err(GrantRefusal::ShadowsManifest(grant.var));
         }
-        if let Some(refusal) = self.project_refusal(&grant.project_id) {
+        if let Some(refusal) = self.project_refusal_for_mode(&grant.project_id, grant.mode) {
             return Err(refusal);
         }
         let expires_at = time::OffsetDateTime::parse(
@@ -1047,29 +1098,76 @@ impl SecretBroker {
         Ok(held)
     }
 
-    /// Drop one grant; whether the session held it.
+    /// Drop one grant; whether the session held it (including an in-flight
+    /// `once` checkout so a failing helper cannot restore a revoked grant).
     pub fn remove_grant(&self, session: Uuid, grant_id: &str) -> bool {
-        let Some(mut list) = self.session_grants.get_mut(&session) else {
-            return false;
-        };
-        let before = list.len();
-        list.retain(|g| g.grant.grant_id != grant_id);
-        before != list.len()
+        if let Some(mut list) = self.session_grants.get_mut(&session) {
+            let before = list.len();
+            list.retain(|g| g.grant.grant_id != grant_id);
+            let from_list = before != list.len();
+            let from_inflight = self
+                .inflight_grants
+                .remove(&(session, grant_id.to_string()))
+                .is_some();
+            from_list || from_inflight
+        } else {
+            self.inflight_grants
+                .remove(&(session, grant_id.to_string()))
+                .is_some()
+        }
     }
 
-    /// Take a `once` grant out of the table before it is used, so two fetches
+    /// Take a `once` grant out of the table before it is used, so two requests
     /// racing for it cannot both be answered; `None` when another took it.
-    /// It is never put back: a fetch that fails has spent it, because a
-    /// revoke or a session exit that lands while the helper runs must stand.
+    /// Records the grant in `inflight_grants` so callers can call
+    /// [`Self::finish_grant`] on 2xx success or [`Self::restore_grant`] on
+    /// failure without undoing a mid-flight revoke or session exit (WI-5746).
     pub fn take_grant(&self, session: Uuid, grant_id: &str) -> Option<HeldGrant> {
         let mut list = self.session_grants.get_mut(&session)?;
         let index = list.iter().position(|g| g.grant.grant_id == grant_id)?;
-        Some(list.remove(index))
+        let held = list.remove(index);
+        self.inflight_grants
+            .insert((session, held.grant.grant_id.clone()), ());
+        Some(held)
+    }
+
+    /// Mark an in-flight `once` grant permanently consumed after 2xx success.
+    pub fn finish_grant(&self, session: Uuid, grant_id: &str) {
+        self.inflight_grants
+            .remove(&(session, grant_id.to_string()));
+    }
+
+    /// Return a checked-out `once` grant after a failed request, provided it
+    /// has not expired, the session's grants were not dropped, it was not
+    /// revoked mid-flight, and no replacement grant now holds the same `var`.
+    pub fn restore_grant(&self, session: Uuid, held: HeldGrant, now: time::OffsetDateTime) -> bool {
+        if held.expires_at <= now {
+            self.inflight_grants.remove(&(session, held.grant.grant_id));
+            return false;
+        }
+        let Some(mut list) = self.session_grants.get_mut(&session) else {
+            self.inflight_grants.remove(&(session, held.grant.grant_id));
+            return false;
+        };
+        if self
+            .inflight_grants
+            .remove(&(session, held.grant.grant_id.clone()))
+            .is_none()
+        {
+            return false;
+        }
+        list.retain(|g| g.expires_at > now);
+        if list.iter().any(|g| g.grant.var == held.grant.var) {
+            return false;
+        }
+        list.push(held);
+        true
     }
 
     /// Drop every grant a session holds: it ended, or was hibernated.
     pub fn drop_grants(&self, session: Uuid) {
         self.session_grants.remove(&session);
+        self.inflight_grants.retain(|(s, _), _| *s != session);
     }
 
     /// The grants a session holds now, the expired ones dropped.
@@ -2555,10 +2653,9 @@ pub async fn fetch(
         None => broker
             .grant_for_var(session, &var, time::OffsetDateTime::now_utc())
             .filter(|_| state.sessions.get(session).is_ok_and(|s| s.is_alive()))
-            // A `once` grant is taken before it is used: of two fetches racing
-            // for it, only one is answered. It is spent whether or not the
-            // fetch succeeds (never restored), so a revoke that lands while
-            // the helper runs cannot be undone by a failure.
+            // A `once` grant is checked out before it is used: of two fetches
+            // racing for it, only one runs. It is permanently consumed only on
+            // 2xx success; otherwise restored unless revoked/expired (WI-5746).
             .and_then(|held| match held.grant.uses {
                 vogt_engine_contract::GrantUses::Once => {
                     broker.take_grant(session, &held.grant.grant_id)
@@ -2607,6 +2704,9 @@ pub async fn fetch(
         Some(held) => broker.fetch_with(&entry, Some(&held.manifest_line())).await,
         None => broker.fetch(&entry).await,
     };
+    let is_once = granted
+        .as_ref()
+        .is_some_and(|g| g.grant.uses == vogt_engine_contract::GrantUses::Once);
     let grant_id = granted
         .as_ref()
         .map(|g| g.grant.grant_id.clone())
@@ -2617,7 +2717,15 @@ pub async fn fetch(
             if let Some(response) =
                 refuse_if_stale(broker, &entry, &value, &request_id, session).await
             {
+                if is_once {
+                    if let Some(held) = granted {
+                        broker.restore_grant(session, held, time::OffsetDateTime::now_utc());
+                    }
+                }
                 return response;
+            }
+            if is_once {
+                broker.finish_grant(session, &grant_id);
             }
             // The whole audit trail of the fetch: who, what, never the value.
             tracing::info!(
@@ -2645,6 +2753,11 @@ pub async fn fetch(
                 .into_response()
         }
         Err(failure) => {
+            if is_once {
+                if let Some(held) = granted {
+                    broker.restore_grant(session, held, time::OffsetDateTime::now_utc());
+                }
+            }
             tracing::warn!(
                 target: "vogt::audit",
                 request_id = %request_id,
@@ -2657,7 +2770,7 @@ pub async fn fetch(
                 outcome = "failed",
                 "secret broker fetch failed"
             );
-            ApiError::BadGateway(failure.to_string()).into_response()
+            helper_failure_response(&failure, &entry.project_id, false)
         }
     }
 }
@@ -2829,7 +2942,9 @@ pub async fn git_credential(
     let Some(candidate) = git_grant_for_host(broker, session, &host) else {
         return missing();
     };
-    // A `once` grant is taken before it is used and never restored.
+    // A `once` grant is checked out before use and restored on upstream failure
+    // unless revoked mid-flight or expired (WI-5746).
+    let is_once = candidate.grant.uses == vogt_engine_contract::GrantUses::Once;
     let held = match candidate.grant.uses {
         vogt_engine_contract::GrantUses::Once => {
             match broker.take_grant(session, &candidate.grant.grant_id) {
@@ -2843,6 +2958,9 @@ pub async fn git_credential(
     let grant_id = held.grant.grant_id.clone();
     match broker.fetch_with(&entry, Some(&held.manifest_line())).await {
         Ok(token) => {
+            if is_once {
+                broker.finish_grant(session, &grant_id);
+            }
             tracing::info!(
                 target: "vogt::audit",
                 request_id = %request_id,
@@ -2865,6 +2983,9 @@ pub async fn git_credential(
                 .into_response()
         }
         Err(failure) => {
+            if is_once {
+                broker.restore_grant(session, held, time::OffsetDateTime::now_utc());
+            }
             tracing::warn!(
                 target: "vogt::audit",
                 request_id = %request_id,
@@ -2875,7 +2996,7 @@ pub async fn git_credential(
                 error = %failure,
                 "git credential fetch failed"
             );
-            ApiError::BadGateway(failure.to_string()).into_response()
+            helper_failure_response(&failure, &entry.project_id, false)
         }
     }
 }
@@ -2954,8 +3075,8 @@ pub async fn store(
     // The manifest first, so a grant never stands in for what the deployment
     // declared; then this session's own person-approved *write* grant
     // (WI-5134), only while the session is running. A read grant never
-    // stores. A `once` write grant is taken before the helper runs and never
-    // put back, as a `once` fetch is.
+    // stores. A `once` write grant is checked out before the helper runs and
+    // restored on failure unless revoked mid-flight or expired (WI-5746).
     let granted = match broker.permitted(&var) {
         Some(_) => None,
         None => match broker
@@ -3008,11 +3129,19 @@ pub async fn store(
         }
         (Some(entry), _) => entry,
     };
+    let is_once = granted
+        .as_ref()
+        .is_some_and(|g| g.grant.uses == vogt_engine_contract::GrantUses::Once);
     let grant_id = granted
         .as_ref()
         .map(|g| g.grant.grant_id.clone())
         .unwrap_or_default();
     if entry.tier && !broker.is_tier(session) {
+        if is_once {
+            if let Some(held) = granted {
+                broker.restore_grant(session, held, time::OffsetDateTime::now_utc());
+            }
+        }
         tracing::warn!(
             target: "vogt::audit",
             request_id = %request_id,
@@ -3034,6 +3163,11 @@ pub async fn store(
     // abusively huge body before it is buffered.
     let bytes = match axum::body::to_bytes(request.into_body(), STORE_DRAIN_BYTES).await {
         Ok(bytes) if bytes.len() > MAX_STORE_BYTES => {
+            if is_once {
+                if let Some(held) = granted {
+                    broker.restore_grant(session, held, time::OffsetDateTime::now_utc());
+                }
+            }
             tracing::warn!(
                 target: "vogt::audit",
                 request_id = %request_id,
@@ -3048,6 +3182,11 @@ pub async fn store(
         }
         Ok(bytes) => bytes,
         Err(_) => {
+            if is_once {
+                if let Some(held) = granted {
+                    broker.restore_grant(session, held, time::OffsetDateTime::now_utc());
+                }
+            }
             tracing::warn!(
                 target: "vogt::audit",
                 request_id = %request_id,
@@ -3062,6 +3201,11 @@ pub async fn store(
         }
     };
     if bytes.is_empty() {
+        if is_once {
+            if let Some(held) = granted {
+                broker.restore_grant(session, held, time::OffsetDateTime::now_utc());
+            }
+        }
         return refusal(
             StatusCode::BAD_REQUEST,
             "stored value is empty; the broker stores exactly the request body and will not store nothing",
@@ -3080,6 +3224,9 @@ pub async fn store(
     // bytes — never the value.
     match stored {
         Ok(outcome) => {
+            if is_once {
+                broker.finish_grant(session, &grant_id);
+            }
             tracing::info!(
                 target: "vogt::audit",
                 request_id = %request_id,
@@ -3105,6 +3252,11 @@ pub async fn store(
                 .into_response()
         }
         Err(failure) => {
+            if is_once {
+                if let Some(held) = granted {
+                    broker.restore_grant(session, held, time::OffsetDateTime::now_utc());
+                }
+            }
             tracing::warn!(
                 target: "vogt::audit",
                 request_id = %request_id,
@@ -3118,7 +3270,7 @@ pub async fn store(
                 outcome = "failed",
                 "secret broker store failed"
             );
-            ApiError::BadGateway(failure.to_string()).into_response()
+            helper_failure_response(&failure, &entry.project_id, true)
         }
     }
 }
@@ -3287,6 +3439,51 @@ const TIER_REFUSAL: &str = "this name is flagged `tier` in the manifest and is a
 
 fn refusal(status: StatusCode, reason: &str) -> Response {
     (status, Json(json!({ "error": reason }))).into_response()
+}
+
+/// Extract the first `HTTP <3-digit-code>` token from a helper stderr excerpt.
+fn upstream_http_status(stderr: &str) -> Option<u16> {
+    let mut rest = stderr;
+    while let Some(pos) = rest.find("HTTP ") {
+        let after = &rest[pos + 5..];
+        let bytes = after.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0..3].iter().all(u8::is_ascii_digit)
+            && (bytes.len() == 3 || !bytes[3].is_ascii_digit())
+        {
+            if let Ok(code) = after[0..3].parse::<u16>() {
+                return Some(code);
+            }
+        }
+        rest = after;
+    }
+    None
+}
+
+/// Translate a helper failure into an HTTP response with a clear upstream
+/// status and cause instead of an opaque 502 (WI-5746).
+fn helper_failure_response(failure: &FetchFailure, project_id: &str, is_write: bool) -> Response {
+    if let FetchFailure::Failed { stderr, .. } = failure {
+        let perm = if is_write { "write" } else { "read" };
+        match upstream_http_status(stderr) {
+            Some(403) => {
+                let msg = format!(
+                    "Infisical returned HTTP 403 (forbidden): check engine machine identity {perm} permissions on project {project_id}: {stderr}"
+                );
+                return refusal(StatusCode::FORBIDDEN, &msg);
+            }
+            Some(401) => {
+                // Return 502 (not 401) so the session client does not mistake
+                // an upstream auth failure for a rejected session broker token.
+                let msg = format!(
+                    "Infisical returned HTTP 401 (unauthorized): check engine machine identity credentials on project {project_id}: {stderr}"
+                );
+                return ApiError::BadGateway(msg).into_response();
+            }
+            _ => {}
+        }
+    }
+    ApiError::BadGateway(failure.to_string()).into_response()
 }
 
 #[cfg(test)]
@@ -3546,6 +3743,132 @@ mod tests {
         // (WI-4523), and none for a project the manifest names.
         assert_eq!(broker.project_refusal("unlisted"), Some(refusal));
         assert_eq!(broker.project_refusal("proj"), None);
+    }
+
+    #[test]
+    fn write_project_refusal_respects_allowlist_and_defaults_open() {
+        let manifest = parse_manifest("A ro a\nB rw b\n").unwrap();
+        let open = SecretBroker::with(
+            "127.0.0.1:8910".parse().unwrap(),
+            PathBuf::from("/bin/false"),
+            manifest.clone(),
+        );
+        assert_eq!(
+            open.project_refusal_for_mode("ro", vogt_engine_contract::GrantMode::Write),
+            None
+        );
+
+        let scoped = SecretBroker::with(
+            "127.0.0.1:8910".parse().unwrap(),
+            PathBuf::from("/bin/false"),
+            manifest.clone(),
+        )
+        .with_engine_identity("lane-b".into())
+        .with_grant_write_projects(Some(vec!["rw".into()]));
+        assert_eq!(
+            scoped.project_refusal_for_mode("ro", vogt_engine_contract::GrantMode::Read),
+            None
+        );
+        assert_eq!(
+            scoped.project_refusal_for_mode("rw", vogt_engine_contract::GrantMode::Write),
+            None
+        );
+        let refused = scoped
+            .project_refusal_for_mode("ro", vogt_engine_contract::GrantMode::Write)
+            .unwrap();
+        assert!(matches!(refused, GrantRefusal::ProjectNotWritable { .. }));
+        assert!(refused.to_string().contains("not open to write grants"));
+
+        let none_writable = SecretBroker::with(
+            "127.0.0.1:8910".parse().unwrap(),
+            PathBuf::from("/bin/false"),
+            manifest,
+        )
+        .with_grant_write_projects(Some(vec![]));
+        assert!(none_writable
+            .project_refusal_for_mode("rw", vogt_engine_contract::GrantMode::Write)
+            .is_some());
+    }
+
+    #[test]
+    fn once_grant_restore_respects_revoke_expiry_and_drop() {
+        let broker = SecretBroker::with(
+            "127.0.0.1:8910".parse().unwrap(),
+            PathBuf::from("/bin/false"),
+            parse_manifest("A proj a\n").unwrap(),
+        );
+        let session = Uuid::new_v4();
+        let now = time::OffsetDateTime::now_utc();
+        let make = |id: &str| vogt_engine_contract::SessionGrant {
+            grant_id: id.into(),
+            var: "ROTATE_ME".into(),
+            project_id: "proj".into(),
+            secret_name: "ROTATE_ME".into(),
+            uses: vogt_engine_contract::GrantUses::Once,
+            expires_at: (now + time::Duration::hours(1))
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap(),
+            reason: "rotate".into(),
+            mode: vogt_engine_contract::GrantMode::Write,
+        };
+
+        // Restored on failure when not revoked or expired.
+        broker.apply_grant(session, make("g1"), now).unwrap();
+        let held = broker.take_grant(session, "g1").unwrap();
+        assert!(broker
+            .write_grant_for_var(session, "ROTATE_ME", now)
+            .is_none());
+        assert!(broker.restore_grant(session, held, now));
+        assert!(broker
+            .write_grant_for_var(session, "ROTATE_ME", now)
+            .is_some());
+
+        // Not restored if revoked mid-flight.
+        let held = broker.take_grant(session, "g1").unwrap();
+        assert!(broker.remove_grant(session, "g1"));
+        assert!(!broker.restore_grant(session, held, now));
+        assert!(broker
+            .write_grant_for_var(session, "ROTATE_ME", now)
+            .is_none());
+
+        // Not restored if expired mid-flight.
+        broker.apply_grant(session, make("g2"), now).unwrap();
+        let held = broker.take_grant(session, "g2").unwrap();
+        assert!(!broker.restore_grant(session, held, now + time::Duration::hours(2)));
+        assert!(broker
+            .write_grant_for_var(session, "ROTATE_ME", now)
+            .is_none());
+
+        // Not restored if session grants were dropped mid-flight.
+        broker.apply_grant(session, make("g3"), now).unwrap();
+        let held = broker.take_grant(session, "g3").unwrap();
+        broker.drop_grants(session);
+        assert!(!broker.restore_grant(session, held, now));
+    }
+
+    #[test]
+    fn upstream_http_status_parses_codes_and_maps_403_and_401() {
+        assert_eq!(upstream_http_status("HTTP 403 forbidden: nope"), Some(403));
+        assert_eq!(
+            upstream_http_status("prefix HTTP 401 unauthorized"),
+            Some(401)
+        );
+        assert_eq!(upstream_http_status("HTTP 4030 bogus"), None);
+        assert_eq!(upstream_http_status("no code here"), None);
+
+        let f403 = FetchFailure::Failed {
+            status: "exit status: 1".into(),
+            stderr: "vogt-agent-auth: Infisical PATCH failed: HTTP 403 forbidden".into(),
+        };
+        let r403 = helper_failure_response(&f403, "apps-lj-ns", true);
+        assert_eq!(r403.status(), StatusCode::FORBIDDEN);
+
+        let f401 = FetchFailure::Failed {
+            status: "exit status: 1".into(),
+            stderr: "HTTP 401 unauthorized".into(),
+        };
+        let r401 = helper_failure_response(&f401, "apps-lj-ns", true);
+        assert_eq!(r401.status(), StatusCode::BAD_GATEWAY);
     }
 
     #[test]
