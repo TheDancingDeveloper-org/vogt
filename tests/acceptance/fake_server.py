@@ -25,7 +25,12 @@ from urllib.parse import urlsplit
 from .harness import Token
 
 GOLDEN_TOOLS = (
-    Path(__file__).resolve().parents[1] / "parity" / "golden" / "mcp-tools.json"
+    Path(__file__).resolve().parents[2]
+    / "engine"
+    / "core"
+    / "tests"
+    / "snapshots"
+    / "mcp-tools.json"
 )
 
 

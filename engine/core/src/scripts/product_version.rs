@@ -1,27 +1,22 @@
-//! `scripts/check_product_version.py` in Rust.
+//! Product version consistency check in Rust.
 //!
 //! Every user-facing manifest must carry one version. The optional first
-//! argument is the version the caller expects `pyproject.toml` to hold.
+//! argument is the version the caller expects `engine/core/Cargo.toml` to hold.
 
 use std::path::Path;
 
 /// Check the checkout at `root`. `expected` is the version the caller claims.
 pub fn run(root: &Path, expected: Option<&str>) -> Result<(), String> {
-    let project = std::fs::read_to_string(root.join("pyproject.toml"))
-        .map_err(|err| format!("pyproject.toml: {err}"))?;
-    let version = toml_version(&project)
-        .ok_or_else(|| "pyproject.toml has no project.version".to_string())?;
+    let manifest = std::fs::read_to_string(root.join("engine/core/Cargo.toml"))
+        .map_err(|err| format!("engine/core/Cargo.toml: {err}"))?;
+    let version = toml_version(&manifest)
+        .ok_or_else(|| "engine/core/Cargo.toml has no package.version".to_string())?;
     if let Some(expected) = expected {
         if version != expected {
             return Err(format!(
-                "pyproject version {version} does not match expected {expected}"
+                "engine/core/Cargo.toml version {version} does not match expected {expected}"
             ));
         }
-    }
-    let init = std::fs::read_to_string(root.join("src/vogt/__init__.py"))
-        .map_err(|err| format!("src/vogt/__init__.py: {err}"))?;
-    if !init.contains(&format!("__version__ = \"{version}\"")) {
-        return Err("Python package version disagrees with pyproject.toml".to_string());
     }
     for relative in ["web/package.json", "mobile/package.json"] {
         let text = std::fs::read_to_string(root.join(relative))
@@ -34,10 +29,12 @@ pub fn run(root: &Path, expected: Option<&str>) -> Result<(), String> {
     }
     let build = std::fs::read_to_string(root.join(".github/workflows/build.yml"))
         .map_err(|err| format!("build.yml: {err}"))?;
-    // CI reads the version from pyproject.toml into this step output and passes
+    // CI reads the version from engine/core/Cargo.toml into this step output and passes
     // it on; a literal here would let the build drift from the manifest.
     if !build.contains("VOGT_PRODUCT_VERSION=${{ steps.product-version.outputs.version }}") {
-        return Err("dev build does not read the product version from pyproject.toml".to_string());
+        return Err(
+            "dev build does not read the product version from engine/core/Cargo.toml".to_string(),
+        );
     }
     let release = std::fs::read_to_string(root.join(".github/workflows/release.yml"))
         .map_err(|err| format!("release.yml: {err}"))?;
@@ -62,17 +59,17 @@ pub fn run(root: &Path, expected: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-/// The value of `version = "…"` under `[project]`. A line scan, not a TOML
+/// The value of `version = "…"` under `[package]`. A line scan, not a TOML
 /// parser: the field is one quoted string on its own line.
 fn toml_version(text: &str) -> Option<&str> {
-    let mut in_project = false;
+    let mut in_package = false;
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('[') {
-            in_project = trimmed == "[project]";
+            in_package = trimmed == "[package]";
             continue;
         }
-        if in_project {
+        if in_package {
             if let Some(rest) = trimmed.strip_prefix("version") {
                 let rest = rest.trim().strip_prefix('=')?.trim();
                 return rest.strip_prefix('"')?.strip_suffix('"');
@@ -100,9 +97,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_the_version_under_project() {
+    fn reads_the_version_under_package() {
         let text =
-            "[build-system]\nversion = \"no\"\n\n[project]\nname = \"vogt\"\nversion = \"1.2.3\"\n";
+            "[dependencies]\nversion = \"no\"\n\n[package]\nname = \"vogt-core\"\nversion = \"1.2.3\"\n";
         assert_eq!(toml_version(text), Some("1.2.3"));
     }
 

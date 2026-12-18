@@ -200,14 +200,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      # pyproject.toml's [project] version is the one product version. The
-      # Python package and the web/mobile manifests must agree with it
-      # (scripts/check_product_version.py), so the image reports the same number.
-      - name: read the product version from pyproject.toml
+      # engine/core/Cargo.toml's [package] version is the one product version.
+      # The web/mobile manifests must agree with it (`vogt-core check-product-version`),
+      # so the image reports the same number.
+      - name: read the product version from engine/core/Cargo.toml
         id: product-version
         run: |
           set -euo pipefail
-          version="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' pyproject.toml | head -n 1)"
+          version="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' engine/core/Cargo.toml | head -n 1)"
           test -n "$version"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "product version: ${version}"

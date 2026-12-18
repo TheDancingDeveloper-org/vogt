@@ -235,9 +235,7 @@ def test_the_dry_run_runs_on_release_inputs_and_nightly() -> None:
         "Dockerfile",
         "engine/Dockerfile",
         "engine/Dockerfile.pod",
-        "pyproject.toml",
-        "uv.lock",
-        "scripts/check_product_version.py",
+        "engine/core/**",
     ):
         assert f'      - "{path}"' in text, path
 

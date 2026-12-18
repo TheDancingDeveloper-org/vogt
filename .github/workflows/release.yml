@@ -113,20 +113,14 @@ jobs:
           workspaces: engine
           shared-key: rust-core
 
-      # Exact pin: setup-uv stopped publishing major tags at v8, so
-      # `@v9` does not resolve. Renovate bumps this line.
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
-
-      - run: uv sync --locked
-
       - name: version matches the tag
         env:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          version="$(uv run --no-sync python -c 'import vogt; print(vogt.__version__)')"
+          version="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' engine/core/Cargo.toml | head -n 1)"
           if [ "$TAG" != "v$version" ]; then
-            echo "tag $TAG does not match vogt.__version__ ($version)"
+            echo "tag $TAG does not match engine/core/Cargo.toml ($version)"
             exit 1
           fi
           cargo run --locked --quiet --manifest-path engine/core/Cargo.toml --bin vogt-core -- check-product-version "${TAG#v}"
