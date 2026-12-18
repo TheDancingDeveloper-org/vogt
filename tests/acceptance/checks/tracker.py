@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from ..harness import Case, Check, Context, failed, passed, skipped
 
 
@@ -70,9 +68,9 @@ def forge_repos_refuses_cleanly(ctx: Context) -> Check:
 def import_refuses_prod(ctx: Context) -> Check:
     del ctx
     return skipped(
-        "snapshot importer tools/vogt_snapshot_import.py retired (WI-4611 / WI-4880); T4 skipped"
+        "snapshot importer tools/vogt_snapshot_import.py retired "
+        "(WI-4611 / WI-4880); T4 skipped"
     )
-
 
 
 CASES = [
