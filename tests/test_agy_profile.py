@@ -19,8 +19,8 @@ SCRIPT = Path(__file__).resolve().parents[1] / "engine" / "deploy" / "agy-profil
 pytestmark = pytest.mark.skipif(
     not SCRIPT.is_file()
     or shutil.which("bash") is None
-    or shutil.which("python3") is None,
-    reason="needs engine/deploy, bash and python3",
+    or shutil.which("jq") is None,
+    reason="needs engine/deploy, bash and jq",
 )
 
 TOKEN_REL = ".gemini/antigravity-cli/antigravity-oauth-token"

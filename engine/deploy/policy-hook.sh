@@ -42,50 +42,79 @@ set -u
 
 event="${1:-check}"
 
+_session_agent() {
+    if [[ -n "${VOGT_SESSION_AGENT_BIN:-}" ]]; then
+        printf '%s' "$VOGT_SESSION_AGENT_BIN"
+        return 0
+    fi
+    local src="${BASH_SOURCE[0]}" dir cand
+    if [[ "$src" == */* ]]; then
+        dir="$(cd "${src%/*}" 2>/dev/null && pwd || true)"
+        if [[ "$dir" == */engine/deploy ]]; then
+            for cand in "${dir%/deploy}/target/debug/vogt-session-agent" \
+                        "${dir%/deploy}/target/release/vogt-session-agent"; do
+                if [[ -x "$cand" ]]; then
+                    printf '%s' "$cand"
+                    return 0
+                fi
+            done
+        fi
+    fi
+    command -v vogt-session-agent 2>/dev/null
+}
+
+_atomic_jq_write() {
+    local target="$1" prefix="$2" mode="$3" content="$4" dir tmp
+    dir="$(dirname "$(readlink -m "$target" 2>/dev/null || printf '%s' "$target")")"
+    mkdir -p "$dir"
+    tmp="$(mktemp "$dir/${prefix}XXXXXX")"
+    if ! printf '%s\n' "$content" >"$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    if [[ "$mode" == "preserve" && -e "$target" ]]; then
+        chmod --reference="$target" "$tmp"
+    elif [[ "$mode" != "preserve" ]]; then
+        chmod "$mode" "$tmp"
+    fi
+    mv -f "$tmp" "$target"
+}
+
 # Add the hook to Claude Code's user settings, keeping everything else in the
 # file and adding nothing twice. A settings file that is not a JSON object is
 # left exactly as it was.
 if [[ "$event" == "install-policy" ]]; then
     settings="${2:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json}"
     self="$(readlink -f "$0")"
-    exec python3 - "$settings" "$self" <<'PY'
-import json, os, sys, tempfile
-
-settings_path, hook = sys.argv[1:]
-
-try:
-    with open(settings_path, encoding="utf-8") as fh:
-        settings = json.load(fh)
-except FileNotFoundError:
-    settings = {}
-except ValueError:
-    settings = None
-if isinstance(settings, dict) and isinstance(settings.get("hooks", {}), dict):
-    hooks = settings.setdefault("hooks", {})
-    groups = hooks.get("PreToolUse")
-    if not isinstance(groups, list):
-        groups = []
-    present = any(
-        isinstance(h, dict) and str(h.get("command", "")).split(" ")[0] == hook
-        for g in groups if isinstance(g, dict)
-        for h in (g.get("hooks") if isinstance(g.get("hooks"), list) else [])
-    )
-    if not present:
-        groups.append({
-            "matcher": "Bash",
-            "hooks": [{"type": "command", "command": hook}],
-        })
-        hooks["PreToolUse"] = groups
-        directory = os.path.dirname(os.path.abspath(settings_path))
-        os.makedirs(directory, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=directory, prefix=".settings.json.")
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(settings, fh, indent=2)
-            fh.write("\n")
-        if os.path.exists(settings_path):
-            os.chmod(tmp, os.stat(settings_path).st_mode & 0o777)
-        os.replace(tmp, settings_path)
-PY
+    command -v jq >/dev/null 2>&1 || exit 0
+    if [[ -f "$settings" ]]; then
+        existing="$(cat "$settings")" || exit 0
+    else
+        existing="{}"
+    fi
+    updated="$(printf '%s' "$existing" | jq -e --arg hook "$self" '
+        if type != "object" or ((has("hooks") and (.hooks | type) != "object")) then
+            halt_error(0)
+        else
+            .hooks = (.hooks // {})
+            | (.hooks.PreToolUse | if type == "array" then . else [] end) as $groups
+            | (any(
+                $groups[]?;
+                type == "object" and any(
+                    (.hooks | if type == "array" then . else [] end)[]?;
+                    type == "object" and ((.command // "" | tostring | split(" ")[0]) == $hook)
+                )
+            )) as $present
+            | if $present then
+                halt_error(0)
+              else
+                .hooks.PreToolUse = ($groups + [{matcher: "Bash", hooks: [{type: "command", command: $hook}]}])
+              end
+        end
+    ' 2>/dev/null)" || exit 0
+    [[ -n "$updated" ]] || exit 0
+    _atomic_jq_write "$settings" ".settings.json." preserve "$updated"
+    exit $?
 fi
 
 # Add the agy adapter to Antigravity's hooks file (~/.gemini/config/hooks.json),
@@ -97,30 +126,27 @@ fi
 if [[ "$event" == "install-policy-agy" ]]; then
     hooks_file="${2:-$HOME/.gemini/config/hooks.json}"
     self="$(readlink -f "$0")"
-    exec python3 - "$hooks_file" "$self agy" <<'PY'
-import json, os, sys, tempfile
-
-path, command = sys.argv[1:]
-try:
-    with open(path, encoding="utf-8") as fh:
-        config = json.load(fh)
-except FileNotFoundError:
-    config = {}
-except ValueError:
-    config = None
-if isinstance(config, dict):
-    entry = {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": command}]}]}
-    if config.get("vogt-policy") != entry:
-        config["vogt-policy"] = entry
-        directory = os.path.dirname(os.path.abspath(path))
-        os.makedirs(directory, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=directory, prefix=".hooks.json.")
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(config, fh, indent=2)
-            fh.write("\n")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-PY
+    command -v jq >/dev/null 2>&1 || exit 0
+    if [[ -f "$hooks_file" ]]; then
+        existing="$(cat "$hooks_file")" || exit 0
+    else
+        existing="{}"
+    fi
+    updated="$(printf '%s' "$existing" | jq -e --arg cmd "$self agy" '
+        if type != "object" then
+            halt_error(0)
+        else
+            {PreToolUse: [{matcher: "*", hooks: [{type: "command", command: $cmd}]}]} as $entry
+            | if .["vogt-policy"] == $entry then
+                halt_error(0)
+              else
+                .["vogt-policy"] = $entry
+              end
+        end
+    ' 2>/dev/null)" || exit 0
+    [[ -n "$updated" ]] || exit 0
+    _atomic_jq_write "$hooks_file" ".hooks.json." 0600 "$updated"
+    exit $?
 fi
 
 # Antigravity (`agy`) PreToolUse adapter (WI-4967). agy sends camelCase JSON on
@@ -138,59 +164,54 @@ if [[ "$event" == "agy" ]]; then
     self="$(readlink -f "$0")"
     agy_input="$(head -c 1048576)"
     agy_deny() {
-        python3 -c 'import json, sys
-json.dump({"decision": "deny", "reason": sys.argv[1]}, sys.stdout)' "$1"
+        jq -nc --arg reason "$1" '{decision: "deny", reason: $reason}' 2>/dev/null \
+            || printf '{"decision":"deny","reason":"refused by project policy"}\n'
         exit 0
     }
-    translated="$(printf '%s' "$agy_input" | python3 -c 'import json, os, sys
-
-def die():
-    sys.exit(2)
-
-try:
-    payload = json.load(sys.stdin)
-except Exception:
-    die()
-if not isinstance(payload, dict):
-    die()
-call = payload.get("toolCall")
-if not isinstance(call, dict):
-    die()
-name = call.get("name") or ""
-if not isinstance(name, str):
-    die()
-shell_tool = name.lower() in ("run_command", "runcommand", "bash", "shell", "send_command_input")
-if not shell_tool:
-    json.dump({"tool_name": name}, sys.stdout)
-    sys.exit(0)
-args = call.get("args")
-if args is None:
-    args = {}
-if not isinstance(args, dict):
-    die()
-cmd = None
-for key in ("CommandLine", "commandLine", "command_line", "command", "cmd", "Input", "input"):
-    if args.get(key) is not None:
-        cmd = args[key]
-        break
-if isinstance(cmd, list):
-    cmd = "\n".join(str(part) for part in cmd)
-if not isinstance(cmd, str) or not cmd.strip():
-    die()
-cwd = ""
-for key in ("Cwd", "cwd", "workdir"):
-    if isinstance(args.get(key), str) and args[key]:
-        cwd = args[key]
-        break
-base = payload.get("cwd") or ""
-if not cwd and isinstance(base, str):
-    cwd = base
-elif cwd and not os.path.isabs(cwd) and isinstance(base, str) and os.path.isabs(base):
-    cwd = os.path.join(base, cwd)
-json.dump({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": cwd}, sys.stdout)')" \
+    translated="$(printf '%s' "$agy_input" | jq -ce '
+        if type != "object" then halt_error(2) end
+        | .toolCall as $call
+        | if ($call | type) != "object" then halt_error(2) end
+        | ($call.name // "") as $name
+        | if ($name | type) != "string" then halt_error(2) end
+        | if (($name | ascii_downcase) | IN("run_command", "runcommand", "bash", "shell", "send_command_input") | not) then
+            {tool_name: $name}
+          else
+            ($call.args // {}) as $args
+            | if ($args | type) != "object" then halt_error(2) end
+            | (first(
+                ("CommandLine", "commandLine", "command_line", "command", "cmd", "Input", "input") as $k
+                | select($args[$k] != null)
+                | $args[$k]
+              ) // null) as $raw_cmd
+            | (if ($raw_cmd | type) == "array" then
+                $raw_cmd | map(
+                    if type == "string" then .
+                    elif . == null then "None"
+                    elif . == true then "True"
+                    elif . == false then "False"
+                    else tostring end
+                ) | join("\n")
+              else $raw_cmd end) as $cmd
+            | if ($cmd | type) != "string" or ($cmd | test("\\S") | not) then halt_error(2) end
+            | (first(
+                ("Cwd", "cwd", "workdir") as $k
+                | select(($args[$k] | type) == "string" and $args[$k] != "")
+                | $args[$k]
+              ) // "") as $raw_cwd
+            | (.cwd // "") as $base
+            | (if $raw_cwd == "" and ($base | type) == "string" then
+                $base
+              elif $raw_cwd != "" and ($raw_cwd | startswith("/") | not) and ($base | type) == "string" and ($base | startswith("/")) then
+                (if $base == "/" then "" else ($base | sub("/+$"; "")) end) + "/" + $raw_cwd
+              else
+                $raw_cwd
+              end) as $cwd
+            | {tool_name: "Bash", tool_input: {command: $cmd}, cwd: $cwd}
+          end
+    ' 2>/dev/null)" \
         || agy_deny "vogt policy check unavailable; refusing a command the policy may cover"
-    if ! python3 -c 'import json, sys
-sys.exit(0 if "tool_input" not in json.loads(sys.argv[1]) else 1)' "$translated"; then
+    if ! printf '%s' "$translated" | jq -e 'has("tool_input") | not' >/dev/null 2>&1; then
         reason="$(printf '%s' "$translated" | "$self" check 2>&1 >/dev/null)" && agy_status=0 || agy_status=$?
         if [[ "$agy_status" != 0 ]]; then
             agy_deny "${reason:-refused by project policy}"
@@ -212,44 +233,40 @@ raw="$input"
 # read is a refusal, not a pass: a check that cannot be asked must fail closed,
 # and it must fail closed before the git/gh shortcut can skip the translation.
 if [[ "$event" == "codex" ]]; then
-    input="$(printf '%s' "$input" | python3 -c 'import json, os, sys
-
-def die():
-    sys.exit(2)
-
-try:
-    payload = json.load(sys.stdin)
-except Exception:
-    die()
-if not isinstance(payload, dict):
-    die()
-tool = payload.get("tool_name") or ""
-if not isinstance(tool, str):
-    die()
-if tool not in ("Bash", "shell", "exec_command", "write_stdin"):
-    json.dump({"tool_name": tool}, sys.stdout)
-    sys.exit(0)
-ti = payload.get("tool_input")
-if ti is None:
-    ti = {}
-if not isinstance(ti, dict):
-    die()
-cmd = ti.get("command")
-if cmd is None:
-    cmd = ti.get("cmd")
-if cmd is None:
-    cmd = ti.get("input", "")
-if isinstance(cmd, list):
-    cmd = "\n".join(str(part) for part in cmd)
-if not isinstance(cmd, str):
-    die()
-cwd = ti.get("workdir") or payload.get("cwd") or ""
-if not isinstance(cwd, str):
-    cwd = ""
-base = payload.get("cwd") or ""
-if cwd and not os.path.isabs(cwd) and isinstance(base, str) and os.path.isabs(base):
-    cwd = os.path.join(base, cwd)
-json.dump({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": cwd}, sys.stdout)')" || {
+    input="$(printf '%s' "$input" | jq -ce '
+        if type != "object" then halt_error(2) end
+        | (.tool_name // "") as $tool
+        | if ($tool | type) != "string" then halt_error(2) end
+        | if ($tool | IN("Bash", "shell", "exec_command", "write_stdin") | not) then
+            {tool_name: $tool}
+          else
+            (.tool_input // {}) as $ti
+            | if ($ti | type) != "object" then halt_error(2) end
+            | (if $ti.command != null then $ti.command
+               elif $ti.cmd != null then $ti.cmd
+               else ($ti.input // "") end) as $raw_cmd
+            | (if ($raw_cmd | type) == "array" then
+                $raw_cmd | map(
+                    if type == "string" then .
+                    elif . == null then "None"
+                    elif . == true then "True"
+                    elif . == false then "False"
+                    else tostring end
+                ) | join("\n")
+              else $raw_cmd end) as $cmd
+            | if ($cmd | type) != "string" then halt_error(2) end
+            | (if ($ti.workdir | type) == "string" and $ti.workdir != "" then $ti.workdir
+               elif (.cwd | type) == "string" and .cwd != "" then .cwd
+               else "" end) as $raw_cwd
+            | (.cwd // "") as $base
+            | (if $raw_cwd != "" and ($raw_cwd | startswith("/") | not) and ($base | type) == "string" and ($base | startswith("/")) then
+                (if $base == "/" then "" else ($base | sub("/+$"; "")) end) + "/" + $raw_cwd
+              else
+                $raw_cwd
+              end) as $cwd
+            | {tool_name: "Bash", tool_input: {command: $cmd}, cwd: $cwd}
+          end
+    ' 2>/dev/null)" || {
         echo "vogt policy check unavailable; refusing a command the policy may cover" >&2
         exit 2
     }
@@ -283,46 +300,11 @@ words='git|gh|rm|unlink|mv|shred|truncate|checkout|restore|reset|clean|stash|swi
 env_words='env|printenv|set|export|readonly|declare|typeset|local|ps|environ'
 destructive_words='git|gh|rm|unlink|mv|shred|truncate|checkout|restore|reset|clean|stash|switch|bash|sh|zsh|dash|ksh|eval|xargs|source'
 envish='\$\{?!|\$\{?[a-z0-9_]*(token|secret|key|passw|credential|private)|os\.environ|process\.env|%env'
-decoded="$(printf '%s' "$input" | python3 -c 'import json, re, sys
-try:
-    payload = json.load(sys.stdin)
-    cmd = payload.get("tool_input", {}).get("command", "")
-except Exception:
-    sys.exit(3)
-if isinstance(cmd, list):
-    cmd = "\n".join(str(part) for part in cmd)
-if not isinstance(cmd, str):
-    sys.exit(3)
-cmd = cmd.replace("\\\n", "")
-# A program that is an expansion or a command substitution (`$R`, `$(…)`,
-# backticks), or a sourced script: always asked.
-start = r"(^|[;&|(){}`\n!]|\b(then|do|else|eval|exec|command|builtin|sudo|env|time|nohup|xargs))\s*(\w+=\S*\s+)*"
-# A wrapper with options or a duration before its program (`timeout 5 $R`,
-# `nice -n 5 $R`, `stdbuf -oL $R`): a word that is an expansion anywhere
-# after it in the same simple command is asked, since it may be the program.
-wrapped = r"(^|[^\w-])(timeout|nice|stdbuf|setsid|ionice|doas|chronic|sudo|env|exec|command|builtin|nohup|time|xargs|watch|flock|su|script|busybox)\s+([^;&|\n]*?\s)?[\"\x27]*[$`]"
-# A brace expansion as the program (`{rm,a.txt}`, `{r,}m a.txt`).
-braced = start + r"[\"\x27]*\S*\{[^}\s]*,"
-# A command attached to its option (`env -S"rm a.txt"`, `su -c"…"`,
-# `script -qc"…"`): the word holding it starts with `-`, and the word test
-# below would read `-srm` as one word (WI-4001 round 4, blocker 3).
-attached = r"(^|[^\w-])(env|su|runuser|script|sudo|doas|busybox)\s+([^;&|\n]*?\s)?-[A-Za-z]*[Sc][^\s=]"
-if (
-    re.search(start + r"[\"\x27]*[$`]", cmd)
-    or re.search(start + r"\.\s", cmd)
-    or re.search(wrapped, cmd)
-    or re.search(braced, cmd)
-    or re.search(attached, cmd)
-):
-    sys.stdout.write("git")
-    sys.exit(0)
-try:
-    unescaped = cmd.encode("latin-1", "backslashreplace").decode("unicode_escape")
-except Exception:
-    unescaped = "git"
-for text in (cmd, unescaped):
-    sys.stdout.write(text.replace("\"", "").replace("\x27", "").replace("\\", "").lower() + "\n")' 2>/dev/null)" ||
+if agent="$(_session_agent)" && [[ -n "$agent" ]]; then
+    decoded="$(printf '%s' "$input" | "$agent" policy-hook decode 2>/dev/null)" || decoded="git"
+else
     decoded="git"
+fi
 printf '%s' "$decoded" | grep -Eq "(^|[^[:alnum:]_-])($words)([^[:alnum:]_-]|\$)" ||
     printf '%s' "$decoded" | grep -Eq "$envish" ||
     printf '%s' "$decoded" | grep -Fq '/proc' ||
@@ -366,220 +348,8 @@ if [[ "$code" != 2* ]]; then
     # recognises every such use as harmless. Everything else keeps the
     # existing fail-closed refusal: a real dump, another language reading the
     # environment, a credential expansion, or any git/gh/destructive call.
-    if [[ "$ask_env" == 1 ]] && printf '%s' "$input" | python3 -c 'import json, re, shlex, sys
-
-try:
-    payload = json.load(sys.stdin)
-    cmd = payload.get("tool_input", {}).get("command", "")
-except Exception:
-    sys.exit(1)
-if isinstance(cmd, list):
-    cmd = "\n".join(str(part) for part in cmd)
-if not isinstance(cmd, str) or not cmd.strip():
-    sys.exit(1)
-
-SENSITIVE = {
-    "TOKEN", "TOKENS", "SECRET", "SECRETS", "PASSWORD", "PASSWORDS",
-    "PASSWD", "CREDENTIAL", "CREDENTIALS", "PRIVATE",
-}
-
-# A program that can read the environment inside its own program, where the
-# line itself shows no expansion. An outage cannot ask the engine, so a
-# segment that runs one is refused however harmless its arguments look: the
-# old fall-through allowed a Ruby one-liner printing ENV and jq -n env
-# (WI-4061 review).
-INTERPRETERS = {
-    "python", "pypy", "node", "nodejs", "perl", "ruby", "irb", "awk",
-    "gawk", "mawk", "nawk", "jq", "php", "lua", "luajit", "Rscript",
-    "tclsh", "pwsh", "powershell",
-}
-
-
-def interpreter(name):
-    return (
-        name in INTERPRETERS
-        or re.match(r"^(python|pypy|perl|ruby|node|php|lua)[0-9.]+$", name) is not None
-    )
-
-
-def credential(name):
-    n = name.upper()
-    if n == "KEY" or n in SENSITIVE:
-        return True
-    if n.endswith("_KEY") or "_KEY_" in n:
-        return True
-    return any(n.endswith("_" + w) or "_" + w + "_" in n for w in SENSITIVE)
-
-
-if re.search(
-    r"(^|[^A-Za-z0-9_-])(git|gh|rm|unlink|mv|shred|truncate|checkout|restore|reset|clean|stash|switch|bash|sh|zsh|dash|ksh|eval|xargs|source)([^A-Za-z0-9_-]|$)",
-    cmd,
-):
-    sys.exit(1)
-def proc_read(text):
-    # The raw line hides a read behind quotes (`env""iron`) or a glob
-    # (`env*`, `e?viron`, `envir[o]n`), so read it with quotes and
-    # backslashes removed. An outage cannot ask the engine whose answer
-    # would name the file, so any /proc read fails closed.
-    flat = text.replace("\"", "").replace("\x27", "").replace("\\", "")
-    if "/proc/" in flat:
-        return True
-    return re.search(r"/proc/\S*(environ|env[*?\[]|[*?\[])", flat, re.I) is not None
-
-
-if proc_read(cmd):
-    sys.exit(1)
-if re.search(r"(?i)(os\.environ|os\.getenv|process\.env|%env|\benviron\b|\$ENV\b|ENVIRON)", cmd):
-    sys.exit(1)
-if "<<<" in cmd:
-    sys.exit(1)
-for found in re.finditer(r"\$\{?(!?)([A-Za-z_][A-Za-z0-9_]*)", cmd):
-    if credential(found.group(2)):
-        sys.exit(1)
-
-
-def words_of(text):
-    try:
-        return shlex.split(text, posix=True)
-    except ValueError:
-        return None
-
-
-def strip_wrappers(words):
-    i = 0
-    while i < len(words):
-        word = words[i]
-        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", word):
-            i += 1
-            continue
-        name = word.rsplit("/", 1)[-1]
-        if name in ("sudo", "doas", "command", "exec", "nohup", "builtin",
-                    "setsid", "chronic", "busybox", "time"):
-            i += 1
-            continue
-        if name in ("nice", "ionice", "stdbuf"):
-            i += 1
-            while i < len(words) and words[i].startswith("-"):
-                takes = words[i] in ("-n", "--adjustment", "-c", "--class",
-                                     "-p", "-t", "-i", "-o", "-e")
-                i += 1
-                if takes and i < len(words) and not words[i].startswith("-"):
-                    i += 1
-            continue
-        if name == "timeout":
-            i += 1
-            while i < len(words) and words[i].startswith("-"):
-                takes = words[i] in ("-s", "--signal", "-k", "--kill-after")
-                i += 1
-                if takes:
-                    i += 1
-            if i < len(words) and not words[i].startswith("-"):
-                i += 1
-            continue
-        break
-    return words[i:]
-
-
-def env_runs_a_program(args, depth=0):
-    i = 0
-    while i < len(args):
-        arg = args[i]
-        if arg == "-" or arg.startswith("--"):
-            if arg == "--" or arg.startswith(("--unset=", "--chdir=")):
-                i += 1
-                continue
-            if arg == "--ignore-environment":
-                i += 1
-                continue
-            if arg in ("--unset", "--chdir"):
-                i += 2
-                continue
-            return False
-        if arg.startswith("-") and len(arg) > 1:
-            flag = arg[1:]
-            if "S" in flag:
-                return False
-            if flag in ("u", "C"):
-                i += 2
-                continue
-            if flag[-1] in ("u", "C"):
-                i += 1
-                continue
-            i += 1
-            continue
-        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", arg):
-            i += 1
-            continue
-        return depth < 8 and harmless(" ".join(args[i:]), depth + 1)
-    return False
-
-
-def harmless(seg, depth=0):
-    if proc_read(seg):
-        return False
-    words = words_of(seg)
-    if words is None:
-        return False
-    words = strip_wrappers(words)
-    if not words:
-        return True
-    name = words[0].rsplit("/", 1)[-1]
-    if interpreter(name):
-        return False
-    # A launcher can run an interpreter as its operand (`find -exec jq -n
-    # env`, `watch ruby -e …`), so the program in front is not the whole
-    # story.
-    if name in ("find", "xargs", "watch", "parallel") and any(
-        interpreter(word.rsplit("/", 1)[-1]) for word in words[1:]
-    ):
-        return False
-    args = words[1:]
-    flags = [a for a in args if a.startswith("-")]
-    operands = [a for a in args if not a.startswith(("-", "+"))]
-    if name == "set":
-        if not args:
-            return False
-        previous = ""
-        for arg in args:
-            if arg == "--":
-                return True
-            if arg.startswith(("-", "+")):
-                previous = arg
-                continue
-            if "o" in previous and not previous.startswith("+"):
-                previous = ""
-                continue
-            return False
-        return True
-    if name in ("export", "readonly", "local", "declare", "typeset"):
-        if any("p" in flag[1:] for flag in flags):
-            return False
-        if not operands:
-            functions_only = bool(flags) and all(
-                flag[1:] and set(flag[1:]) <= {"f", "F"} for flag in flags
-            )
-            return functions_only
-        return all(
-            re.match(r"^[A-Za-z_][A-Za-z0-9_]*(=.*)?$", a, re.S) for a in operands
-        )
-    if name == "env":
-        return env_runs_a_program(args, depth)
-    if name == "printenv":
-        return bool(operands) and all(
-            not credential(a) and "$" not in a and "`" not in a for a in operands
-        )
-    if name == "ps":
-        return not any(
-            not a.startswith("-") and a.isalpha() and "e" in a for a in args
-        )
-    return True
-
-
-for segment in re.split(r"&&|\|\||[;&|\n(){}]", cmd):
-    if segment.strip() and not harmless(segment):
-        sys.exit(1)
-sys.exit(0)
-' 2>/dev/null; then
+    if [[ "$ask_env" == 1 ]] && agent="$(_session_agent)" && [[ -n "$agent" ]] \
+        && printf '%s' "$input" | "$agent" policy-hook offline-allow 2>/dev/null; then
         rm -f "$body"
         exit 0
     fi
@@ -590,22 +360,14 @@ fi
 
 # Exit 0 only on a decision that is exactly "allow". Anything else — a deny, a
 # body that is not JSON, a decision of some other word, an empty body, or no
-# python3 to read it with — refuses. A 2xx alone is not a pass.
-decision="$(python3 -c 'import json,sys
-try:
-    print(json.load(sys.stdin).get("decision", ""))
-except Exception:
-    print("")' <"$body" 2>/dev/null || true)"
+# jq to read it with — refuses. A 2xx alone is not a pass.
+decision="$(jq -r 'if type == "object" and (.decision | type) == "string" then .decision else "" end' <"$body" 2>/dev/null || true)"
 if [[ "$decision" == "allow" ]]; then
     rm -f "$body"
     exit 0
 fi
 if [[ "$decision" == "deny" ]]; then
-    reason="$(python3 -c 'import json,sys
-try:
-    print(json.load(sys.stdin).get("reason", "") or "refused by project policy")
-except Exception:
-    print("refused by project policy")' <"$body" 2>/dev/null || echo "refused by project policy")"
+    reason="$(jq -r 'if type == "object" and (.reason | type) == "string" and .reason != "" then .reason else "refused by project policy" end' <"$body" 2>/dev/null || echo "refused by project policy")"
 else
     reason="vogt policy check unreadable; refusing a command the policy may cover"
 fi

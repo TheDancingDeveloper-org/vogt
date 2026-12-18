@@ -96,7 +96,7 @@ check_package() {
     prefix="$(active_prefix "$tool")"
     [ -x "$prefix/bin/$binary" ] || return 0
     actual="$(npm list --global --prefix="$prefix" --depth=0 --json "$package" 2>/dev/null \
-        | python3 -c 'import json,sys; data=json.load(sys.stdin); package=sys.argv[1]; print(data.get("dependencies",{}).get(package,{}).get("version", ""))' "$package" \
+        | jq -r --arg pkg "$package" '.dependencies[$pkg].version // ""' 2>/dev/null \
         || true)"
     # No version reported means the package is not installed here, not that it
     # is installed at the wrong version. A build with the CLIs off

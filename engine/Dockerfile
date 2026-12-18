@@ -250,10 +250,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     VOGT_PRODUCT_VERSION="${VOGT_PRODUCT_VERSION#v}" \
     VOGT_GIT_SHA="$VOGT_GIT_SHA" \
     VOGT_VERSION="${VOGT_VERSION:-${VOGT_PRODUCT_VERSION#v}}" \
-    cargo build --release -p vogt-engine-server -p vogt-core \
+    cargo build --release -p vogt-engine-server -p vogt-core -p vogt-session-agent \
     && cp target/release/vogt-engine /usr/local/bin/vogt-engine \
     && cp target/release/vogt-core /usr/local/bin/vogt-core \
-    && strip /usr/local/bin/vogt-engine /usr/local/bin/vogt-core
+    && cp target/release/vogt-session-agent /usr/local/bin/vogt-session-agent \
+    && strip /usr/local/bin/vogt-engine /usr/local/bin/vogt-core /usr/local/bin/vogt-session-agent
 
 # ─── Stage 3: the shipped image ─────────────────────────────────────────────
 #
@@ -622,6 +623,7 @@ RUN set -eu; \
 # mounts in stage 2 mean we have to copy out of /usr/local/bin, not /app).
 COPY --from=server-build /usr/local/bin/vogt-engine /usr/local/bin/vogt-engine
 COPY --from=server-build /usr/local/bin/vogt-core /usr/local/bin/vogt-core
+COPY --from=server-build /usr/local/bin/vogt-session-agent /usr/local/bin/vogt-session-agent
 COPY --from=python-core /opt/vogt /opt/vogt
 # The venv is appended, not prepended. Python installs its own `vogt-mcp`
 # console script into the venv, and putting the venv first made `command -v
@@ -645,7 +647,7 @@ COPY --from=python-core /opt/vogt /opt/vogt
 # by name. The venv stays last so `vogt-mcp` remains the engine script in
 # /usr/local/bin rather than the Python console script.
 ENV PATH="/opt/vogt/bin:${PATH}:/opt/vogt/.venv/bin"
-RUN chmod +x /usr/local/bin/vogt-engine /usr/local/bin/vogt-core
+RUN chmod +x /usr/local/bin/vogt-engine /usr/local/bin/vogt-core /usr/local/bin/vogt-session-agent
 
 # The other half is the Rust core, built in `server-build` and copied above, so
 # nothing is lifted from another image. Three names on PATH, all one binary:

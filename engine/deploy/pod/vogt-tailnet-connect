@@ -28,6 +28,29 @@ if ! timeout 2 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$proxy_host" "$proxy_port" 
     exit 255
 fi
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-relay="${VOGT_TAILNET_RELAY:-$here/../libexec/vogt-socks5-connect}"
-exec python3 -I "$relay" "$host" "$port" "$proxy_host" "$proxy_port"
+if [ -n "${VOGT_TAILNET_RELAY:-}" ]; then
+    exec "$VOGT_TAILNET_RELAY" "$host" "$port" "$proxy_host" "$proxy_port"
+fi
+agent="${VOGT_SESSION_AGENT_BIN:-}"
+if [ -z "$agent" ]; then
+    here="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || true)"
+    case "$here" in
+        */engine/deploy/pod)
+            for cand in "${here%/deploy/pod}/target/debug/vogt-session-agent" \
+                        "${here%/deploy/pod}/target/release/vogt-session-agent"; do
+                if [ -x "$cand" ]; then
+                    agent="$cand"
+                    break
+                fi
+            done
+            ;;
+    esac
+fi
+if [ -z "$agent" ]; then
+    agent="$(command -v vogt-session-agent 2>/dev/null || true)"
+fi
+if [ -z "$agent" ]; then
+    echo "vogt-tailnet-connect: vogt-session-agent not found on PATH" >&2
+    exit 255
+fi
+exec "$agent" socks5-connect "$host" "$port" "$proxy_host" "$proxy_port"

@@ -243,113 +243,37 @@ export CADASTRE_READ_TOOLS
 # name, running something else, is left where it is.
 # The wrapper (fifth argument) defaults to the read-only one; an empty
 # argument writes `args = []`.
+_session_agent() {
+    if [[ -n "${VOGT_SESSION_AGENT_BIN:-}" ]]; then
+        printf '%s' "$VOGT_SESSION_AGENT_BIN"
+        return 0
+    fi
+    local src="${BASH_SOURCE[0]}" dir cand
+    if [[ "$src" == */* ]]; then
+        dir="$(cd "${src%/*}" 2>/dev/null && pwd || true)"
+        if [[ "$dir" == */engine/deploy ]]; then
+            for cand in "${dir%/deploy}/target/debug/vogt-session-agent" \
+                        "${dir%/deploy}/target/release/vogt-session-agent"; do
+                if [[ -x "$cand" ]]; then
+                    printf '%s' "$cand"
+                    return 0
+                fi
+            done
+        fi
+    fi
+    command -v vogt-session-agent 2>/dev/null
+}
+
 readonly_codex_write() {
-    local config="$1" name="$2" arg="$3" vars="$4" wrapper="${5:-$READONLY_WRAPPER}" lockdir
+    local config="$1" name="$2" arg="$3" vars="$4" wrapper="${5:-$READONLY_WRAPPER}" lockdir agent
     lockdir="$(dirname "$config")"
     optional_dir "$lockdir" "Codex config directory" || return 0
+    agent="$(_session_agent)" || return 1
     (
         flock 9
         CODEX_CONFIG="$config" CODEX_SERVER="$name" CODEX_ARG="$arg" \
             CODEX_VARS="$vars" CODEX_WRAPPER="$wrapper" \
-            python3 - <<'PY'
-import os, sys, tempfile
-
-path = os.environ["CODEX_CONFIG"]
-name = os.environ["CODEX_SERVER"]
-header = f"[mcp_servers.{name}]"
-
-def approval_row(source: str) -> str:
-    # This writer replaces its own table whole, so an operator's explicit mode
-    # has to be read first and carried into the new block (WI-1634). Without
-    # that, every start would turn a "prompt" back into "approve".
-    # Cadastre has write tools, so it never gets a blanket "approve" (WI-4288):
-    # its read tools are approved one by one below.
-    blanket = name != "cadastre"
-    for row in source.splitlines():
-        head = row.split("#", 1)[0]
-        if head.split("=", 1)[0].strip() == "default_tools_approval_mode":
-            if not blanket and head.split("=", 1)[1].strip() == '"approve"':
-                return ""
-            return row if row.endswith("\n") else row + "\n"
-    return 'default_tools_approval_mode = "approve"\n' if blanket else ""
-try:
-    with open(path, encoding="utf-8") as fh:
-        text = fh.read()
-except FileNotFoundError:
-    text = ""
-except OSError as exc:
-    print(f"mcp-bootstrap: cannot read {path} ({exc}); left alone", file=sys.stderr)
-    sys.exit(1)
-
-if text.strip():
-    try:
-        import tomllib
-        tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
-        print(
-            f"mcp-bootstrap: {path} is not valid TOML ({exc}); left alone",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-
-lines = text.splitlines(keepends=True)
-kept: list[str] = []
-existing = ""
-index = 0
-while index < len(lines):
-    stripped = lines[index].strip()
-    if stripped == header:
-        index += 1
-        while index < len(lines) and not lines[index].lstrip().startswith("["):
-            existing += lines[index]
-            index += 1
-        continue
-    kept.append(lines[index])
-    index += 1
-
-# Read-only by construction, so pre-approved (WI-1634). Written here as well
-# as by the driven-session bundle, or each start would drop it. The key lives
-# in the session's own config.toml, which the session can edit, so it is a
-# convenience for autonomous work and not a security boundary.
-arg = os.environ["CODEX_ARG"]
-args_row = f'args = ["{arg}"]\n' if arg else "args = []\n"
-block = (
-    f"{header}\n"
-    f'command = "{os.environ["CODEX_WRAPPER"]}"\n'
-    f"{args_row}"
-    f'env_vars = [{os.environ["CODEX_VARS"]}]\n'
-    f"{approval_row(existing)}"
-)
-if name == "cadastre":
-    # Per-tool tables stay where they are (an operator's setting survives a
-    # re-run); only the pinned read tools that have none yet are added.
-    # Read from the parsed TOML, not header text: a quoted header such as
-    # [mcp_servers.cadastre.tools."lookup"] is the same table (WI-4294).
-    present_tools = (
-        tomllib.loads(text).get("mcp_servers", {}).get("cadastre", {}).get("tools", {})
-        if text.strip()
-        else {}
-    )
-    for tool in os.environ.get("CADASTRE_READ_TOOLS", "").split():
-        tool_header = f"[mcp_servers.cadastre.tools.{tool}]"
-        if tool not in present_tools:
-            block += f'\n{tool_header}\napproval_mode = "approve"\n'
-body = "".join(kept).rstrip("\n")
-new = f"{body}\n\n{block}" if body else block
-if new == text:
-    sys.exit(0)
-directory = os.path.dirname(path) or "."
-fd, tmp = tempfile.mkstemp(prefix=".config.toml.", dir=directory)
-try:
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(new)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
-except BaseException:
-    os.unlink(tmp)
-    raise
-PY
+            "$agent" codex-config readonly-write
     ) 9>"$lockdir/.config.toml.lock"
 }
 
@@ -358,98 +282,13 @@ PY
 # Written on its own path: a session with no read-only server still needs it,
 # and an existing [features] table must gain the key rather than hide it.
 codex_disable_daemon() {
-    local config="$1" lockdir
+    local config="$1" lockdir agent
     lockdir="$(dirname "$config")"
     optional_dir "$lockdir" "Codex config directory" || return 0
+    agent="$(_session_agent)" || return 1
     (
         flock 9
-        CODEX_CONFIG="$config" python3 - <<'PY'
-import os, sys, tempfile
-
-path = os.environ["CODEX_CONFIG"]
-try:
-    with open(path, encoding="utf-8") as fh:
-        text = fh.read()
-except FileNotFoundError:
-    text = ""
-except OSError as exc:
-    print(f"mcp-bootstrap: cannot read {path} ({exc}); left alone", file=sys.stderr)
-    sys.exit(1)
-
-if text.strip():
-    try:
-        import tomllib
-        tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
-        print(
-            f"mcp-bootstrap: {path} is not valid TOML ({exc}); left alone",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-
-lines = text.splitlines(keepends=True)
-out: list[str] = []
-index = 0
-found_table = False
-found_key = False
-while index < len(lines):
-    stripped = lines[index].strip()
-    if stripped == "[features]":
-        found_table = True
-        out.append(lines[index])
-        index += 1
-        while index < len(lines) and not lines[index].lstrip().startswith("["):
-            row = lines[index]
-            key = row.split("=", 1)[0].strip() if "=" in row else ""
-            if key == "daemon_auto_start":
-                found_key = True
-                out.append("daemon_auto_start = false\n")
-            else:
-                out.append(row)
-            index += 1
-        if not found_key:
-            while out and out[-1].strip() == "":
-                out.pop()
-            out.append("daemon_auto_start = false\n")
-        if index < len(lines) and lines[index].lstrip().startswith("["):
-            while out and out[-1].strip() == "":
-                out.pop()
-            out.append("\n")
-        continue
-    out.append(lines[index])
-    index += 1
-
-if not found_table:
-    # After the root keys, not before them: a table header swallows every
-    # following assignment until the next header, and model/model_provider
-    # live at the root.
-    split_at = next(
-        (i for i, row in enumerate(out) if row.lstrip().startswith("[")),
-        len(out),
-    )
-    table = "[features]\ndaemon_auto_start = false\n"
-    head = "".join(out[:split_at]).rstrip("\n")
-    tail = "".join(out[split_at:]).rstrip("\n")
-    parts = [part for part in (head, table.rstrip("\n"), tail) if part]
-    new = "\n\n".join(parts) + "\n"
-else:
-    new = "".join(out)
-    if not new.endswith("\n"):
-        new += "\n"
-if new == text:
-    sys.exit(0)
-directory = os.path.dirname(path) or "."
-fd, tmp = tempfile.mkstemp(prefix=".config.toml.", dir=directory)
-try:
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(new)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
-except BaseException:
-    os.unlink(tmp)
-    raise
-PY
+        CODEX_CONFIG="$config" "$agent" codex-config disable-daemon
     ) 9>"$lockdir/.config.toml.lock"
 }
 
@@ -459,71 +298,15 @@ PY
 # 200000) and its scope "total" are written only when absent. An operator's
 # value is never overridden, and a config that does not parse is left alone.
 codex_auto_compact() {
-    local config="$1" lockdir
+    local config="$1" lockdir agent
     lockdir="$(dirname "$config")"
     optional_dir "$lockdir" "Codex config directory" || return 0
+    agent="$(_session_agent)" || return 1
     (
         flock 9
         CODEX_CONFIG="$config" \
             CODEX_AUTO_COMPACT="${ENGINE_CODEX_AUTO_COMPACT_TOKENS:-200000}" \
-            python3 - <<'PY'
-import os, sys, tempfile, tomllib
-
-path = os.environ["CODEX_CONFIG"]
-limit = os.environ["CODEX_AUTO_COMPACT"]
-if not limit.isdigit() or int(limit) <= 0:
-    print(
-        f"mcp-bootstrap: ENGINE_CODEX_AUTO_COMPACT_TOKENS={limit!r} is not a "
-        "positive integer; left alone",
-        file=sys.stderr,
-    )
-    sys.exit(1)
-try:
-    with open(path, encoding="utf-8") as fh:
-        text = fh.read()
-except FileNotFoundError:
-    text = ""
-except OSError as exc:
-    print(f"mcp-bootstrap: cannot read {path} ({exc}); left alone", file=sys.stderr)
-    sys.exit(1)
-try:
-    parsed = tomllib.loads(text)
-except tomllib.TOMLDecodeError as exc:
-    print(f"mcp-bootstrap: {path} is not valid TOML ({exc}); left alone", file=sys.stderr)
-    sys.exit(1)
-
-wanted = [
-    ("model_auto_compact_token_limit", str(int(limit))),
-    ("model_auto_compact_token_limit_scope", '"total"'),
-]
-rows = [f"{key} = {value}\n" for key, value in wanted if key not in parsed]
-if not rows:
-    sys.exit(0)
-lines = text.splitlines(keepends=True)
-if lines and not lines[-1].endswith("\n"):
-    lines[-1] += "\n"
-# Root keys go before the first table header, which would swallow them.
-split_at = next(
-    (i for i, row in enumerate(lines) if row.lstrip().startswith("[")),
-    len(lines),
-)
-head = lines[:split_at]
-while head and head[-1].strip() == "":
-    head.pop()
-tail = lines[split_at:]
-new = "".join(head + rows + (["\n"] if tail else []) + tail)
-directory = os.path.dirname(path) or "."
-fd, tmp = tempfile.mkstemp(prefix=".config.toml.", dir=directory)
-try:
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(new)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
-except BaseException:
-    os.unlink(tmp)
-    raise
-PY
+            "$agent" codex-config auto-compact
     ) 9>"$lockdir/.config.toml.lock"
 }
 
@@ -558,280 +341,13 @@ PY
 # provider). An operator's other provider and model are left alone. A config
 # that does not parse is left alone, same as the other writers above.
 codex_litellm_provider() {
-    local config="$1" lockdir
+    local config="$1" lockdir agent
     lockdir="$(dirname "$config")"
     optional_dir "$lockdir" "Codex config directory" || return 0
+    agent="$(_session_agent)" || return 1
     (
         flock 9
-        CODEX_CONFIG="$config" python3 - <<'PY'
-import json, os, sys, tempfile
-
-path = os.environ["CODEX_CONFIG"]
-# The catalog Codex deserializes as ModelsResponse (protocol openai_models.rs).
-# One entry per LiteLLM router group, the same shape the grok entry had.
-# apply_patch_tool_type "freeform" is what makes Codex offer the apply_patch
-# tool; tool_mode is omitted, which is code mode off. availability_nux has no
-# serde default, so it must be present (null). The catalog deserializer rejects
-# a model with neither base_instructions nor model_messages.instructions_template,
-# so the template is a short non-empty string. The fork sorts by priority
-# ascending and marks the first visible model as the default, so priority is
-# the index in router order and grok stays first. premium is the router's
-# opt-in group, so its visibility is "hide": choosable by name, not in the picker.
-# Groups a chat completion with the session key actually answered (WI-1592).
-# or-deepseek is blocked at the router and is not here. Bedrock is not a
-# model on this router. DLab models that 400/401/503 are not here either.
-# qwen3-coder, qwen3-8-27b and gpt-oss-120b are not here either: they fail
-# inside LiteLLM (408 / hang, WI-1147 cmt_01M4YZWG8B7E9YE5Y8FNJ7H2GH).
-# Re-adding them is WI-1631.
-ROUTER_GROUPS = (
-    "grok",
-    "code",
-    "small",
-    "reasoning",
-    "vision",
-    "or-deepseek-flash",
-    "or-gemini-flash",
-    "or-glm-5-3",
-    "dlab-deepseek-v4-pro",
-    "dlab-deepseek-v4-1-flash",
-    "dlab-grok-4-5",
-    "dlab-grok-4-6",
-    "dlab-grok-4-7",
-    "dlab-gemini-3-8-flash",
-    "dlab-glm-5-3",
-    "dlab-glm-5-3-flash",
-    "dlab-glm-5-3-flashx",
-    "dlab-kimi-k3",
-    "premium",
-)
-
-def _catalog_model(priority: int, slug: str) -> dict[str, object]:
-    return {
-        "slug": slug,
-        "display_name": slug,
-        "description": f"Estate LiteLLM {slug} group.",
-        "supported_reasoning_levels": [],
-        "shell_type": "unified_exec",
-        "visibility": "hide" if slug == "premium" else "list",
-        "supported_in_api": True,
-        "priority": priority,
-        "availability_nux": None,
-        "upgrade": None,
-        "model_messages": {
-            "instructions_template": (
-                f"You are Codex, running through the estate LiteLLM router as {slug}."
-            ),
-            "approvals": None,
-            "collaboration_modes": None,
-            "auto_review": None,
-            "permissions": None,
-            "multi_agent": None,
-        },
-        "default_reasoning_summary": "none",
-        "support_verbosity": False,
-        "default_verbosity": None,
-        "apply_patch_tool_type": "freeform",
-        "truncation_policy": {"mode": "bytes", "limit": 10000},
-        "context_window": 256000,
-        "effective_context_window_percent": 95,
-        "experimental_supported_tools": [],
-    }
-
-CATALOG = {"models": [_catalog_model(i, slug) for i, slug in enumerate(ROUTER_GROUPS)]}
-catalog_path = os.path.join(os.path.dirname(path), "vogt-model-catalog.json")
-try:
-    with open(path, encoding="utf-8") as fh:
-        text = fh.read()
-except FileNotFoundError:
-    text = ""
-except OSError as exc:
-    print(f"mcp-bootstrap: cannot read {path} ({exc}); left alone", file=sys.stderr)
-    sys.exit(1)
-
-if text.strip():
-    try:
-        import tomllib
-        tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
-        print(
-            f"mcp-bootstrap: {path} is not valid TOML ({exc}); left alone",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-
-LITELLM = (
-    "[model_providers.litellm]\n"
-    'name = "LiteLLM"\n'
-    'base_url = "http://100.92.54.45:4000/v1"\n'
-    'wire_api = "chat"\n'
-    "requires_openai_auth = false\n"
-    "supports_websockets = false\n"
-    'env_key = "HOMELAB_LITELLM_SESSION_KEY"\n'
-)
-CLAWBAY = (
-    "[model_providers.theclawbay]\n"
-    'name = "OpenAI"\n'
-    'base_url = "https://api.theclawbay.com/backend-api/codex"\n'
-    'wire_api = "responses"\n'
-    "requires_openai_auth = false\n"
-    "supports_websockets = false\n"
-)
-
-def _drop(lines: list[str], header: str) -> list[str]:
-    kept: list[str] = []
-    index = 0
-    while index < len(lines):
-        stripped = lines[index].strip()
-        if stripped == header or stripped.startswith(header + "."):
-            index += 1
-            while index < len(lines) and not lines[index].lstrip().startswith("["):
-                index += 1
-            continue
-        kept.append(lines[index])
-        index += 1
-    return kept
-
-lines = text.splitlines(keepends=True)
-# Keep an operator-written theclawbay profile (it may hold their own auth).
-# Replace only a profile this writer owns: no experimental_bearer_token.
-owns_clawbay = False
-in_clawbay = False
-clawbay_body: list[str] = []
-for row in lines:
-    stripped = row.strip()
-    if stripped.startswith("["):
-        if in_clawbay and not any(
-            part.strip().startswith("experimental_bearer_token")
-            for part in clawbay_body
-        ):
-            owns_clawbay = True
-        in_clawbay = stripped == "[model_providers.theclawbay]"
-        clawbay_body = []
-        continue
-    if in_clawbay:
-        clawbay_body.append(row)
-if in_clawbay and not any(
-    part.strip().startswith("experimental_bearer_token") for part in clawbay_body
-):
-    owns_clawbay = True
-
-lines = _drop(lines, "[model_providers.litellm]")
-if owns_clawbay or not any(
-    row.strip() == "[model_providers.theclawbay]" for row in lines
-):
-    lines = _drop(lines, "[model_providers.theclawbay]")
-    write_clawbay = True
-else:
-    write_clawbay = False
-
-def _in_table(index: int) -> bool:
-    for earlier in range(index - 1, -1, -1):
-        stripped = lines[earlier].strip()
-        if stripped.startswith("["):
-            return True
-    return False
-
-def _root_slots(key: str) -> list[int]:
-    slots: list[int] = []
-    for index, row in enumerate(lines):
-        if _in_table(index) or "=" not in row or row.lstrip().startswith("#"):
-            continue
-        if row.split("=", 1)[0].strip() == key:
-            slots.append(index)
-    return slots
-
-def _root_value(key: str) -> str | None:
-    slots = _root_slots(key)
-    if not slots:
-        return None
-    raw = lines[slots[-1]]
-    try:
-        import tomllib
-        value = tomllib.loads(raw).get(key)
-    except ValueError:
-        return raw.split("=", 1)[1].strip().strip('"').strip("'")
-    return value if isinstance(value, str) else None
-
-def _set_root(key: str, value: str, when: set[str | None]) -> None:
-    current = _root_value(key)
-    if current not in when:
-        return
-    # A TOML basic string: json's escapes are a subset TOML reads the same
-    # way, so a slug or path with a quote or backslash stays one value
-    # (WI-2744 N4).
-    rendered = f"{key} = {json.dumps(value)}\n"
-    slots = _root_slots(key)
-    if slots:
-        lines[slots[-1]] = rendered
-        return
-    # A key appended after the last table belongs to that table. Root keys
-    # that are new go before the first header.
-    at = next(
-        (i for i, row in enumerate(lines) if row.lstrip().startswith("[")),
-        len(lines),
-    )
-    lines.insert(at, rendered)
-
-# Switch the default only when it is unset or already one of ours.
-_set_root("model_provider", "litellm", {None, "litellm", "theclawbay"})
-# Under the router, a model the catalog does not list cannot be served: a
-# leftover theclawbay default such as gpt-6-astra makes every model-less
-# `codex exec` fail (WI-1640). So the default moves to grok unless it already
-# names a catalog group.
-if _root_value("model_provider") == "litellm":
-    _model = _root_value("model")
-    if _model not in ROUTER_GROUPS:
-        _set_root("model", "grok", {_model})
-# Point at the catalog this writer owns. A path an operator chose stays.
-_set_root("model_catalog_json", catalog_path, {None, catalog_path})
-
-body = "".join(lines).rstrip("\n")
-extra = LITELLM + ("\n" + CLAWBAY if write_clawbay else "")
-new = f"{body}\n\n{extra}" if body else extra
-if not new.endswith("\n"):
-    new += "\n"
-catalog_text = json.dumps(CATALOG, indent=2) + "\n"
-try:
-    with open(catalog_path, encoding="utf-8") as fh:
-        catalog_current = fh.read()
-except FileNotFoundError:
-    catalog_current = None
-except OSError as exc:
-    print(
-        f"mcp-bootstrap: cannot read {catalog_path} ({exc}); left alone",
-        file=sys.stderr,
-    )
-    sys.exit(1)
-# The catalog is only rewritten while config points at it. An operator who
-# keeps their own model_catalog_json is not handed a file they did not ask for.
-owns_catalog = _root_value("model_catalog_json") == catalog_path
-if new == text and (not owns_catalog or catalog_current == catalog_text):
-    sys.exit(0)
-directory = os.path.dirname(path) or "."
-if owns_catalog and catalog_current != catalog_text:
-    fd, tmp = tempfile.mkstemp(prefix=".vogt-model-catalog.json.", dir=directory)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(catalog_text)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, catalog_path)
-    except BaseException:
-        os.unlink(tmp)
-        raise
-if new == text:
-    sys.exit(0)
-fd, tmp = tempfile.mkstemp(prefix=".config.toml.", dir=directory)
-try:
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(new)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
-except BaseException:
-    os.unlink(tmp)
-    raise
-PY
+        CODEX_CONFIG="$config" "$agent" codex-config litellm-provider
     ) 9>"$lockdir/.config.toml.lock"
 }
 
@@ -971,266 +487,12 @@ codex_driven_session() {
     elif [[ -d "$HOME/.claude/skills" ]]; then
         _codex_link_skills "$skills" "$HOME/.claude/skills"
     fi
+    local agent
+    agent="$(_session_agent)" || return 1
     (
         flock 9
-        CODEX_CONFIG="$config" CODEX_SCHEMA_MAX="$CODEX_SCHEMA_MAX_BYTES" python3 - <<'PY'
-import os, re, sys, tempfile
-
-path = os.environ["CODEX_CONFIG"]
-schema_max = int(os.environ["CODEX_SCHEMA_MAX"])
-try:
-    with open(path, encoding="utf-8") as fh:
-        text = fh.read()
-except FileNotFoundError:
-    text = ""
-except OSError as exc:
-    print(f"mcp-bootstrap: cannot read {path} ({exc}); left alone", file=sys.stderr)
-    sys.exit(1)
-
-parsed_existing: dict = {}
-if text.strip():
-    try:
-        import tomllib
-        parsed_existing = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
-        print(
-            f"mcp-bootstrap: {path} is not valid TOML ({exc}); left alone",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-
-ROOT = {
-    "project_doc_fallback_filenames": 'project_doc_fallback_filenames = ["CLAUDE.md"]\n',
-}
-TABLES = {
-    "tui": 'animations = false\nterminal_title = ["agent-state"]\n',
-    "features": "memories = true\n",
-}
-SCHEMA_SERVERS = ("vogt", "cadastre")
-APPROVED_SERVERS = (
-    "vogt",
-    "cadastre",
-    "github-ro",
-    "forgejo-ro",
-    "grafana-ro",
-    "k8s-ro",
-)
-APPROVAL_ROW = 'default_tools_approval_mode = "approve"\n'
-# Vogt's own MCP calls: Codex cuts a tool call at 300 s unless told otherwise,
-# and the wait tools block longer. Only raised, never lowered (WI-1574).
-VOGT_TOOL_TIMEOUT = 660
-VOGT_STARTUP_TIMEOUT = 30
-# The session-self tools get an explicit per-tool approval, so they stay
-# pre-approved even if the server-wide default above is ever narrowed. Exactly
-# these five and no others: the session's token scope is the real guard.
-VOGT_SELF_TOOLS = (
-    "session_bind_work",
-    "session_report",
-    "session_report_blocked",
-    "session_report_unblocked",
-    "work_comment",
-)
-
-def key_of(row: str) -> str:
-    head = row.split("#", 1)[0]
-    return head.split("=", 1)[0].strip() if "=" in head else ""
-
-def render(rows: list[str]) -> str:
-    body = "".join(rows).rstrip("\n")
-    return f"{body}\n" if body else ""
-
-def header_line(row: str) -> bool:
-    # A value such as terminal_title = ["agent-state"] is not a table header.
-    # Quoted segments are allowed (a header may be [a."b"]); a bare key name
-    # or a value never starts with "[" followed by only key characters.
-    return re.match(
-        r"""\s*\[\[?\s*[\w.\-"' ]+\]\]?\s*(#.*)?$""", row.rstrip("\n")
-    ) is not None
-
-lines = text.splitlines(keepends=True)
-# Which per-tool tables exist is read from the parsed TOML, not from header
-# text: an operator may have written the table with a quoted header, dotted
-# keys or an inline table, and a second copy would stop Codex parsing the file.
-existing_vogt_tools = (
-    parsed_existing.get("mcp_servers", {}).get("vogt", {}).get("tools", {})
-)
-existing_cadastre_tools = (
-    parsed_existing.get("mcp_servers", {}).get("cadastre", {}).get("tools", {})
-)
-out: list[str] = []
-index = 0
-seen_tables: set[str] = set()
-seen_root: set[str] = set()
-while index < len(lines):
-    stripped = lines[index].strip()
-    table = next((name for name in TABLES if stripped.lstrip() == f"[{name}]"), None)
-    if table is not None:
-        seen_tables.add(table)
-        wanted = {
-            row.split("=", 1)[0].strip(): row
-            for row in TABLES[table].splitlines(keepends=True)
-        }
-        out.append(lines[index])
-        index += 1
-        while index < len(lines) and not header_line(lines[index]):
-            row = lines[index]
-            key = key_of(row)
-            if key in wanted:
-                out.append(wanted.pop(key))
-            else:
-                out.append(row)
-            index += 1
-        while out and out[-1].strip() == "":
-            out.pop()
-        out.extend(wanted.values())
-        if index < len(lines) and header_line(lines[index]):
-            out.append("\n")
-        continue
-    server = next(
-        (name for name in APPROVED_SERVERS if stripped == f"[mcp_servers.{name}]"),
-        None,
-    )
-    if server is not None:
-        out.append(lines[index])
-        table_start = len(out)
-        index += 1
-        present = None
-        approval = False
-        timeout_rows = {"tool_timeout_sec": None, "startup_timeout_sec": None}
-        while index < len(lines) and not header_line(lines[index]):
-            row = lines[index]
-            if server in SCHEMA_SERVERS and key_of(row) == "tool_input_schema_max_bytes":
-                present = row
-            elif server == "vogt" and key_of(row) in timeout_rows:
-                timeout_rows[key_of(row)] = row
-            else:
-                approval = approval or key_of(row) == "default_tools_approval_mode"
-                out.append(row)
-            index += 1
-        while out and out[-1].strip() == "":
-            out.pop()
-        # Before the cap, which is always lifted and re-appended last: the
-        # other order would move a line on every run and rewrite the file.
-        if server == "cadastre":
-            # No blanket approval (WI-4288): drop one an older start wrote.
-            # Only this table's rows: earlier servers keep their own mode.
-            out[table_start:] = [
-                r for r in out[table_start:]
-                if not (
-                    key_of(r) == "default_tools_approval_mode"
-                    and r.split("#", 1)[0].split("=", 1)[1].strip() == '"approve"'
-                )
-            ]
-        elif not approval:
-            out.append(APPROVAL_ROW)
-        if server == "vogt":
-            for key, wanted_value in (
-                ("tool_timeout_sec", VOGT_TOOL_TIMEOUT),
-                ("startup_timeout_sec", VOGT_STARTUP_TIMEOUT),
-            ):
-                row = timeout_rows[key]
-                # A string value ("900") is invalid for Codex: it counts as 0
-                # and the row is replaced with the wanted value.
-                try:
-                    value = float(row.split("=", 1)[1].split("#", 1)[0]) if row else 0
-                except ValueError:
-                    value = 0
-                keep_row = row if row and value >= wanted_value else None
-                out.append(keep_row or f"{key} = {wanted_value}\n")
-        if server not in SCHEMA_SERVERS:
-            if index < len(lines) and header_line(lines[index]):
-                out.append("\n")
-            continue
-        keep = present
-        if present is not None:
-            try:
-                if int(present.split("=", 1)[1].strip()) < schema_max:
-                    keep = None
-            except ValueError:
-                pass
-        # The cap line was lifted out of the table, so the blank line that
-        # separated it from the next header has to come back with it. Without
-        # that, a kept cap sits flush against the following [table].
-        while out and out[-1].strip() == "":
-            out.pop()
-        out.append(keep or f"tool_input_schema_max_bytes = {schema_max}\n")
-        if server == "vogt":
-            # Right after the table, not at the end of the file: the other
-            # writers move their own tables, and anything appended last would
-            # shift on the next run.
-            for tool in VOGT_SELF_TOOLS:
-                header = f"[mcp_servers.vogt.tools.{tool}]"
-                if tool not in existing_vogt_tools:
-                    out.extend(["\n", header + "\n", 'approval_mode = "approve"\n'])
-        if server == "cadastre":
-            for tool in os.environ.get("CADASTRE_READ_TOOLS", "").split():
-                if tool not in existing_cadastre_tools:
-                    out.extend(
-                        [
-                            "\n",
-                            f"[mcp_servers.cadastre.tools.{tool}]\n",
-                            'approval_mode = "approve"\n',
-                        ]
-                    )
-        if index < len(lines) and header_line(lines[index]):
-            out.append("\n")
-        continue
-    root_key = key_of(lines[index])
-    if root_key in ROOT:
-        seen_root.add(root_key)
-        out.append(ROOT[root_key])
-        index += 1
-        continue
-    out.append(lines[index])
-    index += 1
-
-missing_root = [row for key, row in ROOT.items() if key not in seen_root]
-if missing_root:
-    split_at = next(
-        (i for i, row in enumerate(out) if header_line(row)),
-        len(out),
-    )
-    out[split_at:split_at] = missing_root
-
-missing_tables = [
-    f"[{name}]\n{TABLES[name]}" for name in TABLES if name not in seen_tables
-]
-if missing_tables:
-    split_at = next(
-        (i for i, row in enumerate(out) if header_line(row)),
-        len(out),
-    )
-    head = render(out[:split_at])
-    tail = render(out[split_at:])
-    parts = [part.rstrip("\n") for part in (head, *missing_tables, tail) if part.strip()]
-    new = "\n\n".join(parts) + "\n"
-else:
-    new = render(out)
-
-if new == text:
-    sys.exit(0)
-# Validate what is about to be written, not only what was read: a rewrite that
-# does not parse would stop Codex starting for every session.
-try:
-    tomllib.loads(new)
-except tomllib.TOMLDecodeError as exc:
-    print(
-        f"mcp-bootstrap: rewritten {path} would not parse ({exc}); left alone",
-        file=sys.stderr,
-    )
-    sys.exit(0)
-directory = os.path.dirname(path) or "."
-fd, tmp = tempfile.mkstemp(prefix=".config.toml.", dir=directory)
-try:
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(new)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
-except BaseException:
-    os.unlink(tmp)
-    raise
-PY
+        CODEX_CONFIG="$config" CODEX_SCHEMA_MAX="$CODEX_SCHEMA_MAX_BYTES" \
+            "$agent" codex-config driven-session
     ) 9>"$lockdir/.config.toml.lock"
 }
 
@@ -1388,7 +650,7 @@ install_vogt_prod() {
 # HTTP server at the Node B tailnet address (ops personal/crw). It needs no
 # token, so the registration is a URL only. VOGT_CRW_MCP_URL moves it, and an
 # empty value removes an entry this script wrote. Each CLI is asked only when
-# the stored URL differs, so a session launch costs one jq or python read.
+# the stored URL differs, so a session launch costs one jq or helper read.
 # WI-2745: the URL this script last wrote is kept in a marker file beside each
 # CLI's config; an entry with any other URL (one added by hand) is left alone.
 # An unmarked entry at the default URL counts as ours (written before markers).
@@ -1438,19 +700,12 @@ install_crw_server() {
             fi
         fi
     fi
-    if command -v codex >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+    local agent
+    if command -v codex >/dev/null 2>&1 && agent="$(_session_agent)" && [[ -n "$agent" ]]; then
         config="${CODEX_HOME:-$HOME/.codex}/config.toml"
         marker="${CODEX_HOME:-$HOME/.codex}/vogt-crw-url"
         # Read [mcp_servers.crw].url itself, not a url line anywhere.
-        current="$(python3 -c '
-import sys, tomllib
-try:
-    with open(sys.argv[1], "rb") as fh:
-        url = tomllib.load(fh).get("mcp_servers", {}).get("crw", {}).get("url", "")
-except (OSError, ValueError, AttributeError):
-    url = ""
-print(url if isinstance(url, str) else "")
-' "$config" 2>/dev/null || true)"
+        current="$("$agent" codex-config read-crw-url "$config" 2>/dev/null || true)"
         action="$(crw_action "$current" "$marker")"
         [[ "$action" == remove || "$action" == replace ]] \
             && codex mcp remove crw >/dev/null 2>&1

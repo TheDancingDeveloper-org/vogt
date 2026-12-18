@@ -115,32 +115,30 @@ fi
 # before any session can run Claude Code and race this write. Best effort —
 # a config this cannot parse is left exactly as it was. Opt out with
 # ENGINE_AGENT_QUIET_ONBOARDING=0.
-if [[ "${ENGINE_AGENT_QUIET_ONBOARDING:-1}" != "0" ]] && command -v python3 >/dev/null 2>&1; then
-    python3 - "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" <<'PY' || echo "agent-onboarding: could not update Claude Code's global config; continuing" >&2
-import json, os, sys, tempfile
-path = sys.argv[1]
-try:
-    with open(path, encoding="utf-8") as fh:
-        config = json.load(fh)
-except FileNotFoundError:
-    config = {}
-if not isinstance(config, dict):
-    sys.exit(0)
-setup = config.get("autoModeEnvSetup")
-setup = dict(setup) if isinstance(setup, dict) else {}
-if setup.get("dismissed") is True:
-    sys.exit(0)
-setup["dismissed"] = True
-config["autoModeEnvSetup"] = setup
-directory = os.path.dirname(os.path.abspath(path))
-os.makedirs(directory, exist_ok=True)
-fd, tmp = tempfile.mkstemp(dir=directory, prefix=".claude.json.")
-with os.fdopen(fd, "w", encoding="utf-8") as fh:
-    json.dump(config, fh, indent=2)
-if os.path.exists(path):
-    os.chmod(tmp, os.stat(path).st_mode & 0o777)
-os.replace(tmp, path)
-PY
+if [[ "${ENGINE_AGENT_QUIET_ONBOARDING:-1}" != "0" ]] && command -v jq >/dev/null 2>&1; then
+    (
+        set -euo pipefail
+        config="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
+        if [[ -f "$config" ]]; then
+            existing="$(cat "$config")"
+        else
+            existing="{}"
+        fi
+        updated="$(printf '%s' "$existing" | jq -e '
+            if type != "object" then halt_error(0)
+            elif ((.autoModeEnvSetup | type) == "object") and (.autoModeEnvSetup.dismissed == true) then halt_error(0)
+            else .autoModeEnvSetup = ((.autoModeEnvSetup | if type == "object" then . else {} end) + {dismissed: true})
+            end
+        ')"
+        if [[ -n "$updated" ]]; then
+            dir="$(dirname "$config")"
+            mkdir -p "$dir"
+            tmp="$(mktemp "$dir/.claude.json.XXXXXX")"
+            printf '%s\n' "$updated" >"$tmp"
+            [[ -e "$config" ]] && chmod --reference="$config" "$tmp"
+            mv -f "$tmp" "$config"
+        fi
+    ) 2>/dev/null || echo "agent-onboarding: could not update Claude Code's global config; continuing" >&2
 fi
 
 # Claude Code's SessionStart / SessionEnd hooks report the conversation a
@@ -152,7 +150,7 @@ fi
 # ENGINE_AGENT_CONVERSATION_HOOK=0.
 if [[ "${ENGINE_AGENT_CONVERSATION_HOOK:-1}" != "0" ]] \
         && [[ -x /usr/local/bin/vogt-claude-session-hook ]] \
-        && command -v python3 >/dev/null 2>&1; then
+        && command -v jq >/dev/null 2>&1; then
     /usr/local/bin/vogt-claude-session-hook install \
         || echo "agent-onboarding: could not add the conversation hook to Claude Code's settings; continuing" >&2
 fi
@@ -175,7 +173,7 @@ fi
 # the policy stays guidance in the brief.
 if [[ "${ENGINE_AGENT_POLICY_HOOK:-1}" != "0" ]] \
         && [[ -x /usr/local/bin/vogt-policy-hook ]] \
-        && command -v python3 >/dev/null 2>&1; then
+        && command -v jq >/dev/null 2>&1; then
     /usr/local/bin/vogt-policy-hook install-policy \
         || echo "agent-onboarding: could not add the policy hook; continuing" >&2
     # Antigravity (agy, WI-4967) has a PreToolUse hook of its own, with a

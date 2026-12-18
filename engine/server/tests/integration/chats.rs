@@ -129,25 +129,15 @@ while True:
 }
 
 /// WI-1641: on the codex driver the first message must wait for the thread.
-/// The stand-in (`tests/fixtures/fake-codex-app-server.py`) answers
+/// The stand-in (`fake-codex-app-server`, built from
+/// `tests/fixtures/fake_codex_app_server.rs`) answers
 /// `thread/start` late and refuses a `turn/start` for a thread it has not
 /// started, as the fork does; a chat that sends the turn early dies with
 /// `thread not found` instead of answering.
 #[tokio::test]
 async fn a_codex_chat_holds_its_first_turn_until_the_thread_is_ready() {
-    if std::process::Command::new("python3")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
-        eprintln!("skipping: the stand-in app-server is written in python3");
-        return;
-    }
     let bin = tempfile::tempdir().unwrap();
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/fake-codex-app-server.py")
-        .canonicalize()
-        .unwrap();
+    let fixture = std::path::PathBuf::from(env!("CARGO_BIN_EXE_fake-codex-app-server"));
     let driver = bin.path().join("codex");
     std::os::unix::fs::symlink(&fixture, &driver).unwrap();
     let cfg = Config {
@@ -227,7 +217,13 @@ async fn codex_asks_go_to_a_person_and_errors_are_retryable() {
     wait_chat_idle(&client, &base, &id).await;
     let responses = std::fs::read_to_string(dir.join("responses.jsonl")).unwrap();
     assert!(
-        responses.contains("\"decision\": \"decline\""),
+        responses.lines().any(|line| {
+            serde_json::from_str::<serde_json::Value>(line)
+                .ok()
+                .and_then(|v| v["result"]["decision"].as_str().map(str::to_string))
+                .as_deref()
+                == Some("decline")
+        }),
         "{responses}"
     );
 
@@ -263,19 +259,8 @@ async fn codex_asks_go_to_a_person_and_errors_are_retryable() {
 
 #[tokio::test]
 async fn a_promoted_codex_chat_continues_in_a_pod_session_and_takes_no_more_messages() {
-    if std::process::Command::new("python3")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
-        eprintln!("skipping: the stand-in app-server is written in python3");
-        return;
-    }
     let bin = tempfile::tempdir().unwrap();
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/fake-codex-app-server.py")
-        .canonicalize()
-        .unwrap();
+    let fixture = std::path::PathBuf::from(env!("CARGO_BIN_EXE_fake-codex-app-server"));
     let driver = bin.path().join("codex");
     std::os::unix::fs::symlink(&fixture, &driver).unwrap();
     // Codex is pod-only, so a chat is promoted through the template the

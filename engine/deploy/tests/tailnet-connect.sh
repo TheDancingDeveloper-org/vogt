@@ -20,8 +20,14 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-unset VOGT_TAILNET_SOCKS5
-export VOGT_TAILNET_RELAY="$root/vogt-socks5-connect.py"
+unset VOGT_TAILNET_SOCKS5 VOGT_TAILNET_RELAY
+engine_dir="$(cd "$root/../.." && pwd)"
+if [[ -z "${VOGT_SESSION_AGENT_BIN:-}" ]] \
+    && [[ ! -x "$engine_dir/target/debug/vogt-session-agent" ]] \
+    && [[ ! -x "$engine_dir/target/release/vogt-session-agent" ]]; then
+    (cd "$engine_dir" && cargo build --locked --quiet -p vogt-session-agent) \
+        || fail "could not build vogt-session-agent"
+fi
 
 # A port with no listener: bind to get a free one, then close it.
 free_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"

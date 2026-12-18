@@ -280,13 +280,7 @@ go_index() {
 
 # The newest stable Go release the index lists, without its `go` prefix.
 go_latest() {
-    go_index "$1" | python3 -c '
-import json, sys
-for release in json.load(sys.stdin):
-    if release.get("stable"):
-        print(release["version"].removeprefix("go"))
-        break
-'
+    go_index "$1" | jq -r 'first(.[] | select(.stable == true) | .version | ltrimstr("go")) // empty'
 }
 
 # Unpack one Go release into `prefix` (a GOROOT: `prefix/bin/go`), checked
@@ -296,16 +290,9 @@ install_go_dist() {
     source="$(package_for "$tool")"
     arch="$(go_arch)" || { log "no Go release for $(uname -m)"; return 1; }
     file="go$version.linux-$arch.tar.gz"
-    sum="$(go_index "$source" | python3 -c '
-import json, sys
-name = sys.argv[1]
-for release in json.load(sys.stdin):
-    for f in release.get("files", []):
-        if f.get("filename") == name and f.get("sha256"):
-            print(f["sha256"])
-            sys.exit(0)
-sys.exit(1)
-' "$file")" || { log "the Go release index lists no $file"; return 1; }
+    sum="$(go_index "$source" | jq -er --arg name "$file" \
+        'first(.[] | .files[]? | select(.filename == $name and (.sha256 | type) == "string" and .sha256 != "") | .sha256)')" \
+        || { log "the Go release index lists no $file"; return 1; }
     archive="$prefix.tar.gz"
     if ! curl -fsSL --max-time 600 "$source/$file" -o "$archive"; then
         log "could not download $source/$file"
@@ -393,8 +380,7 @@ manifest_json() {
 }
 
 manifest_field() {
-    python3 -c 'import json, sys
-print(json.load(sys.stdin).get(sys.argv[1], ""))' "$1"
+    jq -r --arg key "$1" '.[$key] // ""'
 }
 
 # Unpack one vendor tarball into `prefix/bin/<binary>`, checked against the
