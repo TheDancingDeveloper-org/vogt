@@ -1,13 +1,10 @@
 // The PWA route map, checked against the Rust registry manifest.
 //
-// `tests/parity/golden/registry.json` is `vogt-core`'s `registry.dump`,
-// recorded from the Rust core and compared to Python only while Python still
-// exists (`engine/core/src/registry.rs`, `the_dump_matches_the_python_golden`).
-// This script is the check that used to live in `tests/test_pwa.py` as an
-// import of the Python registry: every entry in `web/src/vogtApi.ts`'s
+// `tests/fixtures/registry.json` is `vogt-core`'s `registry.dump`,
+// recorded from the Rust core.
+// This script checks that every entry in `web/src/vogtApi.ts`'s
 // `ROUTES` names an HTTP operation, and the path it asks for is the path the
-// registry serves. It reads the golden, not a Python process, so it survives
-// the removal of the Python core.
+// registry serves. It reads the Rust fixture directly.
 //
 // It also carries the rest of the PWA contract that has no Python in it:
 // every write the client exports collects a reason, and every engine path the
@@ -24,7 +21,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "../..");
 
 const manifest = JSON.parse(
-  readFileSync(resolve(repo, "tests/parity/golden/registry.json"), "utf8"),
+  readFileSync(resolve(repo, "tests/fixtures/registry.json"), "utf8"),
 );
 const webSrc = resolve(repo, "web/src");
 

@@ -193,22 +193,14 @@ and stops at the first failure with one line and a log path:
 
 1. `cargo deny --all-features check` in `engine/` (the wildcard-dependency
    gate).
-2. `cargo test -p vogt-core --bin vogt-core
-   every_python_test_has_one_disposition` (the ledger test).
-3. `python3 scripts/check_rust_core_dockerfile.py` (the Rust core image
+2. `python3 scripts/check_rust_core_dockerfile.py` (the Rust core image
    copies every local path dependency of `vogt-core` and its ignore file
    does not exclude them).
-4. `pytest tests/test_engine_parity.py` (every engine route has an MCP
+3. `pytest tests/test_engine_parity.py` (every engine route has an MCP
    counterpart or a reason).
-5. `ruff check .`.
-6. `ruff format --check .`.
-7. `mypy`.
-8. The parity checks against the committed `tests/parity/golden` directory:
-   the Python CLI, HTTP and MCP recordings; the Rust CLI, HTTP and MCP
-   recordings; the actor and schema probes; `crossopen`, `selftest`,
-   `errors`, and both `contract` checks. The record-twice-and-diff
-   determinism probe is skipped: it proves the recorder, not the change, and
-   costs minutes.
+4. `ruff check .`.
+5. `ruff format --check .`.
+6. `mypy`.
 
 `--rust` adds `cargo fmt --all -- --check`, then clippy and nextest scoped
 to the crates the diff touches; `engine/Cargo.toml`, a new crate or an
@@ -218,21 +210,11 @@ committed draft, reading that diff needs graft auth; set
 `PRE_LAND_RUST_PACKAGES` to a space-separated crate list instead.
 `CARGO_BUILD_JOBS` defaults to 4, and every gate runs under `nice`.
 
-A graft working copy has no `.git`, so `scripts/select_parity_golden.sh`
-cannot read its history. The script detects that, chooses the newest
-committed golden by `meta.json`'s `recorded_at`, prints the choice, and does
-not run any git-dependent test. A normal checkout uses the selector
-unchanged. `PRE_LAND_PARITY_GOLDEN=<dir>` overrides either choice, and
 `PRE_LAND_BASE=<ref>` overrides the git base `--rust` diffs against.
 
-The `--self-test` mode proves both failure paths. It forces the first gate to
-fail through `PRE_LAND_FORCE_FAIL` and asserts the script reports
-`FAIL cargo-deny` and exits non-zero. It also stubs the expensive commands
-and forces the third parity command (`parity-python-mcp`) to fail, asserting
-that the inside-gate failure is reported as `FAIL parity`, names the step,
-exits non-zero, and never prints `every gate passed`. Every command in every
-gate is checked with `|| return 1`, so a failure in the middle of the parity
-sequence cannot be hidden by a later command's success. The quick set is a
+The `--self-test` mode proves the failure and `--targeted` paths. It forces
+the first gate to fail through `PRE_LAND_FORCE_FAIL` and asserts the script
+reports `FAIL cargo-deny` and exits non-zero. The quick set is a
 few minutes on a warm checkout; the first run also syncs the Python
 environment and builds `vogt-core`.
 

@@ -64,9 +64,7 @@ def source(path: Path) -> str:
 def manifest_operations() -> dict[str, dict[str, object]]:
     """HTTP operations from the Rust registry manifest, keyed by name."""
     manifest = json.loads(
-        (REPO_ROOT / "tests" / "parity" / "golden" / "registry.json").read_text(
-            encoding="utf-8"
-        )
+        (REPO_ROOT / "tests" / "fixtures" / "registry.json").read_text(encoding="utf-8")
     )
     return {
         operation["name"]: operation

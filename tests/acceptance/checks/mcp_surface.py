@@ -18,7 +18,9 @@ from ..harness import (
 )
 
 HERE = Path(__file__).resolve().parent.parent
-GOLDEN = HERE.parent / "parity" / "golden" / "mcp-tools.json"
+GOLDEN = (
+    HERE.parent.parent / "engine" / "core" / "tests" / "snapshots" / "mcp-tools.json"
+)
 
 
 def expected_tool_names() -> set[str]:
@@ -34,7 +36,7 @@ def tool_inventory(ctx: Context) -> Check:
     unexpected = sorted(actual - expected)
     if missing or unexpected:
         return failed(
-            f"tools/list differs from tests/parity/golden/mcp-tools.json: "
+            f"tools/list differs from engine/core/tests/snapshots/mcp-tools.json: "
             f"missing={missing[:12]} unexpected={unexpected[:12]} "
             f"(missing {len(missing)}, unexpected {len(unexpected)})",
             missing=missing,

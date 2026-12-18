@@ -240,7 +240,7 @@ jobs:
           # The PWA contract check reads the Rust registry golden. This has to
           # follow the engine=false reset above, or a registry-only change is
           # classified as no engine work.
-          matches '^tests/parity/golden/registry\.json$' && engine=true
+          matches '^tests/fixtures/registry\.json$' && engine=true
           matches '^voice/' && voice=true
           # The voice workspace follows the same rule: a member directory
           # scopes to its package, and every other voice path (workspace

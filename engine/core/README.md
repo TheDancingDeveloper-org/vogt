@@ -11,8 +11,7 @@ named `vogt-core` so it does not shadow `vogt` on a dev pod.
 - Work in a dedicated graft clone on line `rust-2`, not on `main`.
   Commit, sync and land with graft; workers do not open pull requests.
   Oversight owns integration with main; do not merge main into the line.
-- Acceptance for a chunk is the parity harness:
-  `scripts/parity.py check --impl rust` (the harness arrives with the
-  parity-framework work; until then, `cargo fmt`, `cargo clippy -D warnings`,
-  and `cargo test -p vogt-core` from `engine/` are the gate).
+- Python parity is removed (WI-4613); `engine/core/tests/snapshots/` is the
+  Rust wire contract. `cargo fmt`, `cargo clippy -D warnings`, and
+  `cargo test -p vogt-core` from `engine/` are the gate.
 - Do not commit anything under `docs/local/`.

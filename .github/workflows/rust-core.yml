@@ -5,8 +5,8 @@ name: rust-core
 # wi-1443-main-sync), because that is where the compose job — including the
 # existing e2e and live Playwright — has to actually execute. Fast jobs have
 # no `if:`, so a pull request into main runs them too; only the live jobs are
-# gated. Python parity is retired (WI-4467): the Python core is frozen, and
-# the Rust core is checked against its own snapshots in `cargo test`. `compose`,
+# gated. Python parity is removed (WI-4613); `engine/core/tests/snapshots/` is
+# the Rust wire contract, checked by `cargo test -p vogt-core`. `compose`,
 # `playwright` and `coverage` run in the merge queue and nightly, not on
 # every push (WI-2677). The 30-minute live Playwright run also starts on the
 # rust-core -> main pull request (the 1.c cutover); other pull requests do
@@ -48,10 +48,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          # drift_ledger.py diffs against origin/main, which a shallow clone
-          # does not contain.
-          fetch-depth: 0
 
       # The bigmem runner is a bare self-hosted image; cargo arrives here, the
       # same way ci.yml's engine job gets it.
@@ -279,7 +275,6 @@ jobs:
     # The Python gate was pytest --cov-fail-under=80, and this floor matches
     # it. Measured line coverage of engine/core is 80.22% (the whole crate,
     # tests included, at rust-core a5ac4cba; WI-1080). It only moves up.
-    # See docs/PYTHON_TEST_DISPOSITION.md.
     runs-on: [self-hosted, bigmem]
     timeout-minutes: 45
     steps:
