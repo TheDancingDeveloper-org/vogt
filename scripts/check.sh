@@ -92,7 +92,9 @@ for half in "${halves[@]}"; do
         fi
         run "pnpm typecheck" pnpm --dir web typecheck
         run "pwa route map" node web/scripts/check-route-map.mjs
+        run "pwa ui contracts" node web/scripts/check-pwa-ui.mjs
         run "engine spec, image, workflow files" node scripts/check-engine-files.mjs
+        run "repo contracts" node scripts/check-repo-contracts.mjs
         run "pnpm test" pnpm --dir web test
         ;;
     *)
