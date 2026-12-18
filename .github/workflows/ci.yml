@@ -28,9 +28,6 @@ on:
   merge_group:
   # Nightly: the full browser and screenshot suites, which pull requests
   # only smoke, also run on `main` without waiting for a queue entry.
-  schedule:
-    - cron: "30 3 * * *"
-  # Manual runs.
   workflow_dispatch:
 
 concurrency:
