@@ -345,6 +345,78 @@ pub struct SessionPolicy {
     pub landing_mains: Vec<String>,
 }
 
+/// How strictly a lane's policy hook judges shell commands (WI-5755), set per
+/// deployment by `ENGINE_PERMISSION_POSTURE`.
+///
+/// The hard invariants hold in every posture: the environment guard, the
+/// project's forbidden text, the production-deploy gate on protected
+/// branches, the worker push allowlist, and audit logging. `Relaxed` drops
+/// only the heuristic workspace guards (the live-changes discard guard and
+/// the protected-checkout rule) that refuse commands on unrelated paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PermissionPosture {
+    Relaxed,
+    #[default]
+    Standard,
+    Strict,
+}
+
+impl PermissionPosture {
+    /// Parse a posture name, case-insensitively. An unknown name is an error
+    /// rather than a silent fallback, so a typo cannot loosen a lane.
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "relaxed" => Ok(Self::Relaxed),
+            "standard" | "" => Ok(Self::Standard),
+            "strict" => Ok(Self::Strict),
+            other => Err(format!(
+                "unknown permission posture {other:?}; expected relaxed, standard or strict"
+            )),
+        }
+    }
+
+    /// The posture `ENGINE_PERMISSION_POSTURE` names. Unset or unparsable is
+    /// `Standard` (fail closed).
+    pub fn from_env() -> Self {
+        match std::env::var("ENGINE_PERMISSION_POSTURE") {
+            Ok(v) => Self::parse(&v).unwrap_or_default(),
+            Err(_) => Self::default(),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Relaxed => "relaxed",
+            Self::Standard => "standard",
+            Self::Strict => "strict",
+        }
+    }
+}
+
+#[cfg(test)]
+mod posture_tests {
+    use super::PermissionPosture;
+
+    #[test]
+    fn parses_names_and_rejects_typos() {
+        assert_eq!(
+            PermissionPosture::parse("Relaxed"),
+            Ok(PermissionPosture::Relaxed)
+        );
+        assert_eq!(
+            PermissionPosture::parse(" strict "),
+            Ok(PermissionPosture::Strict)
+        );
+        assert_eq!(
+            PermissionPosture::parse(""),
+            Ok(PermissionPosture::Standard)
+        );
+        assert!(PermissionPosture::parse("lax").is_err());
+        assert_eq!(PermissionPosture::default(), PermissionPosture::Standard);
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionSummary {
     pub id: Uuid,

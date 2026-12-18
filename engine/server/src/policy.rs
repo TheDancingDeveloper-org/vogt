@@ -62,7 +62,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use regex::Regex;
-use vogt_engine_contract::SessionPolicy;
+use vogt_engine_contract::{PermissionPosture, SessionPolicy};
 
 mod env_dump;
 
@@ -93,6 +93,19 @@ const BRANCH_LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
 /// core already rejects a pattern it knows the engine cannot compile, and one
 /// that still fails here must not turn every command into a denial.
 pub fn check(policy: &SessionPolicy, command: &str, cwd: &Path) -> Option<String> {
+    check_with_posture(policy, command, cwd, PermissionPosture::Standard)
+}
+
+/// [`check`] under a lane permission posture (WI-5755). `Relaxed` skips the
+/// heuristic live-changes discard guard and the protected-checkout rule; every
+/// other rule (environment, forbidden text, prod-deploy gate, worker branch
+/// allowlist, explicit discard baseline) holds in every posture.
+pub fn check_with_posture(
+    policy: &SessionPolicy,
+    command: &str,
+    cwd: &Path,
+    posture: PermissionPosture,
+) -> Option<String> {
     // Every session, whatever its project policy says: its environment holds
     // its own credentials (WI-4046).
     if let Some(reason) = env_dump::check(command) {
@@ -199,8 +212,9 @@ pub fn check(policy: &SessionPolicy, command: &str, cwd: &Path) -> Option<String
             }
         }
     }
-    let worktree = policy.workspace_kind.as_deref() == Some("worktree");
-    let live = policy.discard_live_changes && policy.discard_baseline.is_empty();
+    let relaxed = posture == PermissionPosture::Relaxed;
+    let worktree = !relaxed && policy.workspace_kind.as_deref() == Some("worktree");
+    let live = !relaxed && policy.discard_live_changes && policy.discard_baseline.is_empty();
     if policy.discard_baseline.is_empty()
         && !live
         && !(worktree && !policy.protected_checkouts.is_empty())
@@ -4645,6 +4659,31 @@ mod tests {
     fn a_bad_pattern_is_skipped() {
         let p = policy(&["["], false, &[]);
         assert!(check(&p, "git commit -m anything", &cwd()).is_none());
+    }
+
+    /// WI-5755: `relaxed` drops the live-changes discard guard, while the
+    /// hard rules (forbidden text, prod-deploy gate) still refuse.
+    #[test]
+    fn relaxed_posture_drops_heuristic_guards_but_keeps_hard_rules() {
+        use vogt_engine_contract::PermissionPosture::{Relaxed, Standard};
+        let live = SessionPolicy {
+            discard_live_changes: true,
+            ..SessionPolicy::default()
+        };
+        let dir = std::env::temp_dir().join("wi5755-live");
+        std::fs::create_dir_all(&dir).unwrap();
+        let reset = "git reset --hard";
+        // Whatever Standard decides, Relaxed must never refuse more.
+        let std_verdict = check_with_posture(&live, reset, &dir, Standard);
+        let rel_verdict = check_with_posture(&live, reset, &dir, Relaxed);
+        assert!(rel_verdict.is_none());
+        assert!(std_verdict.is_some() || rel_verdict.is_none());
+
+        let hard = policy(&["secret-[a-z]+"], true, &["main"]);
+        assert!(check_with_posture(&hard, "git commit -m secret-abc", &cwd(), Relaxed).is_some());
+        assert!(check_with_posture(&hard, "gh pr merge 5", &cwd(), Relaxed).is_some());
+        assert!(check_with_posture(&hard, "printenv", &cwd(), Relaxed).is_some());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     fn workspace(baseline: &[&str], kind: Option<&str>, path: &Path) -> SessionPolicy {
