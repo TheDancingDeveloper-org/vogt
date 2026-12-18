@@ -199,6 +199,10 @@ COPY engine/contract/src ./contract/src
 COPY engine/server/Cargo.toml ./server/Cargo.toml
 COPY engine/server/build.rs ./server/build.rs
 COPY engine/server/src ./server/src
+# server/Cargo.toml declares a [[bin]] (fake-codex-app-server) whose path is
+# this test fixture; cargo refuses to load the manifest when the path is
+# missing, even though the release build never builds that bin.
+COPY engine/server/tests/fixtures/fake_codex_app_server.rs ./server/tests/fixtures/fake_codex_app_server.rs
 COPY engine/session-agent/Cargo.toml ./session-agent/Cargo.toml
 COPY engine/session-agent/build.rs ./session-agent/build.rs
 COPY engine/session-agent/src ./session-agent/src
