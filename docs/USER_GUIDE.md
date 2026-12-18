@@ -1209,9 +1209,8 @@ and `agent-clis-write`); `work.write` or `project.write` holds `sessions` and
 mint it in the container that holds the store — `vogt token issue --actor
 local:sprooty --name <name> --scopes admin --reason "<why>"` (or `work.write`
 for session reads) — keep the secret in a 0600 file, and point
-`VOGT_ENGINE_TOKEN_FILE` at it. This holds for both cores: `vogt` in the pod
-is the Python console script unless `VOGT_CORE_IMPL=rust`
-(`readlink -f $(command -v vogt)` tells you which).
+`VOGT_ENGINE_TOKEN_FILE` at it. `vogt` in the pod is the Rust core binary;
+there is no Python core and no `VOGT_CORE_IMPL` switch (WI-2505).
 
 **The contract is something a project opts into.** A project you register is
 not measured against it and is never called non-compliant: it reports

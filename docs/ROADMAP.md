@@ -90,8 +90,8 @@ dev deployment runs.
 
 On the dev deployment, 2026-11-06 (WI-3169, WI-3163):
 
-- The stack runs with `VOGT_CORE_IMPL=rust`: the Rust core, the engine and
-  the PWA in one pod.
+- The stack ran with `VOGT_CORE_IMPL=rust` (since removed, WI-2505): the Rust
+  core, the engine and the PWA in one pod.
 - Six Claude sessions started as pods with a task and autopilot on. All six
   began their task with no input from anyone, and none showed a trust prompt.
 - A session is created in about 0.1 s. A warm pod reaches a working agent
@@ -164,8 +164,9 @@ The version strings read 0.7.22 because the tree's manifests declare 0.7.22
 - **Parity is the acceptance test.** A chunk of the port is accepted against
   the parity harness (`scripts/parity.py` on `rust-2`), with goldens recorded from the
   Python core.
-- **The switch is a setting, not a merge.** The stack image carries both
-  cores and `VOGT_CORE_IMPL` selects one at container start (WI-2660).
+- **The switch is a setting, not a merge.** (Historical: `VOGT_CORE_IMPL` is
+  removed and the Python core is gone, WI-2505.) The stack image carried both
+  cores and `VOGT_CORE_IMPL` selected one at container start (WI-2660).
   Changing it and redeploying is the cutover and the rollback.
 - **The Python core is removed after the Rust core has soaked** (WI-2505),
   and the documents are rewritten for a Rust-only core at that point

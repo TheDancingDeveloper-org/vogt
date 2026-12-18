@@ -61,7 +61,7 @@ already records what Vogt asked for (project, item, actor, template, cwd).
 The engine record adds what only the engine knows (the resolved command,
 env, conversation id, and screen). A second copy in the core would be a
 cached claim about another process's state, which
-[0007_sessions](../../src/vogt/storage/sqlite/migrations/declared/0007_sessions.sql)
+[0007_sessions](../../engine/core/migrations/declared/0007_sessions.sql)
 rejects on purpose.
 
 ### What is persisted
