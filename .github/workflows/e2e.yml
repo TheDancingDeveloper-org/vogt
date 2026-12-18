@@ -50,8 +50,6 @@ on:
       - "deploy/e2e.*"
       - "deploy/examples/custom-stack/**"
       - "tests/fixtures/forge_fixture_manifest.json"
-  schedule:
-    - cron: "0 3 * * *"
   workflow_dispatch:
 concurrency:
   # One live stack per ref at a time — two builds racing for the same loopback

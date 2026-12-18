@@ -1,8 +1,6 @@
 name: security alert triage
 
 on:
-  schedule:
-    - cron: "17 4 * * *"
   workflow_dispatch:
 
 permissions:
