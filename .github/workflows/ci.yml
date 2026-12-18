@@ -330,7 +330,7 @@ jobs:
       - run: uv sync --locked
 
       - name: canonical product version is aligned
-        run: cargo run --quiet --manifest-path engine/core/Cargo.toml --bin vogt-core -- check-product-version "$(python3 -c 'import tomllib;print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')"
+        run: cargo run --quiet --manifest-path engine/core/Cargo.toml --bin vogt-core -- check-product-version
 
       - name: ruff (lint)
         run: uv run --no-sync ruff check .
@@ -473,7 +473,7 @@ jobs:
       - name: declared rust-version covers the lockfile
         # Runs after a failed step too, so one round reports every failure.
         if: always() && !cancelled() && needs.changes.outputs.rust == 'true'
-        run: uv run --no-project python scripts/check_rust_version.py engine
+        run: python3 scripts/check_rust_version.py engine
 
       # cargo-audit is a fixed version, and compiling it from crates.io is
       # most of the audit step (build-cycle review, 2026-10-15). The binary
@@ -724,7 +724,7 @@ jobs:
           )
           mv web/dist web/dist-demo
           cp -a web/dist-normal web/dist
-          uv run --no-project python scripts/check_demo_assets.py \
+          python3 scripts/check_demo_assets.py \
             --normal web/dist-normal \
             --demo web/dist-demo \
             --source-sha "${GITHUB_SHA}"
@@ -740,7 +740,7 @@ jobs:
       - name: the first screen stays inside its budget
         # Runs after a failed step too, so one round reports every failure.
         if: always() && !cancelled() && needs.changes.outputs.web == 'true'
-        run: uv run --no-project python scripts/check_bundle.py
+        run: python3 scripts/check_bundle.py
 
       - name: web/dist exists even when the PWA was not built
         # Runs after a failed step too, so one round reports every failure.
@@ -1000,7 +1000,7 @@ jobs:
       # notice a dependency bump that raised the real floor past the declared
       # one; this reads `cargo metadata` and fails when it does.
       - name: declared rust-version covers the lockfile
-        run: uv run --no-project python scripts/check_rust_version.py voice
+        run: python3 scripts/check_rust_version.py voice
 
       # Member paths scope to their package; the workspace manifest, lockfile
       # and build tooling check the whole workspace, as do `merge_group` and

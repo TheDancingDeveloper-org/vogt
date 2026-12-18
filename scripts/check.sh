@@ -32,14 +32,12 @@
 #   vogt-core load [--scale N] [--mode load|soak|deployed] [--check-baseline FILE]
 #   vogt-core fake-agent [SCENARIO]
 #   vogt-core fixture-reset [--dry-run] [--repo OWNER/NAME]
-# The Python originals stay as the reference the ports were checked against.
-# CI-only scripts stay Python (WI-1079 decision): each imports the standard
-# library only, so none needs the project environment.
+# CI/CD and packaging scripts stay stdlib python3 (WI-1079 / WI-4611): each
+# imports the standard library only, with no uv, pyproject.toml, or src/vogt.
 #   python3 on the runner: play_preflight (release-mobile*.yml),
-#     check_workflow_policy (runner-policy.yml)
-#   uv run --no-project python (no project deps): check_bundle,
-#     check_rust_version, check_demo_assets (ci.yml)
-#   not wired into any workflow, run by hand: call_latency (check_engine_spec is now scripts/check-engine-files.mjs, in ci.yml)
+#     check_workflow_policy (runner-policy.yml), check_bundle,
+#     check_rust_version, check_demo_assets (ci.yml),
+#     check_rust_core_dockerfile (rust-core.yml)
 
 set -uo pipefail
 

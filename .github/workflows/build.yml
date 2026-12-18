@@ -431,11 +431,11 @@ jobs:
           flavor: |
             latest=false
 
-      - name: read the product version from pyproject.toml
+      - name: read the product version from engine/core/Cargo.toml
         id: product-version
         run: |
           set -euo pipefail
-          version="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' pyproject.toml | head -n 1)"
+          version="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' engine/core/Cargo.toml | head -n 1)"
           test -n "$version"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "product version: ${version}"
@@ -696,11 +696,11 @@ jobs:
           flavor: |
             latest=false
 
-      - name: read the product version from pyproject.toml
+      - name: read the product version from engine/core/Cargo.toml
         id: product-version
         run: |
           set -euo pipefail
-          version="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' pyproject.toml | head -n 1)"
+          version="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' engine/core/Cargo.toml | head -n 1)"
           test -n "$version"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "product version: ${version}"
@@ -891,11 +891,11 @@ jobs:
       # the signature come only after the smoke. A failed smoke leaves an
       # untagged orphan, which ghcr-retention.yml prunes after the policy's
       # 7-day grace — that policy lists this package below.
-      - name: read the product version from pyproject.toml
+      - name: read the product version from engine/core/Cargo.toml
         id: product-version
         run: |
           set -euo pipefail
-          version="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' pyproject.toml | head -n 1)"
+          version="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' engine/core/Cargo.toml | head -n 1)"
           test -n "$version"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "product version: ${version}"
