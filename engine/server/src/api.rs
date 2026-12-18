@@ -870,9 +870,12 @@ pub async fn policy_check(
     // The check reads a commit-message file and runs `git rev-parse`, both
     // blocking, so it runs off the runtime and under a bound: a check that
     // does not return is a refusal, not a pass.
+    let posture = vogt_engine_contract::PermissionPosture::from_env();
     let verdict = tokio::time::timeout(
         std::time::Duration::from_secs(3),
-        tokio::task::spawn_blocking(move || crate::policy::check(&policy, &command, &cwd)),
+        tokio::task::spawn_blocking(move || {
+            crate::policy::check_with_posture(&policy, &command, &cwd, posture)
+        }),
     )
     .await;
     match verdict {
