@@ -6642,9 +6642,17 @@ oversight) before the first worker starts:
 3. Check with `graft_mint::check_mint_token_file` (`missing_repos` lists graft
    repos the token does not cover) and start a session on the new project.
 
-If the graft server accepts a repo wildcard in a service token's scopes
-(`repo:*:read|write|drafts`), a single wildcard-scoped mint token removes this
-step; verify that against the server before relying on it.
+**Wildcard mint token (WI-5755).** To stop widening the token per repo, mint
+the `vogt-engine` service token once with the repo wildcard for every action a
+session grant asks for: `repo:*:read`, `repo:*:write`, `repo:*:drafts` and
+`repo:*:land:*` (plus `mirror:bind` and `mirror:export` where oversight needs
+them). The engine side is ready: `graft_mint::covers_repo` accepts `repo:*:read`
+and `check_mint_token_file` then reports no `missing_repos` for any repo. What
+is not verified from this repository is whether graft-server accepts a wildcard
+(or `*` line) when it delegates a scope; test it on graft-dev with one new repo
+before relying on it, and keep the per-repo list as the fallback if it refuses.
+Minting and storing the token is an estate step (skill `graft-dev-stack`), not
+a code change.
 
 For a **host-backed** session with the same graft source, the provider
 still keeps its private copy under `state_dir`, then atomically delivers a
