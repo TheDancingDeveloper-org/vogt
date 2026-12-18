@@ -6536,6 +6536,28 @@ content fingerprint (not an mtime key, because `copy2` preserves timestamps),
 and builds are serialised one at a time, so concurrent pod starts do not each
 hold a copy. A missing source, a failed fetch or an unpack failure logs and
 leaves the session with the pre-workspace tree rather than failing the boot.
+That is never silent (WI-5745): the init container writes its reason to
+`<dir>/.workspace-unavailable`, the session entrypoint prints a
+`*** workspace config unavailable` warning when the tree has neither
+`AGENTS.md` nor `CLAUDE.md`, and a worker brief's workspace line reads
+`Workspace config: unavailable` when the engine's source holds none of the
+allowlisted paths. With `ENGINE_POD_WORKSPACE_REFRESH=1` and
+`ENGINE_POD_WORKSPACE_REPO_URL` set, a source with no
+`agent-workspace-config` clone at all is cloned and installed by the next
+refresh, so an engine whose init container could not reach a credential
+heals within one refresh interval instead of serving an empty tree until
+it restarts.
+
+Each CLI reaches the tree differently, because the workspace files sit above
+the clone's git root: Claude Code reads `CLAUDE.md` and `.claude/rules` from
+the ancestors itself, and the entrypoint copies `.claude/skills` into
+`CLAUDE_CONFIG_DIR` (WI-5329); Codex gets `developer_instructions` and
+`.codex/skills` copied into `CODEX_HOME`; agy gets rules and skills staged
+in `~/.gemini/config` (WI-5586); opencode's global `opencode.json` gets the
+workspace `AGENTS.md` and `.claude/rules/*.md` as `instructions` and
+`.claude/skills` as a `skills.paths` entry. A shell pod (a
+`VOGT_SESSION_COMMAND`, CLIs typed by hand) gets the Claude, Codex and
+opencode wiring whatever `VOGT_CLI` says.
 
 The tree is never writable from the session container; the session's clone
 keeps its own writable `emptyDir` at `<dir>/session` (a nested mount), so

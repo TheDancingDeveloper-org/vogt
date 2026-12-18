@@ -339,10 +339,20 @@ RC
   done
   printf 'session-entrypoint: shell posture: claude and codex config, brokered keys:%s\n' "${keys:+ $keys}" >&2
 fi
+# A workspace pod whose tree did not arrive (the pod's workspace-config init
+# container could not fetch the snapshot) says so loudly, like a degraded
+# agent-auth launch: without it the agent has none of the estate's rules or
+# skills, and nothing else in the session would tell anyone.
+if [ -n "${VOGT_WORKSPACE_ROOT:-}" ] && [ ! -e "$VOGT_WORKSPACE_ROOT/AGENTS.md" ] && [ ! -e "$VOGT_WORKSPACE_ROOT/CLAUDE.md" ]; then
+  ws_reason=$(head -c 300 "$VOGT_WORKSPACE_ROOT/.workspace-unavailable" 2>/dev/null || true)
+  printf '\n*** workspace config unavailable: %s\n*** This session started WITHOUT the workspace AGENTS.md, CLAUDE.md, rules and skills (%s is empty).\n*** Report it to oversight; a new session gets the tree once the engine serves it.\n\n' \
+    "${ws_reason:-no snapshot in the workspace tree}" "$VOGT_WORKSPACE_ROOT" >&2
+fi
 # WI-3374: a workspace pod's shared Codex skills live in the read-only tree,
 # while CODEX_HOME is the pod's own writable home. Copy them in when the home
 # does not have them yet, and never replace one the engine's bundle seeded.
-if [ "$VOGT_CLI" = codex ] && [ -n "${VOGT_WORKSPACE_ROOT:-}" ] && [ -d "$VOGT_WORKSPACE_ROOT/.codex/skills" ]; then
+# A shell pod gets them too: its operator types `codex` by hand.
+if { [ "$VOGT_CLI" = codex ] || [ "$shell_pod" = true ]; } && [ -n "${VOGT_WORKSPACE_ROOT:-}" ] && [ -d "$VOGT_WORKSPACE_ROOT/.codex/skills" ]; then
   mkdir -p "$codex_home/skills"
   cp -R "$VOGT_WORKSPACE_ROOT/.codex/skills/." "$codex_home/skills/" 2>/dev/null ||
     printf 'session-entrypoint: could not copy the workspace Codex skills; continuing\n' >&2
@@ -350,8 +360,9 @@ fi
 # WI-5329: the same for Claude. The workspace's shared skills live in the
 # read-only tree, CLAUDE_CONFIG_DIR is the pod's own writable home, and the
 # session's cwd (the clone) is outside the workspace, so project-level skills
-# never load. `cp -n` keeps any skill the engine's bundle seeded.
-if [ "$VOGT_CLI" = claude ] && [ -n "${VOGT_WORKSPACE_ROOT:-}" ] && [ -d "$VOGT_WORKSPACE_ROOT/.claude/skills" ]; then
+# never load. `cp -n` keeps any skill the engine's bundle seeded. A shell pod
+# gets them too: its operator types `claude` by hand.
+if { [ "$VOGT_CLI" = claude ] || [ "$shell_pod" = true ]; } && [ -n "${VOGT_WORKSPACE_ROOT:-}" ] && [ -d "$VOGT_WORKSPACE_ROOT/.claude/skills" ]; then
   mkdir -p "$CLAUDE_CONFIG_DIR/skills"
   cp -Rn "$VOGT_WORKSPACE_ROOT/.claude/skills/." "$CLAUDE_CONFIG_DIR/skills/" 2>/dev/null ||
     printf 'session-entrypoint: could not copy the workspace Claude skills; continuing\n' >&2
@@ -361,6 +372,26 @@ if [ "$VOGT_CLI" = opencode ] && jq -e '.opencode_config | type == "object"' "$r
   jq '.opencode_config' "$response" >"$oc_dir/opencode.json"; chmod 600 "$oc_dir/opencode.json"
   export VOGT_OPENCODE_MCP_CONFIG="$oc_dir/opencode.json"
   printf 'session-entrypoint: opencode posture: mcp-config\n' >&2
+fi
+# opencode reads AGENTS.md and skills only up to the checkout's git root, and
+# its global ones from its own config directory, so it saw none of the
+# workspace tree above the clone. Point its global config at the read-only
+# tree: AGENTS.md and the rules as instructions, the shared skills as a skill
+# path. A shell pod gets this too, for a hand-typed `opencode`.
+if { [ "$VOGT_CLI" = opencode ] || [ "$shell_pod" = true ]; } && [ -n "${VOGT_WORKSPACE_ROOT:-}" ] && [ -e "$VOGT_WORKSPACE_ROOT/AGENTS.md" ]; then
+  oc_dir=${XDG_CONFIG_HOME:-$HOME/.config}/opencode; mkdir -p "$oc_dir"; chmod 700 "$oc_dir"
+  oc_file="$oc_dir/opencode.json"
+  [ -s "$oc_file" ] || printf '{}' >"$oc_file"
+  if jq --arg root "$VOGT_WORKSPACE_ROOT" '
+      def add($xs): reduce $xs[] as $x (. // []; if index([$x]) then . else . + [$x] end);
+      .instructions |= add([$root + "/AGENTS.md", $root + "/.claude/rules/*.md"])
+      | .skills.paths |= add([$root + "/.claude/skills"])' \
+      "$oc_file" >"$oc_file.vogt-new"; then
+    mv "$oc_file.vogt-new" "$oc_file"; chmod 600 "$oc_file"
+  else
+    rm -f "$oc_file.vogt-new"
+    printf 'session-entrypoint: could not point opencode at the workspace guidance; continuing\n' >&2
+  fi
 fi
 # Same rule as Claude above: opencode has no credential in the image, so a
 # pod without a brokered provider key or stored login starts signed out rather
