@@ -145,6 +145,7 @@ fn test_config() -> Config {
         llm_providers_file: None,
         llm_model_allowlist: vec![],
         agent_grant_projects: vec![],
+        agent_grant_write_projects: None,
         session_templates: vec![],
         assistant_api_key: None,
         assistant_base_url: "https://api.example.com/v1".into(),

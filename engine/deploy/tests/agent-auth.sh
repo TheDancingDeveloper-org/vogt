@@ -73,6 +73,12 @@ class Handler(BaseHTTPRequestHandler):
         if payload.get("workspaceId") != "proj" or payload.get("environment") != "prod":
             self.send(400, '{"message":"bad scope"}')
             return
+        if name == "FORBIDDEN" and method == "PATCH":
+            self.send(403, '{"message":"You are not allowed to update this secret"}')
+            return
+        if name == "FORBIDDEN_CREATE" and method == "POST":
+            self.send(403, '{"message":"You are not allowed to create this secret"}')
+            return
         if method == "PATCH" and not exists:
             self.send(404, '{"message":"Secret not found"}')
             return
@@ -419,7 +425,7 @@ set_case() {
         PATH="$clidir:$PATH" ENGINE_INFISICAL_ENV=prod \
         INFISICAL_API_URL="$base/api" INFISICAL_CLIENT_ID=client-id \
         INFISICAL_CLIENT_SECRET=client-secret-value \
-        ENGINE_AGENT_AUTH_SECRETS=$'NEW_TOKEN proj NEW_TOKEN ondemand,writable\nOLD_TOKEN proj OLD_TOKEN ondemand,writable\nCORRUPT proj CORRUPT ondemand,writable\n' \
+        ENGINE_AGENT_AUTH_SECRETS=$'NEW_TOKEN proj NEW_TOKEN ondemand,writable\nOLD_TOKEN proj OLD_TOKEN ondemand,writable\nCORRUPT proj CORRUPT ondemand,writable\nFORBIDDEN proj FORBIDDEN ondemand,writable\nFORBIDDEN_CREATE proj FORBIDDEN_CREATE ondemand,writable\n' \
         bash "$script" set "$var"
 }
 
@@ -446,13 +452,28 @@ if out="$(set_case CORRUPT "$stored_value" 2>"$testdir/corrupt.err")"; then
     fail "set succeeded although the secret read back differently: '$out'"
 fi
 [[ -z "$out" ]] || fail "a failed set printed '$out'"
+grep -q 'readback mismatch' "$testdir/corrupt.err" \
+    || fail "mismatch category missing: $(cat "$testdir/corrupt.err")"
 grep -q 'did not read back as written' "$testdir/corrupt.err" \
     || fail "mismatch message: $(cat "$testdir/corrupt.err")"
 if grep -qF "$stored_value" "$testdir/corrupt.err"; then
     fail "the failure message printed the value"
 fi
 
-# 10c. No `NAME=@file` form survives in the helper's command lines.
+# 10c. HTTP 403 on PATCH or POST reports the real status/category, never the value.
+for fvar in FORBIDDEN FORBIDDEN_CREATE; do
+    if out="$(set_case "$fvar" "$stored_value" 2>"$testdir/$fvar.err")"; then
+        fail "set $fvar succeeded despite HTTP 403: '$out'"
+    fi
+    [[ -z "$out" ]] || fail "a failed set $fvar printed '$out'"
+    grep -q 'HTTP 403 forbidden' "$testdir/$fvar.err" \
+        || fail "$fvar missing HTTP 403 forbidden: $(cat "$testdir/$fvar.err")"
+    if grep -qF "$stored_value" "$testdir/$fvar.err"; then
+        fail "$fvar failure message printed the value"
+    fi
+done
+
+# 10d. No `NAME=@file` form survives in the helper's command lines.
 if grep -vE '^[[:space:]]*#' "$script" | grep -nE '=@\$' ; then
     fail "agent-auth.sh still passes a value as NAME=@file"
 fi

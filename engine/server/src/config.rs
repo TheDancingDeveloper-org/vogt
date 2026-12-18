@@ -561,6 +561,15 @@ pub struct Config {
     /// ones the manifest already names, that a person-approved grant may
     /// fetch from (WI-973). Space- or comma-separated project ids.
     pub agent_grant_projects: Vec<String>,
+    /// `ENGINE_AGENT_GRANT_WRITE_PROJECTS`: optional allowlist of
+    /// secrets-manager projects that a person-approved `mode=write` grant may
+    /// write to (WI-5746). Space- or comma-separated project ids.
+    ///
+    /// When unset (`None`), every grantable project (manifest +
+    /// `ENGINE_AGENT_GRANT_PROJECTS`) may accept write grants. When set
+    /// (`Some(list)`), only projects in `list` accept `mode=write` grants;
+    /// setting it empty denies write grants on all projects.
+    pub agent_grant_write_projects: Option<Vec<String>>,
     /// Session templates available for quick session creation.
     pub session_templates: Vec<SessionTemplate>,
     /// Permit templates to select the optional Kubernetes pod backend.
@@ -1430,6 +1439,14 @@ pub fn load(
                     .collect()
             })
             .unwrap_or_default(),
+        agent_grant_write_projects: engine_env("ENGINE_AGENT_GRANT_WRITE_PROJECTS").ok().map(
+            |text| {
+                text.split(|c: char| c == ',' || c.is_whitespace())
+                    .filter(|p| !p.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            },
+        ),
         session_templates: match from_file.session_templates {
             Some(templates) => templates,
             None => SessionTemplate::default_templates_on(&session_default_backend),

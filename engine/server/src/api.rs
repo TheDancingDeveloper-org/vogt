@@ -940,7 +940,9 @@ pub async fn apply_session_grant(
         .apply_grant(id, grant, time::OffsetDateTime::now_utc())
         .map_err(|refusal| match refusal {
             GrantRefusal::Invalid(_) => ApiError::BadRequest(refusal.to_string()),
-            GrantRefusal::ProjectNotGrantable { .. } => ApiError::Forbidden(refusal.to_string()),
+            GrantRefusal::ProjectNotGrantable { .. } | GrantRefusal::ProjectNotWritable { .. } => {
+                ApiError::Forbidden(refusal.to_string())
+            }
             GrantRefusal::NoBroker
             | GrantRefusal::ShadowsManifest(_)
             | GrantRefusal::VarInUse(_) => ApiError::Conflict(refusal.to_string()),
@@ -961,17 +963,19 @@ pub async fn apply_session_grant(
     Ok(Json(grant_view(&held)))
 }
 
-/// The project a grant check asks about.
+/// The project (and optional `mode=read|write`) a grant check asks about.
 #[derive(Debug, serde::Deserialize)]
 pub struct GrantCheckQuery {
     pub project_id: String,
+    #[serde(default)]
+    pub mode: vogt_engine_contract::GrantMode,
 }
 
-/// `GET /api/sessions/{id}/grant-check?project_id=` — whether an approved
+/// `GET /api/sessions/{id}/grant-check?project_id=&mode=` — whether an approved
 /// grant for `project_id` could be held here, asked before a request reaches a
-/// person (WI-4523). `refusal` is the text `POST …/grants` would refuse with,
-/// so a request that can never be approved is refused when it is made, and a
-/// pending one shows why it cannot be. vogt-core only.
+/// person (WI-4523, WI-5746). `refusal` is the text `POST …/grants` would
+/// refuse with, so a request that can never be approved is refused when it is
+/// made, and a pending one shows why it cannot be. vogt-core only.
 pub async fn check_session_grant(
     State(state): State<Arc<AppState>>,
     Path(_id): Path<Uuid>,
@@ -982,10 +986,11 @@ pub async fn check_session_grant(
     let refusal = state
         .sessions
         .secret_broker()
-        .project_refusal(&query.project_id)
+        .project_refusal_for_mode(&query.project_id, query.mode)
         .map(|refusal| refusal.to_string());
     Ok(Json(serde_json::json!({
         "project_id": query.project_id,
+        "mode": query.mode,
         "grantable": refusal.is_none(),
         "refusal": refusal,
     })))

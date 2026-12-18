@@ -1016,8 +1016,8 @@ where
         .collect();
 
     let grants = view.list_session_grants(Some("pending"), None, MAX_SCAN)?;
-    // One engine answer per project, not per pending grant (WI-4543).
-    let mut refusal_memo: BTreeMap<String, Option<String>> = BTreeMap::new();
+    // One engine answer per (project, mode), not per pending grant (WI-4543, WI-5746).
+    let mut refusal_memo: BTreeMap<(String, &'static str), Option<String>> = BTreeMap::new();
     for grant in grants {
         // Python's grant view calls `effective_state(ctx.clock())` per row, so the
         // clock advances once here even though a stored `pending` never expires.
@@ -1025,12 +1025,16 @@ where
         if grant.state == crate::core::GrantState::Pending {
             // Ask the engine whether it could hold this grant at all
             // (WI-4523); an engine that cannot say leaves the entry as it was.
+            let mode_str = match grant.mode {
+                crate::core::GrantMode::Read => "read",
+                crate::core::GrantMode::Write => "write",
+            };
             let refusal = match (&ctx.engine, grant.project_id.as_deref()) {
                 (Some(engine), Some(project)) if probe.0 == "available" => refusal_memo
-                    .entry(project.to_string())
+                    .entry((project.to_string(), mode_str))
                     .or_insert_with(|| {
                         engine
-                            .grant_refusal(&grant.target_engine_session_id, project)
+                            .grant_refusal(&grant.target_engine_session_id, project, mode_str)
                             .ok()
                             .flatten()
                     })
@@ -1615,6 +1619,12 @@ fn grant_entry(
     // approving it can only fail (WI-4523). Deny still clears it.
     let summary = truncate(
         &match refusal {
+            Some(refusal) if write && refusal.contains("write grants") => format!(
+                "Not approvable: {refusal}. To fix, add project {} to \
+                 ENGINE_AGENT_GRANT_WRITE_PROJECTS (once the engine identity has write access) \
+                 on that engine's deployment, or deny this request. {asked}",
+                py_none(grant.project_id.as_deref())
+            ),
             Some(refusal) => format!(
                 "Not approvable: {refusal}. To fix, add project {} to ENGINE_AGENT_GRANT_PROJECTS \
                  (or name it in the ENGINE_AGENT_AUTH_SECRETS manifest) on that engine's \

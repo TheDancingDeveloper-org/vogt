@@ -796,9 +796,8 @@ async fn an_approved_grant_reaches_only_its_session_until_revoked_or_expired() {
         403
     );
 
-    // A `once` grant is spent by its first fetch even when the helper fails:
-    // taken before the helper runs and never put back, so a revoke landing
-    // mid-fetch is not undone by the failure.
+    // A `once` grant survives a failed fetch so an upstream error does not burn
+    // it (WI-5746); a mid-flight revoke still cancels it (covered separately).
     core.post(format!("{base}/api/sessions/{target}/grants"))
         .json(&grant(
             "grt_broken",
@@ -817,11 +816,6 @@ async fn an_approved_grant_reaches_only_its_session_until_revoked_or_expired() {
         502,
         "the helper failed"
     );
-    assert_eq!(
-        fetch(&target_token, "GRANT_BROKEN").await.unwrap().status(),
-        403,
-        "a failed once-fetch still spent the grant"
-    );
     let after_failure: Vec<Value> = plain
         .get(format!("{base}/api/agent-auth/grants"))
         .bearer_auth(&target_token)
@@ -832,9 +826,16 @@ async fn an_approved_grant_reaches_only_its_session_until_revoked_or_expired() {
         .await
         .unwrap();
     assert!(
-        after_failure.iter().all(|g| g["grant_id"] != "grt_broken"),
-        "{after_failure:?}"
+        after_failure.iter().any(|g| g["grant_id"] == "grt_broken"),
+        "a failed once-fetch restored the grant: {after_failure:?}"
     );
+    // Revoking it removes it cleanly so subsequent assertions see no leftover grant.
+    core.delete(format!("{base}/api/sessions/{target}/grants/grt_broken"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
 
     // Least privilege: never a manifest name, never an unopened project,
     // never past 24 h or already expired.
@@ -2605,4 +2606,219 @@ async fn a_write_grant_stores_once_and_never_fetches() {
     assert_eq!(apply(short).await.unwrap().status(), 200);
     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
     assert_eq!(store("SOON", "late").await.unwrap().status(), 403);
+}
+
+#[tokio::test]
+async fn once_write_grant_survives_failure_and_respects_revoke_and_write_check() {
+    const STACK: &str = "stack-secret-wi5746-123456";
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cfg = broker_config(&tmp, "LATER ro_proj later ondemand\n");
+    let helper = tmp.path().join("flaky-helper");
+    let dir = tmp.path().to_path_buf();
+    std::fs::write(
+        &helper,
+        format!(
+            "#!/bin/sh\n\
+             mode=$(cat {d}/mode 2>/dev/null || echo ok)\n\
+             cat >/dev/null\n\
+             if [ \"$mode\" = fail403 ]; then\n\
+               echo 'vogt-agent-auth: Infisical PATCH failed for secret K (project rw_proj): HTTP 403 forbidden: viewer only' >&2\n\
+               exit 1\n\
+             fi\n\
+             if [ \"$mode\" = wait_and_fail ]; then\n\
+               touch {d}/started\n\
+               while [ ! -f {d}/release ]; do sleep 0.05; done\n\
+               echo 'vogt-agent-auth: Infisical PATCH failed: HTTP 500 server error' >&2\n\
+               exit 1\n\
+             fi\n\
+             echo updated\n",
+            d = dir.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+    cfg.agent_auth_helper = helper;
+    cfg.vogt_core_token = Some(STACK.into());
+    cfg.agent_grant_projects = vec!["rw_proj".into()];
+    cfg.agent_grant_write_projects = Some(vec!["rw_proj".into()]);
+    let (base, state, _h) = boot_with_state(cfg).await;
+    let operator = reqwest::Client::builder()
+        .default_headers(auth())
+        .build()
+        .unwrap();
+    let core = reqwest::Client::builder()
+        .default_headers(auth_for(STACK))
+        .build()
+        .unwrap();
+    let plain = reqwest::Client::new();
+    let target = create_session_id(&operator, &base, "rotator-5746").await;
+    let token = state
+        .sessions
+        .secret_broker()
+        .issue(target.parse().unwrap());
+    let in_an_hour = (OffsetDateTime::now_utc() + time::Duration::hours(1))
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap();
+
+    // grant-check rejects mode=write on ro_proj, allows mode=read on ro_proj,
+    // and allows mode=write on rw_proj.
+    let ro_write: Value = core
+        .get(format!("{base}/api/sessions/{target}/grant-check"))
+        .query(&[("project_id", "ro_proj"), ("mode", "write")])
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(ro_write["grantable"], false);
+    assert!(ro_write["refusal"]
+        .as_str()
+        .unwrap()
+        .contains("not open to write grants"));
+    let ro_read: Value = core
+        .get(format!("{base}/api/sessions/{target}/grant-check"))
+        .query(&[("project_id", "ro_proj"), ("mode", "read")])
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(ro_read["grantable"], true);
+    let rw_write: Value = core
+        .get(format!("{base}/api/sessions/{target}/grant-check"))
+        .query(&[("project_id", "rw_proj"), ("mode", "write")])
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(rw_write["grantable"], true);
+
+    // Apply a once write grant on rw_proj.
+    let grant = json!({
+        "grant_id": "grt_retry",
+        "var": "API_KEY",
+        "project_id": "rw_proj",
+        "secret_name": "K",
+        "uses": "once",
+        "mode": "write",
+        "expires_at": in_an_hour,
+        "reason": "rotate",
+    });
+    assert_eq!(
+        core.post(format!("{base}/api/sessions/{target}/grants"))
+            .json(&grant)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+
+    // 1. Upstream 403 is surfaced as 403 with clear message, no secret leak,
+    //    and does NOT burn the once grant.
+    std::fs::write(dir.join("mode"), "fail403").unwrap();
+    let r = plain
+        .post(format!("{base}/api/agent-auth/store/API_KEY"))
+        .bearer_auth(&token)
+        .body("super-secret-value-5746")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    let err = r.text().await.unwrap();
+    assert!(
+        err.contains("Infisical returned HTTP 403 (forbidden)"),
+        "{err}"
+    );
+    assert!(err.contains("rw_proj"), "{err}");
+    assert!(!err.contains("super-secret-value-5746"), "{err}");
+
+    // Retry succeeds and consumes the grant.
+    std::fs::write(dir.join("mode"), "ok").unwrap();
+    assert_eq!(
+        plain
+            .post(format!("{base}/api/agent-auth/store/API_KEY"))
+            .bearer_auth(&token)
+            .body("super-secret-value-5746")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        plain
+            .post(format!("{base}/api/agent-auth/store/API_KEY"))
+            .bearer_auth(&token)
+            .body("again")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+
+    // 2. A once grant revoked mid-flight is NOT restored when the helper fails.
+    let grant2 = json!({
+        "grant_id": "grt_midrevoke",
+        "var": "API_KEY",
+        "project_id": "rw_proj",
+        "secret_name": "K",
+        "uses": "once",
+        "mode": "write",
+        "expires_at": in_an_hour,
+        "reason": "rotate",
+    });
+    assert_eq!(
+        core.post(format!("{base}/api/sessions/{target}/grants"))
+            .json(&grant2)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    std::fs::write(dir.join("mode"), "wait_and_fail").unwrap();
+    let plain2 = plain.clone();
+    let url = format!("{base}/api/agent-auth/store/API_KEY");
+    let tok2 = token.clone();
+    let inflight =
+        tokio::spawn(async move { plain2.post(url).bearer_auth(tok2).body("v").send().await });
+    for _ in 0..100 {
+        if dir.join("started").exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(dir.join("started").exists(), "helper did not start");
+    let rev: Value = core
+        .delete(format!("{base}/api/sessions/{target}/grants/grt_midrevoke"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(rev["revoked"], true);
+    std::fs::write(dir.join("release"), "1").unwrap();
+    assert_eq!(inflight.await.unwrap().unwrap().status(), 502);
+
+    std::fs::write(dir.join("mode"), "ok").unwrap();
+    let after = plain
+        .post(format!("{base}/api/agent-auth/store/API_KEY"))
+        .bearer_auth(&token)
+        .body("v")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(after.status(), 403);
+    assert!(after
+        .text()
+        .await
+        .unwrap()
+        .contains("no approved write grant"));
 }

@@ -930,17 +930,20 @@ impl EngineClient {
     }
 
     /// Why the engine would refuse an approved grant for `project_id` on
-    /// `session_id`, or `None` when it would hold one (WI-4523). An engine
-    /// without the check (an older build) answers 404, read as no refusal,
-    /// so the apply stays the gate there.
+    /// `session_id`, or `None` when it would hold one (WI-4523, WI-5746).
+    /// `mode` is `"read"` or `"write"`; `"read"` omits `&mode=` so older
+    /// engine builds still parse the query unchanged. An engine without the
+    /// check answers 404, read as no refusal, so the apply stays the gate.
     pub fn grant_refusal(
         &self,
         session_id: &str,
         project_id: &str,
+        mode: &str,
     ) -> Result<Option<String>, VogtError> {
+        let mode_qs = if mode == "write" { "&mode=write" } else { "" };
         let payload = self.call(
             &format!(
-                "{}?project_id={}",
+                "{}?project_id={}{mode_qs}",
                 session_path(session_id, "/grant-check"),
                 quote_strict(project_id)
             ),
