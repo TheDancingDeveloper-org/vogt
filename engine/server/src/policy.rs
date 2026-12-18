@@ -899,7 +899,13 @@ fn worker_gate(policy: &SessionPolicy, pattern: &str, command: &str) -> Gate {
         .chars()
         .filter(|c| !matches!(c, '\'' | '"' | '\\'))
         .collect();
-    if unquoted.contains("push") {
+    // WI-5755: the substring alone is not a push. A line that never names
+    // git and holds nothing that could build it (an expansion, a glob, a brace
+    // list) is no push, so `cat push-notes.md` or `ls pushd_dir` is not refused.
+    let could_build_git = unquoted.contains("git")
+        || unquoted.contains(['$', '`', '*', '?', '[', '{', '<', '>'])
+        || unquoted.contains("eval");
+    if unquoted.contains("push") && could_build_git {
         return refuse(
             "a worker push must be exactly `git [-C <path>] push [-u|--set-upstream] origin <own-branch>` in plain words",
         );
@@ -6288,6 +6294,28 @@ mod tests {
     /// Whether `command`, run by a session with `policy` in `cwd`, is refused.
     fn refused(policy: &SessionPolicy, command: &str, cwd: &Path) -> bool {
         check(policy, command, cwd).is_some()
+    }
+
+    /// WI-5755: the word "push" in a line that never names git is not a push,
+    /// while every line that could build one, and every bad push, stays refused.
+    #[test]
+    fn a_worker_line_with_push_text_but_no_git_is_not_refused() {
+        let p = worker_on_1298();
+        let cwd = std::env::temp_dir();
+        for ok in ["cat push-notes.md", "ls pushd_dir", "grep -rn pushed docs"] {
+            assert!(!refused(&p, ok, &cwd), "{ok} must pass");
+        }
+        for bad in [
+            "git push origin main",
+            "git push -u origin wi-1298-x extra",
+            "g=git; $g push origin main",
+            "echo $(printf 'gi%s' t) push",
+            "/usr/bin/g?t push origin main",
+            "{git,push,origin,main}",
+        ] {
+            assert!(refused(&p, bad, &cwd), "{bad} must stay refused");
+        }
+        assert!(!refused(&p, "git push -u origin wi-1298-x", &cwd));
     }
 
     #[test]
