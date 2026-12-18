@@ -186,7 +186,7 @@ ENV DEMO_BIND=0.0.0.0 \
 ENTRYPOINT ["node", "/app/demo-server.mjs"]
 
 
-# ─── Stage 1b: Python core (the default until VOGT_CORE_IMPL=rust) ───────────
+# ─── Stage 1b: Python core (fallback when VOGT_CORE_IMPL=python) ─────────────
 # Same lockfile install as the root Dockerfile, so the console script in this
 # image is the published core, not a second resolution. Copied into the pod
 # below. Cost is the managed CPython plus the venv (on the order of the
@@ -656,16 +656,16 @@ RUN chmod +x /usr/local/bin/vogt-engine /usr/local/bin/vogt-core
 #   vogt-mcp-remote — the stdio bridge. The binary chooses its mode from argv[0],
 #                     so the name alone is what mcp-bootstrap and connect ask for.
 #
-# Both cores stay in this image (WI-2660). `VOGT_CORE_IMPL` (python|rust,
-# default python, read by entrypoint.sh) picks which one the supervisor runs,
-# so merging the rust binary is not the cutover and rollback is an env flip
-# plus a redeploy, not a rebuild. A build-arg that omitted one core would
-# shrink the layer by the unused binary (and, for python, the uv venv) but
-# would make rollback a rebuild — the wrong trade for the overlap window.
+# Both cores stay in this image (WI-2660). `VOGT_CORE_IMPL` (rust|python,
+# default rust, read by entrypoint.sh) picks which one the supervisor runs,
+# so rollback to Python is an env flip plus a redeploy, not a rebuild. A
+# build-arg that omitted one core would shrink the layer by the unused binary
+# (and, for python, the uv venv) but would make rollback a rebuild — the wrong
+# trade for the overlap window.
 #
 # The operator names `vogt` and `vogt-mcp-remote` are NOT linked here. Linking
 # them at build time always pointed them at the rust binary, so a container
-# running with the default `VOGT_CORE_IMPL=python` still answered `vogt` and
+# running with `VOGT_CORE_IMPL=python` still answered `vogt` and
 # `vogt-mcp-remote` with rust. entrypoint.sh retargets both from the env at
 # container start: python -> /opt/vogt/.venv/bin/*, rust -> vogt-core.
 # The links are written into /opt/vogt/bin (created below, owned by the image

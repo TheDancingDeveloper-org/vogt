@@ -110,7 +110,7 @@ if (!existsSync(join(root, "engine/server/src/app.rs"))) {
   check(!lines.some((l) => /(?<![\w-])vogt (init|serve)\b/.test(l)), "entrypoint calls bare vogt init/serve");
   for (const s of [
     '"$bin" init', '"$bin" serve --host "$host" --port "$port"',
-    'local impl="${VOGT_CORE_IMPL:-python}"', 'cli="${VOGT_PYTHON_BIN:-/opt/vogt/.venv/bin/vogt}"',
+    'local impl="${VOGT_CORE_IMPL:-rust}"', 'cli="${VOGT_PYTHON_BIN:-/opt/vogt/.venv/bin/vogt}"',
     'mcp="${VOGT_PYTHON_MCP_BIN:-/opt/vogt/.venv/bin/vogt-mcp-remote}"',
     'local dest="${VOGT_BIN_DIR:-/opt/vogt/bin}"', 'ln -sfn "$cli" "$dest/vogt"',
     'ln -sfn "$mcp" "$dest/vogt-mcp-remote"', "link_vogt_names",
