@@ -3296,10 +3296,9 @@ mod tests {
         let end = prompt.len() as u64;
         let mut durable = link.durable_watch();
         // The guard `wait_for` returns holds the watch's lock: drop it at once.
-        let reached =
-            tokio::time::timeout(Duration::from_secs(5), durable.wait_for(|v| *v >= end))
-                .await
-                .is_ok();
+        let reached = tokio::time::timeout(Duration::from_secs(5), durable.wait_for(|v| *v >= end))
+            .await
+            .is_ok();
         assert!(reached, "the agent's first output was dropped");
         assert_eq!(link.next_offset(), end);
         link.finish(0);
