@@ -3285,7 +3285,7 @@ mod tests {
         let session = drive_session_log(reader, log.clone());
 
         let notice = b"\r\nsession graft token unavailable: test; `g` will fail\r\n";
-        let _ = link.ingest(link.next_offset(), notice);
+        link.inject_notice(notice);
         let agent = connect(&auth, id).await;
         let prompt = b"$ prompt that is shorter than the notice".to_vec();
         assert!(prompt.len() < notice.len() + 10);
@@ -3294,7 +3294,13 @@ mod tests {
             data: prompt.clone(),
         });
         let end = prompt.len() as u64;
-        link.durable_watch().wait_for(|v| *v >= end).await.unwrap();
+        let mut durable = link.durable_watch();
+        // The guard `wait_for` returns holds the watch's lock: drop it at once.
+        let reached =
+            tokio::time::timeout(Duration::from_secs(5), durable.wait_for(|v| *v >= end))
+                .await
+                .is_ok();
+        assert!(reached, "the agent's first output was dropped");
         assert_eq!(link.next_offset(), end);
         link.finish(0);
         session.await.unwrap();
