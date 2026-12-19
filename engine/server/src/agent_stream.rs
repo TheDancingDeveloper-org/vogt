@@ -563,6 +563,22 @@ impl PodLink {
         Ok(*next)
     }
 
+    /// Write an engine-authored notice into the session output without
+    /// touching the agent's stream offsets. The notice is not part of the
+    /// agent's stream: advancing `next_offset` for it made the engine treat
+    /// the agent's first bytes (offset 0) as an already-seen overlap and drop
+    /// them, so a slow-starting pod stayed blank (WI-5869). The chunk is
+    /// tagged with the current offset, which every earlier chunk ends at, so
+    /// durability and checkpoints are unaffected.
+    pub fn inject_notice(&self, data: &[u8]) {
+        let next = self.next_offset.lock();
+        let end = *next;
+        if let Some(out) = self.out.lock().as_ref() {
+            let _ = out.try_send((end, data.to_vec()));
+        }
+        drop(next);
+    }
+
     /// The agent trimmed `lost` bytes from `offset` before the engine had them:
     /// write a marker in their place and continue after them. Returns the new
     /// cursor, or the hole that is still open when the loss starts beyond the
@@ -3251,6 +3267,40 @@ mod tests {
                 std::io::Write::write_all(&mut file, &kept).unwrap();
             }
         })
+    }
+
+    /// WI-5869: the engine's graft-token notice shares the session log with the
+    /// agent's stream but not its offsets. When the notice advanced the
+    /// agent's cursor, the agent's first output (offset 0) was dropped as an
+    /// overlap, leaving a pod Shell blank.
+    #[tokio::test]
+    async fn an_engine_notice_does_not_swallow_the_agents_first_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("session.log");
+        std::fs::write(&log, b"").unwrap();
+        let auth = Arc::new(AgentAuth::default());
+        let id = Uuid::new_v4();
+        let (link, reader) = auth.register_pod(id);
+        link.keep_log(log.clone());
+        let session = drive_session_log(reader, log.clone());
+
+        let notice = b"\r\nsession graft token unavailable: test; `g` will fail\r\n";
+        let _ = link.ingest(link.next_offset(), notice);
+        let agent = connect(&auth, id).await;
+        let prompt = b"$ prompt that is shorter than the notice".to_vec();
+        assert!(prompt.len() < notice.len() + 10);
+        agent.send(Frame::Output {
+            offset: 0,
+            data: prompt.clone(),
+        });
+        let end = prompt.len() as u64;
+        link.durable_watch().wait_for(|v| *v >= end).await.unwrap();
+        assert_eq!(link.next_offset(), end);
+        link.finish(0);
+        session.await.unwrap();
+        let mut expected = notice.to_vec();
+        expected.extend_from_slice(&prompt);
+        assert_eq!(std::fs::read(&log).unwrap(), expected);
     }
 
     /// WI-4453: a log with a gap marker and a stripped OSC 7501 query is

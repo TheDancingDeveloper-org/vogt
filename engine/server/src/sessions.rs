@@ -780,7 +780,7 @@ fn note_graft_token_unavailable(link: &crate::agent_stream::PodLink, id: Uuid, w
         "\r\nsession graft token unavailable: {why}; \
          `g` clone and land will fail in this session\r\n"
     );
-    let _ = link.ingest(link.next_offset(), note.as_bytes());
+    link.inject_notice(note.as_bytes());
 }
 
 /// The refusal a pod start returns when its graft token cannot be minted
@@ -1415,7 +1415,7 @@ impl SessionRegistry {
                         }));
                         auth.withdraw(id).await;
                         let note = format!("\r\nsession pod could not be created: {e}\r\n");
-                        let _ = link.ingest(link.next_offset(), note.as_bytes());
+                        link.inject_notice(note.as_bytes());
                         link.finish(1);
                     }
                 }
