@@ -1,0 +1,74 @@
+name: bb-server
+
+# Builds ghcr.io/thedancingdeveloper-org/bb-server (WI-5906) on the vogt-estate base.
+# Manual: the estate base digest is an input, so a rebuild is a deliberate repin.
+on:
+  workflow_dispatch:
+    inputs:
+      estate_image:
+        description: vogt-estate base, pinned by digest (ghcr.io/...@sha256:...)
+        required: true
+        type: string
+      bb_app_version:
+        description: bb-app version to install
+        required: false
+        default: "0.52.0"
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  BB_IMAGE: ghcr.io/thedancingdeveloper-org/bb-server
+
+jobs:
+  build:
+    name: build bb-server
+    runs-on: [self-hosted, docker, publish]
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: name this build
+        id: tag
+        env:
+          ESTATE_IMAGE: ${{ inputs.estate_image }}
+          BB_APP_VERSION: ${{ inputs.bb_app_version }}
+        run: |
+          set -euo pipefail
+          case "$ESTATE_IMAGE" in *@sha256:*) ;; *) echo "estate_image must be pinned by digest" >&2; exit 1;; esac
+          hash="$(cat engine/Dockerfile.bb; printf '%s %s' "$ESTATE_IMAGE" "$BB_APP_VERSION")"
+          hash="$(printf '%s' "$hash" | sha256sum | cut -c1-16)"
+          echo "ref=${BB_IMAGE}:${BB_APP_VERSION}-${hash}" >> "$GITHUB_OUTPUT"
+      - name: reuse or build bb-server
+        env:
+          REF: ${{ steps.tag.outputs.ref }}
+          ESTATE_IMAGE: ${{ inputs.estate_image }}
+          BB_APP_VERSION: ${{ inputs.bb_app_version }}
+        run: |
+          set -euo pipefail
+          if docker buildx imagetools inspect "$REF" >/dev/null 2>&1; then
+            echo "bb-server already published: $REF"
+            exit 0
+          fi
+          docker buildx build \
+            --file engine/Dockerfile.bb \
+            --build-arg "ESTATE_IMAGE=${ESTATE_IMAGE}" \
+            --build-arg "BB_APP_VERSION=${BB_APP_VERSION}" \
+            --tag "$REF" --push --provenance=true --sbom=true .
+      - name: resolve digest
+        env:
+          REF: ${{ steps.tag.outputs.ref }}
+        run: |
+          set -euo pipefail
+          digest="$(docker buildx imagetools inspect "$REF" --format '{{.Manifest.Digest}}')"
+          case "$digest" in sha256:*) ;; *) echo "no digest" >&2; exit 1;; esac
+          echo "image=${BB_IMAGE}@${digest}"
+          echo "image=${BB_IMAGE}@${digest}" >> "$GITHUB_STEP_SUMMARY"
