@@ -1127,11 +1127,6 @@ const Board: Component<Props> = (props) => {
   // client-side, it only reports the gap the server measured.
   const [backlogCandidates, setBacklogCandidates] = createSignal<number | null>(null);
   const [declaredTotal, setDeclaredTotal] = createSignal<number | null>(null);
-  // The link-or-publish CTA: "unlinked" on a project scope means the
-  // project has no work surface yet — the server sends empty cells plus this
-  // marker, and the count of native items a link/publish would migrate.
-  const [scopeUnlinked, setScopeUnlinked] = createSignal(false);
-  const [unlinkedPending, setUnlinkedPending] = createSignal(0);
   const [cellPages, setCellPages] = createSignal<Map<string, CellPageState>>(new Map());
   const [columnTotals, setColumnTotals] = createSignal<Record<string, number>>({});
   const [laneTotals, setLaneTotals] = createSignal<Record<string, number>>({});
@@ -1410,7 +1405,6 @@ const Board: Component<Props> = (props) => {
       setSearchItems(append ? [...(searchItems() ?? []), ...page] : page);
       setSearchNextOffset(answer.next_offset ?? null);
       setSearchTotal(typeof answer.total === "number" ? answer.total : page.length);
-      setScopeUnlinked(answer.link_state === "unlinked");
       setOutage(null);
       setLoadError(null);
     } catch (e) {
@@ -1467,10 +1461,6 @@ const Board: Component<Props> = (props) => {
       );
       setDeclaredTotal(
         typeof answer.declared_total === "number" ? answer.declared_total : null,
-      );
-      setScopeUnlinked(answer.link_state === "unlinked");
-      setUnlinkedPending(
-        typeof answer.excluded_unlinked === "number" ? answer.excluded_unlinked : 0,
       );
       setColumnTotals(answer.column_totals ?? {});
       setLaneTotals(answer.lane_totals ?? {});
@@ -1786,12 +1776,11 @@ const Board: Component<Props> = (props) => {
   /**
    * A board with columns but no matching work — one empty panel, not four
    * per-column "Nothing here". Not while a read is in flight (that is
-   * "loading", not "empty"), not during an outage (nothing was read at all),
-   * and not for an unlinked project scope, which has its own link-or-publish
-   * banner rather than an empty one.
+   * "loading", not "empty"), and not during an outage (nothing was read at
+   * all).
    */
   const boardEmpty = createMemo(() => {
-    if (loading() || outage() || scopeUnlinked()) return false;
+    if (loading() || outage()) return false;
     if (searchItems() !== null) return visibleItems().length === 0;
     if (total() === 0) return true;
     // Client-side search/exclusion can empty the loaded set even
@@ -2735,25 +2724,6 @@ const Board: Component<Props> = (props) => {
             <span>{message()}</span>
           </div>
         )}
-      </Show>
-
-      <Show when={scopeUnlinked()}>
-        <div class="board-banner board-banner--candidates" role="note">
-          <strong>
-            This project is not linked to a forge, so it has no Board.
-          </strong>
-          <span class="board-banner-detail">
-            Link or publish this project to track work upstream: pick its
-            repository from <a href="#/projects">Projects</a> (import or{" "}
-            <code>forge link</code>), or create one with{" "}
-            <code>forge publish</code>.
-            {unlinkedPending() > 0
-              ? ` ${unlinkedPending()} existing native ${
-                  unlinkedPending() === 1 ? "item" : "items"
-                } will migrate upstream when you do.`
-              : ""}
-          </span>
-        </div>
       </Show>
 
       <Show when={candidateGap()}>

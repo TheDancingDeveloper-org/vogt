@@ -401,10 +401,10 @@ pub struct WorkListResult {
     /// The `offset` of the next page; null on the last page.
     #[serde(default)]
     pub next_offset: Option<i64>,
-    /// Set when the list is scoped to one project: `unlinked` is the machine-readable marker that this project has no work surface yet — the items are empty because linking or publishing is the way forward, not because there is nothing to do. Global lists carry null.
+    /// Set when the list is scoped to one project: `linked` when the project is forge-linked, `unlinked` when it is not. Either way the project's native items are listed; a forge link is optional. Global lists carry null.
     #[serde(default)]
     pub link_state: Option<WorkListResultLinkState>,
-    /// On an `unlinked` project with open native items: how many there are, a few refs, and that they still take comments and transitions by ref. Null otherwise.
+    /// A note about the page when there is one. Null otherwise.
     #[serde(default)]
     #[schemars(schema_with = "optional_string")]
     pub detail: Option<String>,
@@ -463,10 +463,10 @@ pub struct BoardListResult {
     /// The declared-only slice of `backlog_candidates` — non-terminal declared work in this scope, the same population the rail counts. `backlog_candidates - declared_total` is the observed subjects the Board is currently silent about.
     #[serde(default)]
     pub declared_total: i64,
-    /// Set for a project scope: `unlinked` marks a project with no Board — the cells are empty because linking or publishing is the way forward. The global Board carries null.
+    /// Set for a project scope: `linked` or `unlinked`, whether the project is forge-linked. An unlinked project's native items are drawn like any other. The global Board carries null.
     #[serde(default)]
     pub link_state: Option<BoardListResultLinkState>,
-    /// Declared rows this filter would have drawn whose project is unlinked, excluded by the forge-less withdrawal and reported so the Board's totals stay honest about what they leave out; on an unlinked project scope it is the count of open native items a link or publish would migrate.
+    /// Always 0, kept for older clients: an unlinked project's native items are no longer left out.
     #[serde(default)]
     pub excluded_unlinked: i64,
     pub snapshot: String,
@@ -680,10 +680,10 @@ pub struct BacklogResult {
     /// Observed subjects left out because their source says they are closed. Reported rather than silently dropped, so a short list is distinguishable from a filtered one — they remain queryable through `observations list`.
     #[serde(default)]
     pub closed_upstream: i64,
-    /// Set for a project scope: `unlinked` marks a project with no work surface — link or publish it to track work upstream. The global view carries null.
+    /// Set for a project scope: `linked` or `unlinked`, whether the project is forge-linked. An unlinked project's native items are ranked like any other. The global view carries null.
     #[serde(default)]
     pub link_state: Option<BacklogResultLinkState>,
-    /// Native declared items left out because their project is unlinked (the withdrawal of the forge-less work layer). Reported rather than silently dropped, so the arithmetic over `declared` stays honest; on an unlinked project scope it is the count of open native items a link or publish would migrate.
+    /// Always 0, kept for older clients: an unlinked project's native items are no longer left out.
     #[serde(default)]
     pub excluded_unlinked: i64,
     pub scope: String,

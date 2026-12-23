@@ -21,7 +21,7 @@ use crate::application::services::forge_writeback::{writeback_list_op, writeback
 use crate::application::services::history::audit_list_op;
 use crate::application::services::native_migration::open_native_items;
 use crate::application::services::work::{
-    board_list_op, comment_op, create_op, get_op, relate_op, transition_op, update_op,
+    board_list_op, comment_op, create_op, get_op, list_op, relate_op, transition_op, update_op,
 };
 use crate::application::taxonomy::create_label_op;
 use crate::application::views::backlog_op;
@@ -114,7 +114,7 @@ fn create_on_an_unlinked_project_is_the_typed_refusal() {
         "{message}"
     );
     assert!(message.contains("drop `upstream`"), "{message}");
-    assert!(message.contains("comments, transitions"), "{message}");
+    assert!(message.contains("commented, transitioned"), "{message}");
 }
 
 /// WI-3987: a default create on a linked project is a native item. The
@@ -174,6 +174,59 @@ fn a_local_only_item_on_an_unlinked_project_comments_and_closes() {
     )
     .unwrap();
     assert_eq!(reopened["item"]["state"], "open");
+    assert!(forgejo.mutations().is_empty(), "nothing reached the forge");
+}
+
+/// Vogt is the system of record for an unlinked project's native items: they
+/// are listed, ranked, drawn on the Board and labelled like any other, with no
+/// forge link and nothing sent to the forge.
+#[test]
+fn an_unlinked_projects_native_items_are_listed_and_labelled() {
+    let (built, forgejo) = forgejo_with(four_issues(), false);
+    add_folder(&built);
+    let created = create_op(
+        &built,
+        json!({"kind": "bug", "title": "Listed", "project": "folder", "reason": WHY}),
+    )
+    .unwrap();
+    let reference = reference(&created);
+
+    let listed = list_op(&built, json!({"project": "folder"})).unwrap();
+    assert_eq!(listed["total"], 1, "{listed}");
+    assert_eq!(listed["items"][0]["ref"], reference.as_str());
+    assert_eq!(listed["link_state"], "unlinked");
+    let global = list_op(&built, json!({"query": "Listed"})).unwrap();
+    assert_eq!(global["total"], 1, "{global}");
+
+    let ranked = backlog_op(&built, json!({"project": "folder", "limit": 50})).unwrap();
+    assert_eq!(ranked["items"][0]["ref"], reference.as_str(), "{ranked}");
+    assert_eq!(ranked["link_state"], "unlinked");
+    assert_eq!(ranked["excluded_unlinked"], 0);
+    let everywhere = backlog_op(&built, json!({"limit": 50})).unwrap();
+    assert!(
+        everywhere["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["ref"] == reference.as_str()),
+        "{everywhere}"
+    );
+
+    let board = board_list_op(
+        &built,
+        json!({"project": "folder", "cells": [{"lane_key": "", "state": "open"}]}),
+    )
+    .unwrap();
+    assert_eq!(board["total"], 1, "{board}");
+    assert_eq!(board["link_state"], "unlinked");
+
+    create_label_op(&built, json!({"name": "local", "reason": WHY})).unwrap();
+    let labelled = update_op(
+        &built,
+        json!({"ref": reference, "add_labels": ["local"], "reason": WHY}),
+    )
+    .unwrap();
+    assert_eq!(labelled["item"]["labels"], json!(["local"]), "{labelled}");
     assert!(forgejo.mutations().is_empty(), "nothing reached the forge");
 }
 

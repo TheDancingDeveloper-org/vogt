@@ -4,9 +4,8 @@
 //!
 //! On a linked project the list is the forge mirror joined to the overlay; a
 //! global list carries every linked project's upstream items alongside the
-//! declared rows. An unlinked project scope answers with the CTA marker —
-//! empty items and `link_state: "unlinked"` — rather than its native rows,
-//! which stay reachable by ref.
+//! declared rows. An unlinked project lists its native rows like any other
+//! scope: Vogt is the system of record for them, and a forge link is optional.
 //!
 //! `work.create` writes a native declared item by default, with or without a
 //! project. `upstream=true` on a linked project is the forge write-through:
@@ -41,8 +40,8 @@ const WORK_CREATED_EVENT: &str = "work.created";
 const WORK_UPDATE: &str = "work.update";
 const WORK_UPDATED_EVENT: &str = "work.updated";
 
-const UNLINKED_STILL_WORKS: &str = "Native items (WI-n) on this project still take comments, \
-     transitions (including to done) and field edits by ref";
+const UNLINKED_STILL_WORKS: &str = "Native items (WI-n) on this project are listed, \
+     commented, transitioned and edited as usual";
 
 crate::typed_op!(create_op, CreateParams, create_work);
 crate::typed_op!(update_op, UpdateParams, update_work);
@@ -303,12 +302,6 @@ struct UpdateParams {
     add_labels: Vec<String>,
     remove_labels: Vec<String>,
     reason: String,
-}
-
-impl UpdateParams {
-    fn touches_labels(&self) -> bool {
-        !self.add_labels.is_empty() || !self.remove_labels.is_empty()
-    }
 }
 
 impl<'de> serde::Deserialize<'de> for UpdateParams {
@@ -995,7 +988,7 @@ fn refuse_unlinked(project: &Project, operation: &str) -> VogtError {
 }
 
 /// Decision 10's refusal. `operation` is the phrase the message leads with:
-/// `work.create`, or `work.update with labels`.
+/// `work.create`.
 fn refuse_unlinked_for(project: &Project, operation: &str) -> VogtError {
     VogtError::NotLinked(format!(
         "{operation} needs a forge-linked project, and {} is not linked: link it (`forge link`, or re-import through `project import`) or publish it (`forge publish`) first; or drop `upstream` (the default) to keep a native item in this project. {UNLINKED_STILL_WORKS}.",
@@ -1384,9 +1377,8 @@ where
 
 /// Change a native item's fields. State changes go through `transition`.
 ///
-/// A native item on an unlinked project refuses only when the edit touches
-/// labels, which are shared vocabulary with the forge (decision 10); every
-/// other field stays a local edit. An item that exists only upstream — the
+/// A native item's fields, labels included, are local edits whether or not
+/// its project is forge-linked. An item that exists only upstream — the
 /// forge mirror, not a declared row — goes through `update_upstream`. The
 /// initiative re-projection that follows a committed update is
 /// a forge write and is not done here.
@@ -1417,15 +1409,6 @@ where
     }
     let item = resolve::work_item(&view, &params.reference)?;
     let before = item.initiative_id.clone();
-    if params.touches_labels() {
-        if let Some(project_id) = item.project_id.as_deref() {
-            if let Some(project) = view.project_by_id(project_id)? {
-                if !upstream::is_linked(&project) {
-                    return Err(refuse_unlinked_for(&project, "work.update with labels"));
-                }
-            }
-        }
-    }
     drop(view);
     let result = update_native(ctx, &params)?;
     reproject_membership(ctx, &params, before, &result)?;
@@ -1797,15 +1780,6 @@ fn list_work<C: Clock, I: IdFactory>(
     let project_row = project
         .map(|slug| resolve::project(&view, slug))
         .transpose()?;
-    if let Some(project_row) = project_row.as_ref() {
-        if !upstream::is_linked(project_row) {
-            let mut result = work_page(mode, offset, Vec::new(), 0, Some("unlinked"), None);
-            result["detail"] = unlinked_detail(&view, project_row)?
-                .map(Value::String)
-                .unwrap_or(Value::Null);
-            return Ok(result);
-        }
-    }
     let work_filter = WorkFilter {
         project_id: project_row.as_ref().map(|project| project.id.clone()),
         kinds,
@@ -1832,7 +1806,7 @@ fn list_work<C: Clock, I: IdFactory>(
             }
         }
     }
-    let link_state = project_row.as_ref().map(|_| "linked");
+    let link_state = project_row.as_ref().map(upstream::link_state_label);
     if upstream_rows.is_empty() {
         let page = view.list_work_items(&work_filter)?;
         let total = view.count_work_items(&work_filter)?;
@@ -2129,35 +2103,6 @@ fn get_many_work<C: Clock, I: IdFactory>(
         }
     }
     Ok(json!({"items": items, "missing": missing}))
-}
-
-/// What an unlinked project's empty list is hiding, and how to reach it. An
-/// agent reading only `items: []` would learn that its own native items do not
-/// exist; naming the count and a few refs keeps the CTA while pointing at the
-/// by-ref path that still works.
-fn unlinked_detail(view: &impl ReadView, project: &Project) -> Result<Option<String>, VogtError> {
-    let work_filter = WorkFilter {
-        project_id: Some(project.id.clone()),
-        exclude_terminal: true,
-        limit: 5,
-        ..WorkFilter::default()
-    };
-    let total = view.count_work_items(&work_filter)?;
-    if total == 0 {
-        return Ok(None);
-    }
-    let refs = view
-        .list_work_items(&work_filter)?
-        .iter()
-        .map(|item| item.reference.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    Ok(Some(format!(
-        "{} is not forge-linked, so its {total} open native item(s) are not listed here \
-         (e.g. {refs}). {UNLINKED_STILL_WORKS}: work.get, work.comment and work.transition \
-         them directly; link or publish the project to list them.",
-        crate::core::py_repr(&project.slug)
-    )))
 }
 
 fn strings(value: Option<&Value>) -> Vec<String> {
@@ -3955,7 +3900,7 @@ fn board_merge_cell(
 
 /// A bounded, snapshot-stable Board for native items.
 ///
-/// An unlinked project answers with empty cells and `link_state: "unlinked"`.
+/// An unlinked project's native rows are drawn like any other project's.
 /// The upstream half of a linked board is gathered the same way `work.list`
 /// gathers it and merged into the counts; the snapshot token carries the
 /// declared revision so a continuation after a write is refused.
@@ -4013,49 +3958,6 @@ fn list_board<C: Clock, I: IdFactory>(
         .as_deref()
         .map(|slug| resolve::project(&view, slug))
         .transpose()?;
-    if let Some(project) = project.as_ref() {
-        if !upstream::is_linked(project) {
-            let pending = view.count_work_items(&WorkFilter {
-                project_id: Some(project.id.clone()),
-                exclude_terminal: true,
-                ..WorkFilter::default()
-            })?;
-            let empty: Vec<Value> = cells
-                .iter()
-                .map(|cell| {
-                    json!({
-                        "lane_key": cell.lane_key,
-                        "state": cell.state,
-                        "items": [],
-                        "total": 0,
-                        "next_cursor": null,
-                    })
-                })
-                .collect();
-            let snapshot_at = super::now_of(&ctx.clock);
-            let revision = view.current_revision()?;
-            let snapshot = board_token(&json!({
-                "kind": "snapshot",
-                "fingerprint": fingerprint,
-                "revision": revision,
-                "snapshot_at": snapshot_at.to_iso(),
-                "high_water": Value::Null,
-            }));
-            return Ok(json!({
-                "cells": empty,
-                "column_totals": {},
-                "lane_totals": {},
-                "total": 0,
-                "backlog_candidates": 0,
-                "declared_total": 0,
-                "link_state": "unlinked",
-                "excluded_unlinked": pending,
-                "snapshot": snapshot,
-                "snapshot_at": snapshot_at,
-                "revision": revision,
-            }));
-        }
-    }
     let filter = WorkFilter {
         project_id: project.as_ref().map(|project| project.id.clone()),
         kinds: kinds.clone(),
@@ -4070,16 +3972,10 @@ fn list_board<C: Clock, I: IdFactory>(
             .map(|slug| resolve::initiative(&view, slug).map(|initiative| initiative.id))
             .transpose()?,
         label: label.clone(),
-        // The Board draws terminal columns when asked; the forge-less
-        // withdrawal keeps unlinked projects' native rows off the global Board.
+        // The Board draws terminal columns when asked.
         exclude_terminal: false,
-        exclude_unlinked_native: true,
         ..WorkFilter::default()
     };
-    let excluded_unlinked = view.count_work_items(&WorkFilter {
-        exclude_unlinked_native: false,
-        ..filter.clone()
-    })? - view.count_work_items(&filter)?;
     let revision = view.current_revision()?;
 
     // The upstream-truth half: linked projects' items live in the observed
@@ -4258,8 +4154,9 @@ fn list_board<C: Clock, I: IdFactory>(
         "total": total,
         "backlog_candidates": backlog_candidates,
         "declared_total": declared_total,
-        "link_state": project.as_ref().map(|_| "linked"),
-        "excluded_unlinked": excluded_unlinked,
+        "link_state": project.as_ref().map(upstream::link_state_label),
+        // Kept for clients that read it: native rows are no longer withdrawn.
+        "excluded_unlinked": 0,
         "snapshot": snapshot,
         "snapshot_at": snapshot_at,
         "revision": revision,
@@ -4627,7 +4524,7 @@ mod tests {
     }
 
     #[test]
-    fn a_label_edit_on_an_unlinked_project_is_refused() {
+    fn a_label_edit_on_an_unlinked_project_is_a_local_edit() {
         let built = opened();
         let Built::StepSequential(ctx) = &built else {
             unreachable!("opened() builds a step clock");
@@ -4638,12 +4535,14 @@ mod tests {
             json!({"kind": "chore", "title": "one", "project": "beta", "local_only": true, "reason": "test"}),
         )
         .unwrap();
-        let refused = update_work(
+        // The label must exist first, as on any project; once it does, the
+        // edit goes through without a forge link.
+        let missing = update_work(
             ctx,
             json!({"ref": "WI-1", "add_labels": ["parity"], "reason": "test"}),
         )
         .unwrap_err();
-        assert!(matches!(refused, VogtError::NotLinked(_)), "{refused}");
+        assert!(matches!(missing, VogtError::NotFound(_)), "{missing}");
         let retitled = update_work(
             ctx,
             json!({"ref": "WI-1", "title": "still editable", "reason": "test"}),
@@ -5089,10 +4988,9 @@ mod tests {
         )
         .unwrap();
         let board = list_board(ctx, json!({"cells": [{"lane_key": "", "state": "open"}]})).unwrap();
-        // An unlinked project's native rows are withdrawn from the global
-        // Board, as in Python, and reported as `excluded_unlinked`.
-        assert_eq!(board["total"], 0);
-        assert_eq!(board["excluded_unlinked"], 1);
+        // An unlinked project's native rows are on the Board like any other.
+        assert_eq!(board["total"], 1);
+        assert_eq!(board["excluded_unlinked"], 0);
     }
 
     #[test]

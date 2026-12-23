@@ -176,30 +176,48 @@ def update_item(ctx: Context) -> Check:
     return passed(f"{ref} updated to p0; ref preserved")
 
 
-def label_update_refused(ctx: Context) -> Check:
-    """Labels are forge-shared vocabulary, so a label edit needs a link.
+def unlinked_lists_and_labels(ctx: Context) -> Check:
+    """Vogt is the system of record for an unlinked project's native items.
 
-    `work.update` with labels sends an upstream label write; on an unlinked
-    project it must refuse as data and name the rule. A native item still
-    takes a comment, a transition and a field edit (W3-W6 prove that).
+    The throwaway project is unlinked. Its item must appear in a scoped
+    `work_list` with `link_state: "unlinked"`, and a label edit on it is a
+    local edit, not a `project_not_linked` refusal (WI-6164).
     """
     ctx.require_writes()
+    slug = _state(ctx, "work.project")
     ref = _state(ctx, "work.item1")
-    try:
-        ctx.client.tool(
-            "work_update",
-            {
-                "ref": ref,
-                "add_labels": [f"acceptance-extra-{ctx.tag}"],
-                "reason": f"{ctx.tag}: prove a label edit needs a link",
-            },
-        )
-    except ToolError as exc:
-        text = str(exc).lower()
-        if "link" not in text and "upstream" not in text:
-            return failed(f"refusal did not name the link/upstream rule: {exc}")
-        return passed(f"label edit on an unlinked project refused as data: {exc}")
-    return failed("a label edit on an unlinked project was accepted (WI-3987)")
+    listed = ctx.client.tool("work_list", {"project": slug})
+    refs = [
+        item.get("ref") for item in listed.get("items") or [] if isinstance(item, dict)
+    ]
+    if ref not in refs:
+        return failed(f"{ref} is not listed on unlinked project {slug}: {listed!r}")
+    if listed.get("link_state") != "unlinked":
+        return failed(f"link_state is {listed.get('link_state')!r}, not 'unlinked'")
+    label = f"acceptance-{ctx.tag}"
+    ctx.client.tool(
+        "work_update",
+        {
+            "ref": ref,
+            "remove_labels": [label],
+            "reason": f"{ctx.tag}: prove a label edit is local on an unlinked project",
+        },
+    )
+    removed, _ = _read_item(ctx, ref)
+    if label in (removed.get("labels") or []):
+        return failed(f"label {label!r} still on {ref}: {removed.get('labels')!r}")
+    ctx.client.tool(
+        "work_update",
+        {
+            "ref": ref,
+            "add_labels": [label],
+            "reason": f"{ctx.tag}: restore the throwaway label",
+        },
+    )
+    restored, _ = _read_item(ctx, ref)
+    if label not in (restored.get("labels") or []):
+        return failed(f"label {label!r} did not come back: {restored.get('labels')!r}")
+    return passed(f"{ref} listed on unlinked {slug}; label edit applied locally")
 
 
 def comment_item(ctx: Context) -> Check:
@@ -399,8 +417,8 @@ CASES = [
         "work",
         "T4",
         "medium",
-        "a label edit on an unlinked project is refused",
-        label_update_refused,
+        "an unlinked project lists its items and takes label edits",
+        unlinked_lists_and_labels,
     ),
     Case(
         "W4", "work", "T2", "high", "comment on an item and read it back", comment_item

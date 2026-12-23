@@ -487,17 +487,12 @@ export interface BoardListResult {
   /** The declared-only slice of `backlog_candidates` — the population the rail counts. */
   declared_total?: number;
   /**
-   * Set for a project scope: "unlinked" is the machine-readable
-   * link-or-publish CTA — the cells are empty because the project has no
-   * work surface yet, not because there is nothing to do. Null/absent on
-   * the global Board and on older servers.
+   * Set for a project scope: whether the project is forge-linked. An
+   * unlinked project's native items are drawn like any other. Null/absent
+   * on the global Board and on older servers.
    */
   link_state?: "linked" | "unlinked" | null;
-  /**
-   * Declared rows excluded because their project is unlinked (the
-   * link-or-publish withdrawal); on an unlinked project scope, the open native items a
-   * link or publish would migrate.
-   */
+  /** Always 0 on current servers; kept for older ones. */
   excluded_unlinked?: number;
   snapshot: string;
   snapshot_at: string;
@@ -535,16 +530,12 @@ export interface RankedView {
   observed?: number;
   suppressed?: number;
   /**
-   * Set for a project scope: "unlinked" is the machine-readable
-   * link-or-publish CTA — empty items because the project has no work
-   * surface yet. Null/absent on the global view and on older servers.
+   * Set for a project scope: whether the project is forge-linked. An
+   * unlinked project's native items are ranked like any other. Null/absent
+   * on the global view and on older servers.
    */
   link_state?: "linked" | "unlinked" | null;
-  /**
-   * Native declared items excluded because their project is unlinked
-   * On an unlinked project scope, the count a link or publish
-   * would migrate upstream.
-   */
+  /** Always 0 on current servers; kept for older ones. */
   excluded_unlinked?: number;
   scope?: string | null;
   freshness: FreshnessSummary;
@@ -904,7 +895,7 @@ export const listWork = (
     total?: number;
     /** Null on the last page; the next `offset` to ask for otherwise. */
     next_offset?: number | null;
-    /** "unlinked" on a project scope is the link-or-publish marker. */
+    /** On a project scope: whether the project is forge-linked. */
     link_state?: "linked" | "unlinked" | null;
   }>("work.list", { mode: "full", ...params }, "GET", signal);
 

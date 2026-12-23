@@ -34,6 +34,15 @@ pub fn is_linked(project: &Project) -> bool {
     project.link_state == LinkState::Linked
 }
 
+/// The `link_state` a scoped list reports for its project.
+pub fn link_state_label(project: &Project) -> &'static str {
+    if is_linked(project) {
+        "linked"
+    } else {
+        "unlinked"
+    }
+}
+
 /// One upstream-truth work item, assembled the only way there is. Kind and
 /// priority reuse the observed-side classification, refined by the overlay
 /// where somebody said otherwise. The body is empty because the mirror does not
