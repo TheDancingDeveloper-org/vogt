@@ -232,7 +232,8 @@ struct Gathered {
     observed: i64,
     suppressed: i64,
     closed: i64,
-    excluded_unlinked: i64,
+    /// The scoped project's link state, `None` for a global view.
+    link_state: Option<&'static str>,
 }
 
 struct GatherQuery<'a> {
@@ -407,7 +408,6 @@ fn declared_filter(
     project_id: Option<String>,
     query: &GatherQuery<'_>,
 ) -> Result<crate::storage::interface::WorkFilter, VogtError> {
-    let exclude_unlinked_native = project_id.is_none();
     Ok(crate::storage::interface::WorkFilter {
         project_id,
         kinds: query.kinds.clone(),
@@ -427,7 +427,6 @@ fn declared_filter(
         label: query.label.map(str::to_string),
         trust_states: query.trust_states.clone(),
         exclude_terminal: true,
-        exclude_unlinked_native,
         limit: RANKING_CANDIDATE_LIMIT,
         ..crate::storage::interface::WorkFilter::default()
     })
@@ -611,15 +610,9 @@ fn gather_with<C: Clock, I: IdFactory>(
         .transpose()?;
     let project_id = project.as_ref().map(|project| project.id.clone());
     let filter = declared_filter(&view, project_id.clone(), query)?;
-    let excluded_unlinked = if project.is_none() {
-        let unfiltered = crate::storage::interface::WorkFilter {
-            exclude_unlinked_native: false,
-            ..filter.clone()
-        };
-        view.count_work_items(&unfiltered)? - view.count_work_items(&filter)?
-    } else {
-        0
-    };
+    let link_state = project
+        .as_ref()
+        .map(crate::application::upstream::link_state_label);
     let items = view.list_work_items(&filter)?;
     let ids: Vec<String> = items.iter().map(|item| item.id.clone()).collect();
     let fan_out = view.blocking_fan_out(&ids)?;
@@ -735,7 +728,7 @@ fn gather_with<C: Clock, I: IdFactory>(
         observed,
         suppressed,
         closed,
-        excluded_unlinked,
+        link_state,
     })
 }
 
@@ -898,8 +891,7 @@ pub fn backlog_op(ctx: &Built, params: serde_json::Value) -> Result<serde_json::
 ///
 /// Ranking is computed over the whole candidate set before the slice, so page
 /// two is the next rows of one ordering rather than a fresh ranking of what was
-/// left. An unlinked project scope answers with the CTA marker instead of a
-/// ranked list.
+/// left. An unlinked project's native items are ranked like any other's.
 fn backlog<C: Clock, I: IdFactory>(
     ctx: &AppContext<C, I>,
     params: serde_json::Value,
@@ -917,13 +909,7 @@ fn backlog<C: Clock, I: IdFactory>(
         .get("offset")
         .and_then(serde_json::Value::as_i64)
         .unwrap_or(0);
-    // Freshness is the last clock read, after the unlinked check and the
-    // gather, so its age matches Python's (views.py reads it after ranking).
-    if let Some(project) = project {
-        if let Some(marker) = unlinked_scope(ctx, project)? {
-            return Ok(marker);
-        }
-    }
+    // Freshness is the last clock read, after the gather, so its age matches Python's (views.py reads it after ranking).
     let query = GatherQuery {
         project,
         kinds: string_list(params.get("kinds")),
@@ -980,8 +966,9 @@ fn backlog<C: Clock, I: IdFactory>(
         "observed": gathered.observed,
         "suppressed": gathered.suppressed,
         "closed_upstream": gathered.closed,
-        "link_state": project.map(|_| "linked"),
-        "excluded_unlinked": gathered.excluded_unlinked,
+        "link_state": gathered.link_state,
+        // Kept for clients that read it: native rows are no longer withdrawn.
+        "excluded_unlinked": 0,
         "scope": project.unwrap_or("global"),
         "freshness": freshness,
     }))
@@ -1010,11 +997,6 @@ fn bugs<C: Clock, I: IdFactory>(
         .get("offset")
         .and_then(serde_json::Value::as_i64)
         .unwrap_or(0);
-    if let Some(project) = project {
-        if let Some(marker) = unlinked_scope(ctx, project)? {
-            return Ok(marker);
-        }
-    }
     let query = GatherQuery {
         project,
         kinds: vec!["bug".to_string()],
@@ -1045,46 +1027,12 @@ fn bugs<C: Clock, I: IdFactory>(
         "observed": gathered.observed,
         "suppressed": gathered.suppressed,
         "closed_upstream": gathered.closed,
-        "link_state": project.map(|_| "linked"),
-        "excluded_unlinked": gathered.excluded_unlinked,
+        "link_state": gathered.link_state,
+        // Kept for clients that read it: native rows are no longer withdrawn.
+        "excluded_unlinked": 0,
         "scope": project.unwrap_or("global"),
         "freshness": freshness,
     }))
-}
-
-/// The link-or-publish CTA answer for an unlinked project scope, or `None` when
-/// the project is linked. `excluded_unlinked` counts the open native items a
-/// link or publish would migrate, so the surface can say what the act would
-/// carry across.
-fn unlinked_scope<C: Clock, I: IdFactory>(
-    ctx: &AppContext<C, I>,
-    project: &str,
-) -> Result<Option<serde_json::Value>, VogtError> {
-    let view = ctx.declared.read()?;
-    let project_row = crate::application::resolve::project(&view, project)?;
-    if crate::application::upstream::is_linked(&project_row) {
-        return Ok(None);
-    }
-    let freshness =
-        crate::application::services::freshness::freshness_of(&ctx.observed, &ctx.clock)?;
-    let pending = view.count_work_items(&crate::storage::interface::WorkFilter {
-        project_id: Some(project_row.id.clone()),
-        exclude_terminal: true,
-        ..crate::storage::interface::WorkFilter::default()
-    })?;
-    Ok(Some(serde_json::json!({
-        "items": [],
-        "total_considered": 0,
-        "next_offset": serde_json::Value::Null,
-        "declared": 0,
-        "observed": 0,
-        "suppressed": 0,
-        "closed_upstream": 0,
-        "link_state": "unlinked",
-        "excluded_unlinked": pending,
-        "scope": project,
-        "freshness": freshness,
-    })))
 }
 
 /// `summary` nulls each row's full work item in place, so the key stays where

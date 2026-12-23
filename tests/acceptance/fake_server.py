@@ -532,34 +532,43 @@ class FakeHandler(BaseHTTPRequestHandler):
             return {"item": _work_public(found), "comments": list(found["comments"])}
         if name == "work_list":
             query = str(arguments.get("query") or "").lower()
+            project = arguments.get("project")
             items = [
                 item
                 for item in state.work.values()
-                if not query
-                or query in str(item["title"]).lower()
-                or query in str(item["ref"]).lower()
+                if (project is None or item.get("project_slug") == project)
+                and (
+                    not query
+                    or query in str(item["title"]).lower()
+                    or query in str(item["ref"]).lower()
+                )
             ]
+            # Every fake project is unlinked (T1); its native items are
+            # listed all the same (WI-6164).
             return {
                 "items": [_work_public(item) for item in items],
                 "total": len(items),
                 "next_offset": None,
+                "link_state": None if project is None else "unlinked",
             }
         if name == "work_update":
             ref = str(arguments.get("ref"))
             found = state.work.get(ref)
             if found is None:
                 raise _ToolRefusal("not_found: no such work item")
-            if arguments.get("add_labels") or arguments.get("remove_labels"):
-                raise _ToolRefusal(
-                    "project_not_linked: work.update with labels needs a "
-                    "forge-linked project"
-                )
             for key in ("priority", "title", "body", "assignee"):
                 if key in arguments and arguments[key] is not None:
                     found[key] = arguments[key]
             if arguments.get("add_labels"):
                 found["labels"] = list(found["labels"]) + [
-                    str(label) for label in arguments["add_labels"]
+                    str(label)
+                    for label in arguments["add_labels"]
+                    if str(label) not in found["labels"]
+                ]
+            if arguments.get("remove_labels"):
+                removed = {str(label) for label in arguments["remove_labels"]}
+                found["labels"] = [
+                    label for label in found["labels"] if label not in removed
                 ]
             return _work_summary(found)
         if name == "work_comment":

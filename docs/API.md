@@ -860,13 +860,14 @@ fits in context.
   sends nothing to the forge; pass `upstream=true` to open the upstream issue
   as well (a GitHub issue for a GitHub-linked project). `local_only=true` is
   the same native path stated explicitly.
-- **Unlinked projects.** A project-scoped `work.list` on an unlinked project
-  answers `items: []` with `link_state: "unlinked"`; when the project holds
-  open native items, `detail` says how many, names a few refs, and that they
-  are still reachable by ref. Native items (`WI-n`) on an unlinked project
-  take comments, transitions (including to `done`) and field edits; only a
-  `work.create` with `upstream=true` and label edits refuse
-  `project_not_linked`, and that refusal says so.
+- **Unlinked projects.** Vogt is the system of record for native items
+  (`WI-n`); a forge link is optional. `work.list`, `backlog`, `bugs` and
+  `board.list` list an unlinked project's native items like any other
+  project's, scoped or global, and a scoped answer reports
+  `link_state: "unlinked"`. `excluded_unlinked` is kept for older clients and
+  is always 0. Native items on an unlinked project take comments,
+  transitions, field edits and label edits; only a `work.create` with
+  `upstream=true` refuses `project_not_linked`, and that refusal says so.
 
 - **A project's agent policy.** `project.update` takes `agent_policy` and
   replaces the whole policy. Besides `forbidden_text`, `merge_deploys_prod`,
