@@ -80,14 +80,6 @@ on:
       - "engine/Dockerfile.pod"
       - "voice/Dockerfile"
       - ".github/workflows/mirror-base-images.yml"
-  schedule:
-    # Renovate's window is "before 5am on monday" (`.github/renovate.json5`).
-    # Daily rather than weekly because the cost of a run that has nothing to
-    # do is two manifest HEADs against GHCR — the copy is skipped when the
-    # digest is already there. A scheduled run only ever sees the default
-    # branch; `dev`'s pins are covered by the `push` trigger and by the
-    # prerequisite call from `build.yml`.
-    - cron: "30 5 * * *"
   workflow_dispatch:
 
 permissions:
